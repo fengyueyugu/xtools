@@ -50,10 +50,12 @@ def secret(login):
 def prepare():
     if not CONFIG.is_file() or not CHAIN.is_file():
         raise RuntimeError("本机专用签名尚未配置。")
-    identity = json.loads(CONFIG.read_text())["fingerprint"]
+    config = json.loads(CONFIG.read_text())
+    identity = config["fingerprint"]
     if not re.fullmatch(r"[A-Fa-f0-9]{40}", identity):
         raise RuntimeError("签名证书指纹无效。")
-    password = secret(login_keychain())
+    credential_chain = config.get("unlockCredentialKeychain") or login_keychain()
+    password = secret(credential_chain)
     if not password:
         raise RuntimeError("请先解锁登录钥匙串，无法取得专用钥匙串的解锁凭据。")
     private_security(["unlock-keychain", "-p", password, CHAIN])
@@ -128,7 +130,7 @@ def create():
                 created_secret = True
                 if not hmac.compare_digest(secret(login) or "", password): raise RuntimeError("未能保存专用钥匙串的解锁凭据。")
                 new = ROOT / ".identity.new"
-                new.write_text(json.dumps({"fingerprint":identity, "certificate":cn},indent=2)+"\n")
+                new.write_text(json.dumps({"fingerprint":identity, "certificate":cn, "unlockCredentialKeychain":login},indent=2)+"\n")
                 new.replace(CONFIG)
         except Exception:
             if not CONFIG.exists():

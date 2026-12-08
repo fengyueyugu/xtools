@@ -18,3 +18,6 @@ build/check-capture
 bash Scripts/test-version.sh
 bash Shortcuts/Tests/run.sh
 bash Fans/Tests/run.sh
+
+bash Selection/Tests/WebFixtures/run.sh
+python3 Scripts/ResourceScenarios/test-thresholds.py

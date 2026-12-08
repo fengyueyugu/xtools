@@ -123,8 +123,10 @@ import SwiftUI
 
     func applicationDidBecomeActive(_ notification: Notification) {
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.launched, NSApp.isActive, NSApp.modalWindow == nil else { return }
-            self.restoreWindow()
+            guard let self, self.launched, NSApp.isActive else { return }
+            // System Settings may return to an already-key sheet; update both independent grants.
+            if self.window?.isVisible == true { self.model.refresh() }
+            if NSApp.modalWindow == nil && !self.model.showingPermissions { self.restoreWindow() }
         }
     }
 

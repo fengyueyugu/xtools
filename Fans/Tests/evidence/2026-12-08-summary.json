@@ -1,0 +1,578 @@
+{
+  "started": "2026-12-08T20:11:32.699707+08:00",
+  "model": "Mac17,7",
+  "macos": "27.0.1",
+  "app_version": "0.1.4",
+  "helper_sha256": "7ebdf40e51d43fd37222745ab2758f8c9772774c9de68a7b4b9af34e774610b2",
+  "compiler": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
+  "power": "Now drawing from 'AC Power'",
+  "workload": "4 parallel clang -O2 compilations of fixed XTools trackpad capture main.c",
+  "seconds": 60,
+  "ambient_c": null,
+  "noise_dba": null,
+  "source_sha256": {
+    "main.c": "92a6428ed1d037b5abf71f885431ba0ebc180e5fa41e1b4378c0a9c5fd52df52",
+    "GestureRecognizer.h": "e6a4d062d467c8aa06a34326d4b4313fa22ddec19fbef8a4605abc582aa4b434"
+  },
+  "finished": "2026-12-08T20:18:53.405701+08:00",
+  "trials": [
+    {
+      "pair": 1,
+      "mode": "auto",
+      "initial": {
+        "max_die_c": 61.91,
+        "sensor_count": 107,
+        "fans": [
+          {
+            "id": 0,
+            "rpm": 2317,
+            "maximum": 7826,
+            "target": 2317,
+            "mode": 0
+          },
+          {
+            "id": 1,
+            "rpm": 2506,
+            "maximum": 7826,
+            "target": 2502,
+            "mode": 0
+          }
+        ]
+      },
+      "cooldown_s": 0.053236457984894514,
+      "loadavg_before": [
+        3.171875,
+        3.6396484375,
+        3.4375
+      ],
+      "compile_count": 3292,
+      "objects_per_s": 54.86666666666667,
+      "compile_median_s": 0.07279954198747873,
+      "median_max_die_c": 99.85,
+      "peak_max_die_c": 102.03,
+      "mean_rpm": [
+        3385.633333333333,
+        3657.2
+      ],
+      "compiled_object_sha256": "ed191abad44b41d4196df1ccaebe66bf9c43d68241585147cd4e1e28c4942b51",
+      "final_auto_reads": [
+        {
+          "max_die_c": 101.05,
+          "sensor_count": 107,
+          "fans": [
+            {
+              "id": 0,
+              "rpm": 4579,
+              "maximum": 7826,
+              "target": 4586,
+              "mode": 0
+            },
+            {
+              "id": 1,
+              "rpm": 4936,
+              "maximum": 7826,
+              "target": 4952,
+              "mode": 0
+            }
+          ]
+        },
+        {
+          "max_die_c": 101.05,
+          "sensor_count": 107,
+          "fans": [
+            {
+              "id": 0,
+              "rpm": 4582,
+              "maximum": 7826,
+              "target": 4586,
+              "mode": 0
+            },
+            {
+              "id": 1,
+              "rpm": 4941,
+              "maximum": 7826,
+              "target": 4952,
+              "mode": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "pair": 1,
+      "mode": "boost",
+      "initial": {
+        "max_die_c": 63.64,
+        "sensor_count": 107,
+        "fans": [
+          {
+            "id": 0,
+            "rpm": 4335,
+            "maximum": 7826,
+            "target": 4334,
+            "mode": 0
+          },
+          {
+            "id": 1,
+            "rpm": 4681,
+            "maximum": 7826,
+            "target": 4680,
+            "mode": 0
+          }
+        ]
+      },
+      "cooldown_s": 20.662840791977942,
+      "loadavg_before": [
+        6.23193359375,
+        4.52392578125,
+        3.79248046875
+      ],
+      "confirmed_target": {
+        "max_die_c": 71.59,
+        "sensor_count": 107,
+        "fans": [
+          {
+            "id": 0,
+            "rpm": 4304,
+            "maximum": 7826,
+            "target": 7826,
+            "mode": 1
+          },
+          {
+            "id": 1,
+            "rpm": 4654,
+            "maximum": 7826,
+            "target": 7826,
+            "mode": 1
+          }
+        ]
+      },
+      "compile_count": 3444,
+      "objects_per_s": 57.4,
+      "compile_median_s": 0.06924102047923952,
+      "median_max_die_c": 98.265,
+      "peak_max_die_c": 101.61,
+      "mean_rpm": [
+        7706.133333333333,
+        7715.9
+      ],
+      "compiled_object_sha256": "ed191abad44b41d4196df1ccaebe66bf9c43d68241585147cd4e1e28c4942b51",
+      "control_receipt": "增强散热结束，已恢复系统自动控制",
+      "control_exit": 0,
+      "final_auto_reads": [
+        {
+          "max_die_c": 97.61,
+          "sensor_count": 107,
+          "fans": [
+            {
+              "id": 0,
+              "rpm": 7826,
+              "maximum": 7826,
+              "target": 4951,
+              "mode": 0
+            },
+            {
+              "id": 1,
+              "rpm": 7817,
+              "maximum": 7826,
+              "target": 5347,
+              "mode": 0
+            }
+          ]
+        },
+        {
+          "max_die_c": 97.61,
+          "sensor_count": 107,
+          "fans": [
+            {
+              "id": 0,
+              "rpm": 5932,
+              "maximum": 7826,
+              "target": 4951,
+              "mode": 0
+            },
+            {
+              "id": 1,
+              "rpm": 6283,
+              "maximum": 7826,
+              "target": 5347,
+              "mode": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "pair": 2,
+      "mode": "boost",
+      "initial": {
+        "max_die_c": 62.92,
+        "sensor_count": 107,
+        "fans": [
+          {
+            "id": 0,
+            "rpm": 4723,
+            "maximum": 7826,
+            "target": 4705,
+            "mode": 0
+          },
+          {
+            "id": 1,
+            "rpm": 5095,
+            "maximum": 7826,
+            "target": 5081,
+            "mode": 0
+          }
+        ]
+      },
+      "cooldown_s": 6.246428000042215,
+      "loadavg_before": [
+        6.31494140625,
+        4.89111328125,
+        3.98828125
+      ],
+      "confirmed_target": {
+        "max_die_c": 65.92,
+        "sensor_count": 107,
+        "fans": [
+          {
+            "id": 0,
+            "rpm": 4420,
+            "maximum": 7826,
+            "target": 7826,
+            "mode": 1
+          },
+          {
+            "id": 1,
+            "rpm": 4790,
+            "maximum": 7826,
+            "target": 7826,
+            "mode": 1
+          }
+        ]
+      },
+      "compile_count": 3456,
+      "objects_per_s": 57.6,
+      "compile_median_s": 0.06906693754717708,
+      "median_max_die_c": 97.295,
+      "peak_max_die_c": 99.7,
+      "mean_rpm": [
+        7705.633333333333,
+        7717.366666666667
+      ],
+      "compiled_object_sha256": "ed191abad44b41d4196df1ccaebe66bf9c43d68241585147cd4e1e28c4942b51",
+      "control_receipt": "增强散热结束，已恢复系统自动控制",
+      "control_exit": 0,
+      "final_auto_reads": [
+        {
+          "max_die_c": 98.27,
+          "sensor_count": 107,
+          "fans": [
+            {
+              "id": 0,
+              "rpm": 7813,
+              "maximum": 7826,
+              "target": 4951,
+              "mode": 0
+            },
+            {
+              "id": 1,
+              "rpm": 7824,
+              "maximum": 7826,
+              "target": 5347,
+              "mode": 0
+            }
+          ]
+        },
+        {
+          "max_die_c": 92.73,
+          "sensor_count": 107,
+          "fans": [
+            {
+              "id": 0,
+              "rpm": 5973,
+              "maximum": 7826,
+              "target": 4951,
+              "mode": 0
+            },
+            {
+              "id": 1,
+              "rpm": 6303,
+              "maximum": 7826,
+              "target": 5347,
+              "mode": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "pair": 2,
+      "mode": "auto",
+      "initial": {
+        "max_die_c": 62.39,
+        "sensor_count": 107,
+        "fans": [
+          {
+            "id": 0,
+            "rpm": 4809,
+            "maximum": 7826,
+            "target": 4787,
+            "mode": 0
+          },
+          {
+            "id": 1,
+            "rpm": 5204,
+            "maximum": 7826,
+            "target": 5169,
+            "mode": 0
+          }
+        ]
+      },
+      "cooldown_s": 4.188273790990934,
+      "loadavg_before": [
+        5.60888671875,
+        4.984375,
+        4.09326171875
+      ],
+      "compile_count": 3304,
+      "objects_per_s": 55.06666666666667,
+      "compile_median_s": 0.07269475003704429,
+      "median_max_die_c": 101.22999999999999,
+      "peak_max_die_c": 102.47,
+      "mean_rpm": [
+        4535.033333333334,
+        4897.566666666667
+      ],
+      "compiled_object_sha256": "ed191abad44b41d4196df1ccaebe66bf9c43d68241585147cd4e1e28c4942b51",
+      "final_auto_reads": [
+        {
+          "max_die_c": 97.92,
+          "sensor_count": 107,
+          "fans": [
+            {
+              "id": 0,
+              "rpm": 4952,
+              "maximum": 7826,
+              "target": 4951,
+              "mode": 0
+            },
+            {
+              "id": 1,
+              "rpm": 5346,
+              "maximum": 7826,
+              "target": 5347,
+              "mode": 0
+            }
+          ]
+        },
+        {
+          "max_die_c": 97.92,
+          "sensor_count": 107,
+          "fans": [
+            {
+              "id": 0,
+              "rpm": 4954,
+              "maximum": 7826,
+              "target": 4951,
+              "mode": 0
+            },
+            {
+              "id": 1,
+              "rpm": 5338,
+              "maximum": 7826,
+              "target": 5347,
+              "mode": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "pair": 3,
+      "mode": "auto",
+      "initial": {
+        "max_die_c": 64.89,
+        "sensor_count": 107,
+        "fans": [
+          {
+            "id": 0,
+            "rpm": 4505,
+            "maximum": 7826,
+            "target": 4459,
+            "mode": 0
+          },
+          {
+            "id": 1,
+            "rpm": 4863,
+            "maximum": 7826,
+            "target": 4815,
+            "mode": 0
+          }
+        ]
+      },
+      "cooldown_s": 12.445661999983713,
+      "loadavg_before": [
+        6.53466796875,
+        5.52099609375,
+        4.37646484375
+      ],
+      "compile_count": 3332,
+      "objects_per_s": 55.53333333333333,
+      "compile_median_s": 0.07176185445860028,
+      "median_max_die_c": 98.06,
+      "peak_max_die_c": 99.62,
+      "mean_rpm": [
+        4595.4,
+        4965.533333333334
+      ],
+      "compiled_object_sha256": "ed191abad44b41d4196df1ccaebe66bf9c43d68241585147cd4e1e28c4942b51",
+      "final_auto_reads": [
+        {
+          "max_die_c": 99.53,
+          "sensor_count": 107,
+          "fans": [
+            {
+              "id": 0,
+              "rpm": 4951,
+              "maximum": 7826,
+              "target": 4951,
+              "mode": 0
+            },
+            {
+              "id": 1,
+              "rpm": 5346,
+              "maximum": 7826,
+              "target": 5347,
+              "mode": 0
+            }
+          ]
+        },
+        {
+          "max_die_c": 99.53,
+          "sensor_count": 107,
+          "fans": [
+            {
+              "id": 0,
+              "rpm": 4952,
+              "maximum": 7826,
+              "target": 4951,
+              "mode": 0
+            },
+            {
+              "id": 1,
+              "rpm": 5344,
+              "maximum": 7826,
+              "target": 5347,
+              "mode": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "pair": 3,
+      "mode": "boost",
+      "initial": {
+        "max_die_c": 63.8,
+        "sensor_count": 107,
+        "fans": [
+          {
+            "id": 0,
+            "rpm": 4425,
+            "maximum": 7826,
+            "target": 4389,
+            "mode": 0
+          },
+          {
+            "id": 1,
+            "rpm": 4784,
+            "maximum": 7826,
+            "target": 4740,
+            "mode": 0
+          }
+        ]
+      },
+      "cooldown_s": 14.500664125196636,
+      "loadavg_before": [
+        5.5146484375,
+        5.466796875,
+        4.453125
+      ],
+      "confirmed_target": {
+        "max_die_c": 68.98,
+        "sensor_count": 107,
+        "fans": [
+          {
+            "id": 0,
+            "rpm": 4223,
+            "maximum": 7826,
+            "target": 7826,
+            "mode": 1
+          },
+          {
+            "id": 1,
+            "rpm": 4549,
+            "maximum": 7826,
+            "target": 7826,
+            "mode": 1
+          }
+        ]
+      },
+      "compile_count": 3440,
+      "objects_per_s": 57.333333333333336,
+      "compile_median_s": 0.06943531252909452,
+      "median_max_die_c": 98.68,
+      "peak_max_die_c": 101.41,
+      "mean_rpm": [
+        7703.033333333334,
+        7711.933333333333
+      ],
+      "compiled_object_sha256": "ed191abad44b41d4196df1ccaebe66bf9c43d68241585147cd4e1e28c4942b51",
+      "control_receipt": "增强散热结束，已恢复系统自动控制",
+      "control_exit": 0,
+      "final_auto_reads": [
+        {
+          "max_die_c": 99.09,
+          "sensor_count": 107,
+          "fans": [
+            {
+              "id": 0,
+              "rpm": 6589,
+              "maximum": 7826,
+              "target": 4951,
+              "mode": 0
+            },
+            {
+              "id": 1,
+              "rpm": 6760,
+              "maximum": 7826,
+              "target": 5347,
+              "mode": 0
+            }
+          ]
+        },
+        {
+          "max_die_c": 99.09,
+          "sensor_count": 107,
+          "fans": [
+            {
+              "id": 0,
+              "rpm": 5947,
+              "maximum": 7826,
+              "target": 4951,
+              "mode": 0
+            },
+            {
+              "id": 1,
+              "rpm": 6288,
+              "maximum": 7826,
+              "target": 5347,
+              "mode": 0
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -131,6 +131,13 @@ private func checkMarkup() throws {
     let png = board.data(forType: .png)!
     let pasted = CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithData(png as CFData, nil)!, 0, nil)!
     precondition(saved == nil && NSImage(pasteboard: board) != nil && isRed(pixel(pasted, x: 190, bottomY: 24)))
+    let document = NSTextView(frame: NSRect(x: 0, y: 0, width: 280, height: 100))
+    document.isRichText = true
+    document.importsGraphics = true
+    precondition(document.readSelection(from: board), "AppKit rich-text paste rejected the copied image")
+    let text = document.attributedString()
+    precondition(text.length > 0 && text.attribute(.attachment, at: 0, effectiveRange: nil) != nil,
+                 "Pasting did not create an image attachment in the blank rich-text document")
     print("Mixed-scale negative-origin composition, bottom-up Retina markup, toolbar bounds, PNG/JPEG/TIFF and pasteboard pixels passed")
 }
 try checkMarkup()
