@@ -15,8 +15,8 @@ XTOOLS_BUILD_NUMBER=$(Scripts/version.sh --build)
 export XTOOLS_VERSION XTOOLS_BUILD_NUMBER
 /usr/bin/plutil -replace CFBundleShortVersionString -string "$XTOOLS_VERSION" "$app/Contents/Info.plist"
 /usr/bin/plutil -replace CFBundleVersion -string "$XTOOLS_BUILD_NUMBER" "$app/Contents/Info.plist"
-xcrun swiftc -O App/Brand.swift Scripts/MakeIcon.swift -o "$stage/MakeIcon"
-"$stage/MakeIcon" "$stage/AppIcon.iconset"
+xcrun swiftc -parse-as-library -O Scripts/MakeIcon.swift -o "$stage/MakeIcon"
+"$stage/MakeIcon" "$stage/AppIcon.iconset" App/Assets/Aperture.png
 iconutil -c icns "$stage/AppIcon.iconset" -o "$app/Contents/Resources/AppIcon.icns"
 bash Gestures/build.sh "$app/Contents/Helpers"
 bash Scripts/sign-code.sh "$app/Contents/Helpers/XToolsTouch"

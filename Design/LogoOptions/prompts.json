@@ -1,0 +1,32 @@
+{
+  "model": "gpt-image-2.5-sunburst",
+  "aspect_ratio": "1:1",
+  "image_size": "1K",
+  "style_guide": "Use case: logo-brand. Render ONE original premium macOS application icon candidate for XTools, a precision desktop tools utility. Very large squircle tile centered on a uniform near-white studio background, fully visible with only 8% margin, frontal view of the tile. Exceptional material and silhouette craft, one simple dimensional emblem with strong contrast and restrained soft contact shadows. Icon must remain unmistakable at 32 px. No typography, no letter labels, no numbers, no watermark, no app screenshot, no toolboxes or briefcases, no generic crossed tools, no copies of existing brands. Finished icon art, not a mockup of a product.",
+  "items": [
+    {
+      "filename": "A-folded-plane.png",
+      "status": "Generated",
+      "alt_text": "折页",
+      "prompt": "A single broad continuous strip of brushed titanium folds in three deliberate planes forming an architectural, ingenious crossing, seen at a restrained isometric angle. Floating above a lacquered ultramarine square tile. Exposed inner fold cobalt, a sharp pale silver face. The folded ribbon itself, not a letter printed on a box, is the mark."
+    },
+    {
+      "filename": "B-cam.png",
+      "status": "Generated",
+      "alt_text": "偏心轮",
+      "prompt": "A close-up graphic of an off-centre satin orange circular cam inset into a midnight graphite plate, one bold radial flat cut and a small milled slot communicate a precise adjustment dial. Calm industrial design with a single arresting orange plane, no teeth, no text, no screws. Use the negative space to form an instantly legible original symbol."
+    },
+    {
+      "filename": "C-switch.png",
+      "status": "Generated",
+      "alt_text": "双态",
+      "prompt": "An original bold paired switch symbol formed from two dovetailed rounded porcelain pieces, one translucent petroleum-green and one frosted pearl, seated in a dark spruce rounded tile. A narrow diagonal daylight seam unifies the mark. Asymmetrical, clean at small sizes, tactile Japanese industrial design."
+    },
+    {
+      "filename": "D-aperture.png",
+      "status": "Generated",
+      "alt_text": "取景",
+      "prompt": "Four softly machined rectangular corner brackets come together into a simple viewfinder, one corner deliberately offset in persimmon red. Pale warm mineral tile, blackened steel brackets. The bold square aperture in the middle is the identity. Strong graphic silhouette, extremely spare."
+    }
+  ]
+}

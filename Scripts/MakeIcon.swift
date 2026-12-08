@@ -2,15 +2,15 @@ import AppKit
 
 @main struct MakeIcon {
     static func main() throws {
-        guard CommandLine.arguments.count == 2 else {
+        guard CommandLine.arguments.count == 3, let image = NSImage(contentsOfFile: CommandLine.arguments[2]) else {
             throw NSError(domain: "XTools.MakeIcon", code: 1,
-                          userInfo: [NSLocalizedDescriptionKey: "Usage: MakeIcon <destination.iconset>"])
+                          userInfo: [NSLocalizedDescriptionKey: "Usage: MakeIcon <destination.iconset> <source.png>"])
         }
         let folder = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for base in [16, 32, 128, 256, 512] {
             let logical = NSSize(width: base, height: base)
-            let image = Brand.mark(size: CGFloat(base))
+
             for scale in [1, 2] {
                 let pixels = base * scale
                 guard let space = CGColorSpace(name: CGColorSpace.sRGB),
