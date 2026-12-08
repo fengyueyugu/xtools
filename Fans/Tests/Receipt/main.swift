@@ -27,3 +27,27 @@ precondition(unknown.state == .automatic && unknown.detail.contains("写入失�
 let data=try JSONEncoder().encode(finished), decoded=try JSONDecoder().decode(FanReceipt.self,from:data)
 precondition(decoded==finished)
 print("Model-specific receipt: requested vs target read-back vs observed RPM; verified restoration, cancellation and unknown state passed")
+
+func result(_ begin: String, _ end: String) -> FanReceipt {
+    let json = "{\"start\":\(begin),\"end\":\(end),\"minimum\":48,\"maximum\":74,\"seconds\":60,\"samples\":3,\"missing\":0,\"trace\":[{\"seconds\":0,\"celsius\":70},{\"seconds\":60,\"celsius\":53}]}"
+    var verify = receipt
+    verify.finish(status:0,output:"[XTools:thermal]" + json + "[/XTools:thermal]\r已恢复 [XTools:restored=0]")
+    precondition(verify.state == .automatic && !verify.detail.contains("thermal"))
+    return verify
+}
+precondition(result("70","53").temperature?.changeDescription == "下降 17.0 °C")
+precondition(result("48","52").temperature?.changeDescription == "上升 4.0 °C")
+precondition(result("52.01","52").temperature?.changeDescription == "持平（按 0.1 °C）")
+precondition(result("null","52").temperature?.difference == nil)
+precondition(result("52","null").temperature?.difference == nil)
+precondition(result("52","999").temperature == nil)
+precondition(try! JSONDecoder().decode(FanReceipt.self,from:data).temperature == nil)
+precondition(result("70","53").reportText.contains("下降 17.0 °C"))
+func emptyReport(seconds: Double, start: Double?) -> FanTemperatureReport {
+    FanTemperatureReport(start: start, end: nil, minimum: nil, maximum: nil, seconds: seconds,
+                         samples: 0, missing: 2, trace: [])
+}
+precondition(!emptyReport(seconds: 1e20, start: nil).isSane)
+precondition(emptyReport(seconds: 60, start: nil).isSane)
+precondition(!emptyReport(seconds: 60, start: 53).isSane, "零个有效采样不能提供起始温度")
+print("Temperature report: decline, increase, flat, missing and invalid readings, CR transport and old receipt decoding passed")

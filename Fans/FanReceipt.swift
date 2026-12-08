@@ -17,6 +17,8 @@ struct FanReceipt: Codable, Equatable {
     var completedAt: Date?
     var state = State.requested
     var detail = ""
+    var temperature: FanTemperatureReport?
+    var requestedTemperature: Double?
 
     init(model: String, fanIDs: [Int], targets: [Int:Int], minutes: Int?, now: Date = Date()) {
         self.model = model
@@ -38,10 +40,31 @@ struct FanReceipt: Codable, Equatable {
         }) { speedReadAt = now }
     }
 
+    var reportText: String {
+        let temperatures = temperature.map { report in
+            func degrees(_ value: Double?) -> String { value.map { String(format: "%.1f °C", $0) } ?? "未取得" }
+            return [
+                "芯片最高测点：控制前 " + degrees(report.start) + "，结束时 " + degrees(report.end),
+                "实测变化：" + report.changeDescription,
+                "最低 " + degrees(report.minimum) + "，最高 " + degrees(report.maximum),
+                "观测 " + String(format: "%.1f 秒", report.seconds) + "，有效采样 " + String(report.samples) + " 次，缺读 " + String(report.missing) + " 次",
+                "前后差值同时受系统负载和环境影响。"
+            ]
+        } ?? ["本次没有可核验的温度报告。"]
+        let affected = fanIDs.map { id in
+            let target = targets[id].map { " · 目标 \($0) RPM" } ?? ""
+            return "风扇 \(id + 1)" + target
+        }.joined(separator: "、")
+        return (["XTools 风扇控制 · " + model, requestedAt.formatted(date: .abbreviated, time: .standard), affected]
+            + temperatures + [detail]).filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
     mutating func finish(status: Int32, output: String, now: Date = Date()) {
         completedAt = now
         let rollback = "[XTools:restored=0]"
-        detail = output.replacingOccurrences(of: rollback, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        var text = output
+        temperature = FanTemperatureReport.extract(from: &text)
+        detail = text.replacingOccurrences(of: rollback, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
         if output.contains(rollback) { state = .automatic }
         else if status != 0 && output.contains("(-128)") { state = .cancelled; detail = "管理员授权已取消。" }
         else { state = .unconfirmed }

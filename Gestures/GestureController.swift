@@ -12,6 +12,7 @@ final class GestureController: NSObject, NSWindowDelegate {
     }
     var onStatusChange: ((String) -> Void)?
     var onActionOutcome: ((String) -> Void)?
+    var onAdopt: ((GestureAdoptionRequest) -> Void)?
 
     private var enabled = false
     private var sleeping = false
@@ -106,6 +107,11 @@ final class GestureController: NSObject, NSWindowDelegate {
             model?.paused.toggle()
             self?.configure()
         }
+        model.onAdopt = { [weak self] request in
+            guard let self, let onAdopt = self.onAdopt else { return }
+            self.window?.close()
+            onAdopt(request)
+        }
         preview = model
         let newWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 690, height: 545),
                                  styleMask: [.titled, .closable, .resizable, .miniaturizable],
@@ -158,6 +164,7 @@ final class GestureController: NSObject, NSWindowDelegate {
         mode = nil
         buffer.removeAll()
         preview?.points = []
+        if preview?.lesson?.phase != .passed { preview?.startLesson(nil) }
         preview?.cancelHint()
     }
 
@@ -282,7 +289,7 @@ final class GestureController: NSObject, NSWindowDelegate {
                 }
             }
             preview.points = points
-            preview.update(gesture, progress: progress, stamp: stamp, interval: tapInterval)
+            preview.update(gesture, progress: progress, stamp: stamp, interval: tapInterval, began: began)
         } else if mode == .actions, !context.testHasFocus, began >= activeSince + 0.12, stamp >= activeSince, gesture != .none {
             let permission = AXIsProcessTrusted()
             status = permission ? "已启用" : "需要辅助功能权限"

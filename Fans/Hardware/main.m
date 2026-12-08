@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #include "policy.h"
+#include "thermal-log.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOMessage.h>
 #include <IOKit/pwr_mgt/IOPMLib.h>
@@ -43,6 +44,8 @@ static int telemetry(bool stream) {
     if (sysctlbyname("hw.model", model, &size, NULL, 0) || !model[0] ||
         strspn(model, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789,.-") != strlen(model))
         strlcpy(model, "unknown", sizeof(model));
+    DieSensors die = {0};
+    bool hasSensors = fan_find_die_sensors(c, &die);
     struct pollfd control = {.fd = STDIN_FILENO, .events = POLLIN};
     do {
         Fan fans[FAN_LIMIT];
@@ -55,7 +58,10 @@ static int telemetry(bool stream) {
                 i ? "," : "", i, f.rpm, f.min, f.max, f.goal, f.mode_value,
                 (f.mode.flags & 0x40) && (f.target.flags & 0x40) ? "true" : "false");
         }
-        puts("]}"); fflush(stdout);
+        const double temperature = hasSensors ? fan_hottest_die(c, &die) : -1;
+        printf("],\"sensorCount\":%d,\"temperature\":", hasSensors ? die.count : 0);
+        thermal_number(stdout, temperature);
+        puts("}"); fflush(stdout);
     } while (stream && poll(&control, 1, 2500) == 0);
     IOServiceClose(c); return 0;
 }
@@ -177,10 +183,11 @@ static int control(bool automatic, int index, int rpm, int duration, pid_t keepe
         if ((mask & (1u << i)) && !fan_target(lease.fans[i], rpm, &targets[i]))
             return fail("请选择高于当前系统需求的转速，并先确认风扇处于自动模式");
     }
-    DieSensors sensors = {0}; double initial = -1;
+    DieSensors sensors = {0};
+    const bool hasSensors = fan_find_die_sensors(lease.smc, &sensors);
+    double initial = hasSensors ? fan_hottest_die(lease.smc, &sensors) : -1;
     if (rpm) {
-        if (!fan_find_die_sensors(lease.smc, &sensors)) return fail("此设备的温度传感器不支持自定义目标");
-        initial = fan_hottest_die(lease.smc, &sensors);
+        if (!hasSensors) return fail("此设备的温度传感器不支持自定义目标");
         if (!fan_temperature_ok(initial, initial) || NSProcessInfo.processInfo.thermalState != NSProcessInfoThermalStateNominal)
             return fail("当前热负载较高，请使用最高转速或系统自动控制");
     }
@@ -195,7 +202,14 @@ static int control(bool automatic, int index, int rpm, int duration, pid_t keepe
     if (guard < 0) return fail("无法启动恢复保护");
     const char *error = NULL, *reason = "增强散热结束，已恢复系统自动控制";
     bool verified = false;
-    for (int i = 0; i < lease.count; i++) {
+    const double traceBegin = NSProcessInfo.processInfo.systemUptime;
+    const double cadence = fmax(2.5, duration / 40.0);
+    ThermalLog thermal = {.before = hasSensors ? fan_hottest_die(lease.smc, &sensors) : -1, .after = -1, .nextSample = cadence};
+    thermal_sample(&thermal, 0, thermal.before);
+    if (rpm && (!fan_temperature_ok(initial, thermal.before) ||
+                NSProcessInfo.processInfo.thermalState != NSProcessInfoThermalStateNominal))
+        error = "写入前温度读数异常或热负载升高，已取消增强";
+    for (int i = 0; !error && i < lease.count; i++) {
         if (!(mask & (1u << i))) continue;
         char tag = (char)('0' + i);
         if (stopping || !sameKeeper(keeper, owner) || write(pipe, &tag, 1) != 1) { error = "恢复保护失效"; break; }
@@ -210,8 +224,18 @@ static int control(bool automatic, int index, int rpm, int duration, pid_t keepe
         if (waitpid(guard, NULL, WNOHANG) == guard) { error = "恢复保护已退出"; guard = 0; break; }
         double age = NSProcessInfo.processInfo.systemUptime - begin;
         if (age >= duration) break;
-        if (rpm && (!fan_temperature_ok(initial, fan_hottest_die(lease.smc, &sensors)) ||
-                    NSProcessInfo.processInfo.thermalState != NSProcessInfoThermalStateNominal)) {
+        double elapsed = NSProcessInfo.processInfo.systemUptime - traceBegin;
+        bool due = hasSensors && elapsed >= thermal.nextSample;
+        double current = (rpm || due) ? fan_hottest_die(lease.smc, &sensors) : -1;
+        bool hot = rpm && (!fan_temperature_ok(initial, current) ||
+                           NSProcessInfo.processInfo.thermalState != NSProcessInfoThermalStateNominal);
+        if (due || hot) {
+            thermal_sample(&thermal, elapsed, current);
+            thermal.nextSample = elapsed + cadence;
+        } else if (rpm) {
+            thermal_accumulate(&thermal, current);
+        }
+        if (hot) {
             reason = "检测到温度变化，已提前交还系统控制"; break;
         }
         bool stable = true;
@@ -232,6 +256,12 @@ static int control(bool automatic, int index, int rpm, int duration, pid_t keepe
     if (guard > 0) {
         int status;
         if (waitpid(guard, &status, 0) == guard && WIFEXITED(status) && WEXITSTATUS(status) == 0) restored = true;
+    }
+    if (verified && hasSensors) {
+        thermal.duration = NSProcessInfo.processInfo.systemUptime - traceBegin;
+        thermal.after = fan_hottest_die(lease.smc, &sensors);
+        thermal_sample(&thermal, thermal.duration, thermal.after);
+        thermal_emit((restored && !error) ? stdout : stderr, &thermal);
     }
     IODeregisterForSystemPower(&notifier); IOServiceClose(lease.power);
     CFRunLoopRemoveSource(CFRunLoopGetCurrent(), IONotificationPortGetRunLoopSource(port), kCFRunLoopDefaultMode);

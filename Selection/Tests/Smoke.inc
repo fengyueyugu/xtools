@@ -1,3 +1,12 @@
+// A second process pastes through AppKit's native text editor and reads only its named fixture board.
+if CommandLine.arguments.count == 4, CommandLine.arguments[1] == "--paste-fixture" {
+    let board = NSPasteboard(name: .init(CommandLine.arguments[2]))
+    let editor = NSTextView()
+    editor.isRichText = false
+    let pasted = editor.readSelection(from: board, type: .string)
+    exit(pasted && editor.string == CommandLine.arguments[3] ? 0 : 1)
+}
+
 
 private final class SelectionClickFixture: NSObject {
     let board = NSPasteboard.withUniqueName()
@@ -95,8 +104,11 @@ private func testSelection() {
 
     let bytes: [UInt8] = [1, 4, 8]
     let point = AXTextMarkerCreate(nil, bytes, bytes.count)
-    let rangeA = AXTextMarkerRangeCreate(nil, point, point)
-    let rangeB = AXTextMarkerRangeCreate(nil, point, point)
+    let next = AXTextMarkerCreate(nil, [2, 4, 8], 3)
+    let end = AXTextMarkerCreate(nil, [3, 4, 8], 3)
+    let rangeA = AXTextMarkerRangeCreate(nil, point, end)
+    let rangeB = AXTextMarkerRangeCreate(nil, next, end)
+    precondition(!CFEqual(rangeA, rangeB))
     fixture.sample(marker: rangeA).copyIfUnchanged(since: fixture.sample(marker: rangeB), to: board)
     precondition(board.string(forType: .string) == original.text)
 
@@ -194,3 +206,127 @@ extension SelectionCompatibility {
     }
 }
 SelectionCompatibility.verifySessionIsolation()
+
+extension SelectionPanel {
+    fileprivate var visibleMessage: String? { feedback.isHidden ? nil : feedbackLabel.stringValue }
+}
+
+extension SelectionCompatibility {
+    fileprivate func beginIsolatedSample(_ sample: Sample) -> NSPasteboard {
+        precondition(active == nil)
+        let output = NSPasteboard.withUniqueName()
+        active = sample
+        board = output
+        return output
+    }
+}
+
+private func pasteInNewProcess(from board: NSPasteboard, expected: String) throws {
+    let child = Process()
+    child.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+    child.arguments = ["--paste-fixture", board.name.rawValue, expected]
+    try child.run()
+    child.waitUntilExit()
+    precondition(child.terminationStatus == 0, "A separate NSTextView could not paste the written plain text")
+}
+
+extension SelectionCopyController {
+    fileprivate static func verifyPanelTransaction(verification: Bool, changeSelection: Bool) throws {
+        let sample = SelectionCompatibility.Sample(surface: .textEdit, appVersion: "fixture")
+        let output = NSPasteboard.withUniqueName()
+        defer { output.releaseGlobally() }
+        let lab = SelectionCompatibility.shared
+        let verificationBoard = verification ? lab.beginIsolatedSample(sample) : nil
+        defer { if verification { lab.cancel() } }
+
+        let source = AXUIElementCreateApplication(getpid())
+        let editor = NSTextView()
+        editor.string = "文稿 \(sample.token(1)) 已选"
+        let range = (editor.string as NSString).range(of: sample.token(1))
+        editor.setSelectedRange(range)
+        let original = SelectionSnapshot(pid: getpid(), element: source, focus: source,
+            text: editor.accessibilitySelectedText()!, range: CFRange(location: range.location, length: range.length),
+            marker: nil, bounds: nil)
+        if changeSelection { editor.setSelectedRange(NSRange(location: 0, length: 2)) }
+        let freshRange = editor.accessibilitySelectedTextRange()
+        let checked = SelectionSnapshot(pid: getpid(), element: source, focus: source,
+            text: editor.accessibilitySelectedText()!, range: CFRange(location: freshRange.location, length: freshRange.length),
+            marker: nil, bounds: nil)
+        let gate = DispatchSemaphore(value: 0)
+        var runtime = SelectionRuntime()
+        runtime.frontPID = { getpid() }
+        runtime.frontBundle = { sample.surface.bundleID }
+        runtime.authorized = { true }
+        runtime.normalBoard = { output }
+        runtime.read = { _, _, _, previous in
+            precondition(previous != nil)
+            _ = gate.wait(timeout: .now() + 2)
+            return checked
+        }
+        let controller = SelectionCopyController(runtime: runtime)
+        controller.enabled = true
+        controller.pid = getpid()
+        let screen = NSScreen.screens.first!.visibleFrame
+        controller.present(original, mouse: CGPoint(x: screen.midX, y: screen.midY), desktopTop: screen.maxY)
+        let panel = controller.panel!
+        defer { controller.setEnabled(false) }
+        panel.setFrameOrigin(NSPoint(x: -8800, y: -8800))
+        guard let button = panel.contentView?.subviews.compactMap({ $0 as? SelectionButton }).first(where: { $0.tag == SelectionAction.copy.rawValue }) else {
+            fatalError("No copy button")
+        }
+        precondition(!button.needsPanelToBecomeKey)
+        if verification { precondition(button.title == "验证复制") }
+        output.setString("上次内容", forType: .string)
+        // Route a complete mouse press/release through AppKit window hit testing and button tracking.
+        let click = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+        func mouse(_ type: NSEvent.EventType) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: click, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                               windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+        }
+        let down = mouse(.leftMouseDown)
+        NSApp.postEvent(mouse(.leftMouseUp), atStart: true)
+        panel.sendEvent(down)
+        precondition(panel.visibleMessage == "正在处理" && panel.isVisible && !panel.isKeyWindow)
+        controller.received(source, kAXFocusedUIElementChangedNotification)
+        controller.received(source, kAXSelectedTextChangedNotification)
+        precondition(output.string(forType: .string) == "上次内容")
+        gate.signal()
+        let deadline = Date(timeIntervalSinceNow: 2)
+        while controller.phase != .receipt, Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+        let expected = changeSelection ? "选区已变化" : verification ? "验证板已写入" : "已复制"
+        precondition(controller.phase == .receipt && panel.visibleMessage == expected, "Missing confirmed action outcome")
+        if verification || changeSelection { precondition(output.string(forType: .string) == "上次内容") }
+        if !changeSelection { try pasteInNewProcess(from: verificationBoard ?? output, expected: sample.token(1)) }
+    }
+
+    fileprivate static func verifySourceUnavailableBeforeRead() {
+        let sample = SelectionCompatibility.Sample(surface: .textEdit, appVersion: "fixture")
+        let board = SelectionCompatibility.shared.beginIsolatedSample(sample)
+        var runtime = SelectionRuntime()
+        runtime.frontBundle = { nil }
+        runtime.read = { _, _, _, _ in fatalError("Unavailable source reached AX reader") }
+        let controller = SelectionCopyController(runtime: runtime)
+        controller.pid = getpid()
+        controller.enabled = true
+        defer { controller.setEnabled(false) }
+        let source = AXUIElementCreateApplication(getpid())
+        controller.panel = SelectionPanel(target: controller, action: #selector(copySelection(_:)))
+        let original = SelectionSnapshot(pid: getpid(), element: source, focus: source, text: sample.token(1),
+                                         range: nil, marker: nil, bounds: nil)
+        let generation = board.changeCount
+        controller.schedule(hint: source, mouse: nil, copy: original)
+        guard controller.phase == .receipt, controller.panel?.visibleMessage == "无法复核选区",
+              board.changeCount == generation else {
+            print("FAIL: an unavailable verification source left the copy button without a result")
+            exit(1)
+        }
+    }
+}
+
+SelectionCopyController.verifySourceUnavailableBeforeRead()
+try SelectionCopyController.verifyPanelTransaction(verification: false, changeSelection: false)
+try SelectionCopyController.verifyPanelTransaction(verification: false, changeSelection: true)
+try SelectionCopyController.verifyPanelTransaction(verification: true, changeSelection: false)
+print("Production panel clicks survived duplicate AX notifications, pasted plain text in a second NSTextView process, rejected a changed selection and isolated verification clipboard writes.")

@@ -14,6 +14,31 @@ MainActor.assumeIsolated {
     tool.clipboard = true
     let restored = ScreenshotTool(prefs: defaults)
     precondition(restored.mode == .window && restored.format == "jpg" && restored.delay == 5 && restored.clipboard)
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("XTools 截图 " + UUID().uuidString)
+    try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    tool.directory = folder
+    let resolved = try! tool.verifiedDirectory()
+    precondition(resolved.standardizedFileURL.path == folder.standardizedFileURL.path)
+    var openCount = 0
+    let recordOpen: ScreenshotTool.OpenURLs = { urls, app, configuration, _ in
+        openCount += 1
+        precondition(urls.count == 1 && urls[0].standardizedFileURL.path == folder.standardizedFileURL.path)
+        precondition(Bundle(url: app)?.bundleIdentifier == "com.apple.finder" && configuration.activates)
+    }
+    tool.openDirectory(using: recordOpen)
+    precondition(openCount == 1)
+    try! FileManager.default.removeItem(at: folder)
+    tool.openDirectory(using: recordOpen)
+    precondition(tool.status.contains("不可用") && openCount == 1)
+    try! Data().write(to: folder)
+    tool.openDirectory(using: recordOpen)
+    precondition(tool.status.contains("不可用") && openCount == 1)
+    try! FileManager.default.removeItem(at: folder)
+    try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    tool.openDirectory(using: recordOpen)
+    precondition(openCount == 2 && tool.status.isEmpty)
+    print("Open screenshot directory: verified real Finder bundle, exact selected folder, deletion, regular file replacement and recovery")
     let url = URL(fileURLWithPath: "/tmp/a b.png")
     for mode in CaptureMode.allCases {
         let options = CaptureOptions(mode: mode, format: "png", delay: 3, sound: false, shadow: false, cursor: true)

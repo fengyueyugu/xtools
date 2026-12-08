@@ -86,6 +86,50 @@ enum GestureScope: Hashable, Codable {
     }
 }
 
+/// Presets are stored as ordinary physical-key chords, so existing rules and older readers keep working.
+enum GestureShortcutPreset: String, CaseIterable, Identifiable {
+    case copy, paste, cut, selectAll, undo, redo
+    case newWindow, newTab, closeWindow, reopenTab, save, printDocument
+    case find, findNext, findPrevious, addressBar, reload
+    case minimize, fullScreen
+
+    enum Group: String, CaseIterable { case edit = "文本编辑", document = "窗口与文稿", navigation = "查找与导航" }
+    var id: Self { self }
+
+    var specification: (group: Group, name: String, key: UInt16, flags: NSEvent.ModifierFlags) {
+        switch self {
+        case .copy: (.edit, "复制", 8, .command)
+        case .paste: (.edit, "粘贴", 9, .command)
+        case .cut: (.edit, "剪切", 7, .command)
+        case .selectAll: (.edit, "全选", 0, .command)
+        case .undo: (.edit, "撤销", 6, .command)
+        case .redo: (.edit, "重做", 6, [.command, .shift])
+        case .newWindow: (.document, "新建窗口或文稿", 45, .command)
+        case .newTab: (.document, "新建标签页", 17, .command)
+        case .closeWindow: (.document, "关闭窗口或标签页", 13, .command)
+        case .reopenTab: (.document, "重新打开关闭的标签页", 17, [.command, .shift])
+        case .save: (.document, "保存", 1, .command)
+        case .printDocument: (.document, "打印", 35, .command)
+        case .find: (.navigation, "查找", 3, .command)
+        case .findNext: (.navigation, "查找下一个", 5, .command)
+        case .findPrevious: (.navigation, "查找上一个", 5, [.command, .shift])
+        case .addressBar: (.navigation, "定位地址栏", 37, .command)
+        case .reload: (.navigation, "刷新", 15, .command)
+        case .minimize: (.document, "最小化窗口", 46, .command)
+        case .fullScreen: (.document, "切换全屏", 3, [.control, .command])
+        }
+    }
+
+    var chord: ShortcutChord { ShortcutChord(keyCode: specification.key, modifiers: specification.flags) }
+    var label: String { specification.name + "  " + chord.displayName }
+}
+
+struct GestureAdoptionRequest: Equatable, Identifiable {
+    let id = UUID()
+    let trigger: TrackpadGesture
+    let scope: GestureScope
+}
+
 enum GestureBindingAction: Hashable, Codable {
     case chord(ShortcutChord)
     case previousTab
@@ -95,7 +139,8 @@ enum GestureBindingAction: Hashable, Codable {
     var label: String {
         switch self {
         case .ignore: "忽略此手势"
-        case .chord(let value): value.displayName
+        case .chord(let value):
+            GestureShortcutPreset.allCases.first { $0.chord == value }?.label ?? value.displayName
         case .previousTab: "上一个标签页"
         case .nextTab: "下一个标签页"
         }
@@ -186,6 +231,17 @@ final class GestureBindingStore: ObservableObject {
             }
         }
         return best
+    }
+
+    func exactBinding(for trigger: TrackpadGesture, scope: GestureScope) -> GestureBinding? {
+        bindings.first { $0.trigger == trigger && $0.scope.identifier == scope.identifier }
+    }
+
+    func previewRule(for trigger: TrackpadGesture, scope: GestureScope) -> GestureBinding? {
+        if case .application(let bundle, _) = scope { return rule(for: trigger, bundle: bundle) }
+        if let exact = exactBinding(for: trigger, scope: scope), exact.enabled { return exact }
+        if scope == .browsers, let inherited = exactBinding(for: trigger, scope: .allApps), inherited.enabled { return inherited }
+        return nil
     }
 
     func issue(for candidate: GestureBinding) -> String? {

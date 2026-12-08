@@ -35,6 +35,8 @@ enum ToolPage: String, CaseIterable, Identifiable {
 
 @MainActor final class ToolModel: ObservableObject {
     @Published var page: ToolPage = .overview
+    @Published var pendingGestureAdoption: GestureAdoptionRequest?
+    var showGestureBindings: (() -> Void)?
     @Published var querySeed: ShortcutChord?
     let screenshots = ScreenshotTool()
     var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.1" }
@@ -70,6 +72,12 @@ enum ToolPage: String, CaseIterable, Identifiable {
         }
         gestureController.onStatusChange = { [weak self] message in
             self?.gestureDetail = message
+        }
+        gestureController.onAdopt = { [weak self] request in
+            guard let self else { return }
+            pendingGestureAdoption = request
+            page = .gestures
+            showGestureBindings?()
         }
     }
 

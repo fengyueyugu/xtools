@@ -19,6 +19,7 @@ import SwiftUI
         item.menu = menu
         statusItem = item
 
+        model.showGestureBindings = { [weak self] in self?.showPanel() }
         model.screenshots.onNeedsAttention = { [weak self] in
             guard let self else { return }
             if self.model.page == .screenshots && self.window?.isKeyWindow == true { return }

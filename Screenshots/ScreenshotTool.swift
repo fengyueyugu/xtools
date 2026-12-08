@@ -135,6 +135,32 @@ enum CaptureOutput {
         } catch { hotKeyError = error.localizedDescription; rejectedShortcut = chord }
     }
 
+    typealias OpenURLs = ([URL], URL, NSWorkspace.OpenConfiguration, (@Sendable (NSRunningApplication?, Error?) -> Void)?) -> Void
+
+    func openDirectory(using open: OpenURLs = NSWorkspace.shared.open(_:withApplicationAt:configuration:completionHandler:)) {
+        guard let target = try? verifiedDirectory() else {
+            status = "截图目录已移动或不可用，请重新选择保存位置。"
+            return
+        }
+        guard let finder = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.finder") else {
+            status = "未找到 Finder。"; return
+        }
+        status = ""
+        open([target], finder, .init()) { [weak self] _, error in
+            if let error { Task { @MainActor in self?.status = error.localizedDescription } }
+        }
+    }
+
+    func verifiedDirectory() throws -> URL {
+        // URL resource values can remain cached after a directory is deleted or replaced.
+        var isDirectory = ObjCBool(false)
+        guard directory.isFileURL, FileManager.default.fileExists(atPath: directory.path, isDirectory: &isDirectory),
+              isDirectory.boolValue else {
+            throw CocoaError(.fileReadNoSuchFile)
+        }
+        return directory
+    }
+
     func chooseFolder() {
         let picker = NSOpenPanel()
         picker.canChooseFiles = false
@@ -293,14 +319,16 @@ struct ScreenshotSettingsView: View {
                         }.labelsHidden().pickerStyle(.segmented)
                     }
                 }
-                if tool.mode == .area || !tool.clipboard {
-                    GridRow {
-                        Text("保存位置").foregroundStyle(.secondary)
-                        HStack {
-                            Image(systemName: "folder"); Text(tool.directory.path).lineLimit(1).truncationMode(.middle)
-                            Spacer(); Button("选择…", action: tool.chooseFolder)
-                        }
+                GridRow {
+                    Text("保存位置").foregroundStyle(.secondary)
+                    HStack {
+                        Image(systemName: "folder"); Text(tool.directory.path).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Button("打开截图目录") { tool.openDirectory() }
+                        Button("选择…", action: tool.chooseFolder)
                     }
+                }
+                if tool.mode == .area || !tool.clipboard {
                     GridRow {
                         Text("文件格式").foregroundStyle(.secondary)
                         Picker("文件格式", selection: $tool.format) {

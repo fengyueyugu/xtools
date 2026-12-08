@@ -1,26 +1,6 @@
 import AppKit
 import Darwin
 
-enum FinderCommand: String, Codable {
-    case copyPaths, cut, paste, terminal, newText, newMarkdown, newRTF, copyTo, moveTo, favorite, appleTerminal
-
-    var title: String {
-        switch self {
-        case .copyPaths: return "复制路径"
-        case .cut: return "剪切"
-        case .paste: return "粘贴并移动到此处"
-        case .terminal: return "在此打开 iTerm"
-        case .appleTerminal: return "在此打开终端"
-        case .newText: return "文本文档 (.txt)"
-        case .newMarkdown: return "Markdown (.md)"
-        case .newRTF: return "富文本文档 (.rtf)"
-        case .copyTo: return "复制到…"
-        case .moveTo: return "移动到…"
-        case .favorite: return "打开常用目录"
-        }
-    }
-}
-
 struct FinderError: LocalizedError {
     let message: String
     init(_ message: String) { self.message = message }
@@ -124,13 +104,9 @@ enum FinderActions {
     }
 
     static func createDocument(_ kind: FinderCommand, in folder: URL) throws -> URL {
-        let ext: String, contents: Data
-        switch kind {
-        case .newText: ext = "txt"; contents = Data()
-        case .newMarkdown: ext = "md"; contents = Data()
-        case .newRTF: ext = "rtf"; contents = Data(#"{\rtf1\ansi }"#.utf8)
-        default: throw FinderError("不支持此文档类型。")
-        }
+        guard let template = kind.template else { throw FinderError("不支持此文档类型。") }
+        let contents = try template.contents()
+        let ext = template.ext
         for number in 1...10000 {
             let name = number == 1 ? "未命名" : "未命名 " + String(number)
             let file = folder.appendingPathComponent(name).appendingPathExtension(ext)

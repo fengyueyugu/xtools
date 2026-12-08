@@ -40,6 +40,9 @@ if result.returncode:
 else:
     data = json.loads(result.stdout)
     assert 0 <= len(data['fans']) <= 8
+    assert 'temperature' in data
+    if data['temperature'] is not None:
+        assert data['sensorCount'] > 0 and 5 <= data['temperature'] <= 125
     monitor = subprocess.Popen([str(helper),'monitor'],stdin=subprocess.PIPE,stdout=subprocess.PIPE)
     assert len(json.loads(monitor.stdout.readline())['fans']) == len(data['fans'])
     monitor.stdin.close(); assert monitor.wait(timeout=3) == 0
@@ -50,5 +53,5 @@ if os.geteuid() != 0:
 assert subprocess.run([str(helper),'boost','-1','0','2000','1'],capture_output=True).returncode
 print('Fan packaging, authorization script, digest tamper rejection, input bounds and stream cleanup passed')
 PY
-xcrun swiftc -swift-version 5 -warnings-as-errors Fans/FanReceipt.swift Fans/FanController.swift Fans/Tests/Receipt/main.swift -o "$tmp/check-receipt"
+xcrun swiftc -swift-version 5 -warnings-as-errors Fans/FanTemperature.swift Fans/FanReceipt.swift Fans/FanController.swift Fans/Tests/Receipt/main.swift -o "$tmp/check-receipt"
 "$tmp/check-receipt"

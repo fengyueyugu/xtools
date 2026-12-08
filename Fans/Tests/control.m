@@ -27,6 +27,16 @@ bool fan_find_die_sensors(io_connect_t c, DieSensors *s) { (void)c; (void)s; ret
 double fan_hottest_die(io_connect_t c, const DieSensors *s) { (void)c; (void)s; return -1; }
 
 int main(void) {
+    ThermalLog thermal = {.before = 70.5, .after = 62.0, .duration = 5.1};
+    thermal_sample(&thermal, 0, thermal.before);
+    thermal_sample(&thermal, 2.5, -1);
+    thermal_sample(&thermal, thermal.duration, thermal.after);
+    assert(thermal.valid == 2 && thermal.missing == 1 && thermal.low == 62.0 && thermal.high == 70.5);
+    FILE *report = tmpfile(); assert(report);
+    thermal_emit(report, &thermal); rewind(report);
+    char text[2048] = {0}; assert(fgets(text, sizeof(text), report)); fclose(report);
+    assert(strstr(text, "\"start\":70.50") && strstr(text, "\"end\":62.00") && strstr(text, "[/XTools:thermal]"));
+    puts("Bounded sensor summary used measured endpoints and excluded failed readings");
     Fan f = (Fan){.rpm = 3500, .min = 2300, .max = 7800, .goal = 3750, .mode_value = 0};
     strcpy(f.mode.name, "F0md"); f.mode.flags = f.target.flags = 0x40;
     double target;

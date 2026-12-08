@@ -3,9 +3,21 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct GestureBindingsView: View {
-    @ObservedObject private var store = GestureBindingStore.shared
+    @ObservedObject private var store: GestureBindingStore
+    @Binding var adoption: GestureAdoptionRequest?
     @State private var editing: BindingDraft?
     @State private var deleting: GestureBinding?
+
+    init(adoption: Binding<GestureAdoptionRequest?> = .constant(nil), store: GestureBindingStore = .shared) {
+        _adoption = adoption
+        self.store = store
+    }
+
+    private func openAdoption() {
+        guard let request = adoption, editing == nil, deleting == nil else { return }
+        editing = BindingDraft(adopting: request, store: store)
+        adoption = nil
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -62,7 +74,10 @@ struct GestureBindingsView: View {
                 }
             }
         }
-        .sheet(item: $editing) { draft in GestureBindingEditor(initial: draft, store: store) }
+        .onAppear(perform: openAdoption)
+        .onChange(of: adoption?.id) { _, _ in openAdoption() }
+        .onChange(of: deleting?.id) { _, _ in openAdoption() }
+        .sheet(item: $editing, onDismiss: openAdoption) { draft in GestureBindingEditor(initial: draft, store: store) }
         .confirmationDialog("删除这个手势绑定？", isPresented: Binding(get: { deleting != nil },
             set: { if !$0 { deleting = nil } }), presenting: deleting) { rule in
             Button("删除“" + rule.trigger.label + "”", role: .destructive) { store.remove(rule.id) }
@@ -79,7 +94,22 @@ struct BindingDraft: Identifiable {
     var enabled = true
     var existing = false
 
-    enum ActionChoice: Hashable { case keys, previous, next, ignore }
+    enum ActionChoice: Hashable { case keys, previous, next, ignore, preset(GestureShortcutPreset) }
+
+    init(adopting request: GestureAdoptionRequest, store: GestureBindingStore) {
+        if let exact = store.exactBinding(for: request.trigger, scope: request.scope) {
+            self.init(rule: exact)
+        } else if let inherited = store.previewRule(for: request.trigger, scope: request.scope) {
+            self.init(rule: inherited)
+            id = UUID()
+            scope = request.scope
+            existing = false
+            enabled = true
+        } else {
+            self.init(trigger: request.trigger)
+            scope = request.scope
+        }
+    }
 
     init(trigger: TrackpadGesture) { self.trigger = trigger }
     init(rule: GestureBinding) {
@@ -90,16 +120,23 @@ struct BindingDraft: Identifiable {
         existing = true
         switch rule.action {
         case .ignore: action = .ignore
-        case .chord(let value): shortcut = value
+        case .chord(let value):
+            shortcut = value
+            action = GestureShortcutPreset.allCases.first { $0.chord == value }.map(ActionChoice.preset) ?? .keys
         case .previousTab: action = .previous
         case .nextTab: action = .next
         }
+    }
+
+    var scopeSupportsBrowserActions: Bool {
+        scope == .browsers || GestureScope.browserIDs.contains(scope.identifier)
     }
 
     var binding: GestureBinding? {
         let operation: GestureBindingAction
         switch action {
         case .ignore: operation = .ignore
+        case .preset(let preset): operation = .chord(preset.chord)
         case .keys:
             guard let shortcut else { return nil }
             operation = .chord(shortcut)
@@ -143,22 +180,36 @@ struct GestureBindingEditor: View {
                     }
                 }
                 Picker("触发动作", selection: $draft.action) {
+                    Text("自定义组合键").tag(BindingDraft.ActionChoice.keys)
+                    Section(draft.scopeSupportsBrowserActions ? "浏览器标签" : "浏览器标签 · 需选择浏览器范围") {
+                        Text("上一个浏览器标签页").tag(BindingDraft.ActionChoice.previous)
+                            .disabled(!draft.scopeSupportsBrowserActions)
+                        Text("下一个浏览器标签页").tag(BindingDraft.ActionChoice.next)
+                            .disabled(!draft.scopeSupportsBrowserActions)
+                    }
+                    ForEach(GestureShortcutPreset.Group.allCases, id: \.self) { group in
+                        Section(group.rawValue) {
+                            ForEach(GestureShortcutPreset.allCases.filter { $0.specification.group == group }) { preset in
+                                Text(preset.label).tag(BindingDraft.ActionChoice.preset(preset))
+                            }
+                        }
+                    }
                     Text("在此应用忽略手势").tag(BindingDraft.ActionChoice.ignore)
-                    Text("发送快捷键").tag(BindingDraft.ActionChoice.keys)
-                    Text("上一个浏览器标签页").tag(BindingDraft.ActionChoice.previous)
-                    Text("下一个浏览器标签页").tag(BindingDraft.ActionChoice.next)
                 }
                 .onChange(of: draft.action) { _, choice in
-                    if (choice == .previous || choice == .next) && draft.scope != .browsers && !GestureScope.browserIDs.contains(draft.scope.identifier) {
-                        draft.scope = .browsers
-                    }
+                    if case .preset(let preset) = choice { draft.shortcut = preset.chord }
                 }
-                if draft.action == .keys {
+                switch draft.action {
+                case .keys, .preset:
                     LabeledContent("快捷键") {
-                        ShortcutRecorder(chord: $draft.shortcut)
-                            .frame(minWidth: 156, minHeight: 27)
+                        ShortcutRecorder(chord: Binding(get: { draft.shortcut }, set: { value in
+                            draft.shortcut = value
+                            draft.action = .keys
+                        })).frame(minWidth: 156, minHeight: 27)
                     }
+                default: EmptyView()
                 }
+                Toggle("启用此绑定", isOn: $draft.enabled)
             }
             if draft.action == .ignore {
                 Text("在指定应用内阻止本手势的通用绑定。关闭这条排除规则后将恢复继承。")

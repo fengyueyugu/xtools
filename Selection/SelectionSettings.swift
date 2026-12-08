@@ -22,10 +22,12 @@ enum SelectionAction: Int, CaseIterable, Identifiable {
 }
 
 struct SelectionStyle: Equatable {
+    let verification: Bool
     let compact: Bool
     let actions: [SelectionAction]
     init(_ prefs: UserDefaults = .standard, verification: Bool = false) {
-        compact = prefs.bool(forKey: "selection.iconsOnly")
+        self.verification = verification
+        compact = !verification && prefs.bool(forKey: "selection.iconsOnly")
         actions = verification ? [.copy] : SelectionAction.allCases.filter { $0 == .copy || prefs.bool(forKey: "selection.action.\($0.rawValue)") }
     }
 }

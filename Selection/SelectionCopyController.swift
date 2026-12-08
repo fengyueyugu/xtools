@@ -2,8 +2,41 @@ import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
 
+// The system services are replaceable by an isolated AX source and named pasteboard in integration tests.
+private struct SelectionRuntime {
+    var read = SelectionReader.read
+    var frontPID: () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
+    var frontBundle: () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
+    var authorized: () -> Bool = { AXIsProcessTrusted() && !IsSecureEventInputEnabled() }
+    var normalBoard: () -> NSPasteboard = { .general }
+}
+
+private enum SelectionResult {
+    case copied, verified, dictionary, changed, unavailable, failed, verificationEnded
+
+    var success: Bool { self == .copied || self == .verified || self == .dictionary }
+    var message: String {
+        switch self {
+        case .copied: return "已复制"
+        case .verified: return "验证板已写入"
+        case .dictionary: return "已打开词典"
+        case .changed: return "选区已变化"
+        case .unavailable: return "无法复核选区"
+        case .failed: return "操作失败"
+        case .verificationEnded: return "验证状态已变化"
+        }
+    }
+}
+
 /// Main-thread controller for the selection copy panel. The host owns the AX permission UI.
 final class SelectionCopyController: NSObject {
+    private enum Phase { case observing, committing, receipt }
+    private var phase = Phase.observing
+    private let runtime: SelectionRuntime
+
+    override init() { runtime = SelectionRuntime(); super.init() }
+    fileprivate init(runtime: SelectionRuntime) { self.runtime = runtime; super.init() }
+
     private var enabled = false
     private var pid: pid_t = 0
     private var workspaceTokens: [NSObjectProtocol] = []
@@ -108,6 +141,9 @@ final class SelectionCopyController: NSObject {
     }
 
     private func received(_ element: AXUIElement, _ name: String) {
+        // A click owns its recheck until it completes. Background AX notifications can
+        // describe the very selection being copied; the fresh read below detects real changes.
+        guard phase == .observing, panel?.isTrackingPress != true else { return }
         if name == kAXSelectedTextChangedNotification {
             guard (UserDefaults.standard.string(forKey: "selection.direction") ?? "any") == "any", mouseDown == nil, NSEvent.pressedMouseButtons & 1 == 0 else { return }
             schedule(hint: element, mouse: nil)
@@ -117,6 +153,12 @@ final class SelectionCopyController: NSObject {
     }
 
     private func received(_ event: NSEvent) {
+        guard phase != .committing else { return }
+        if event.type == .leftMouseDown || event.type == .leftMouseUp,
+           let panel, panel.isVisible, panel.frame.contains(NSEvent.mouseLocation) {
+            mouseDown = nil
+            return
+        }
         switch event.type {
         case .leftMouseDown:
             invalidate()
@@ -140,7 +182,7 @@ final class SelectionCopyController: NSObject {
         }
     }
 
-    private func invalidate() {
+    private func invalidate(hidePanel: Bool = true) {
         version &+= 1
         delay?.cancel()
         delay = nil
@@ -148,17 +190,27 @@ final class SelectionCopyController: NSObject {
         expiry?.cancel()
         expiry = nil
         displayed = nil
-        panel?.orderOut(nil)
+        displayedVerificationID = nil
+        phase = .observing
+        if hidePanel { panel?.orderOut(nil) }
     }
 
     private func schedule(hint: AXUIElement?, mouse: CGPoint?, copy: SelectionSnapshot? = nil, action: SelectionAction = .copy) {
-        invalidate()
-        guard enabled, pid > 0, let desktop = NSScreen.screens.first else { return }
-        if let run = SelectionCompatibility.shared.active,
-           NSWorkspace.shared.frontmostApplication?.bundleIdentifier != run.surface.bundleID { return }
-        let request = Request(version: version, verificationID: SelectionCompatibility.shared.active?.id, pid: pid, hint: hint, mouse: mouse,
+        invalidate(hidePanel: copy == nil)
+        let verification = SelectionCompatibility.shared.active
+        guard enabled, pid > 0, let desktop = NSScreen.screens.first,
+              verification == nil || runtime.frontBundle() == verification?.surface.bundleID else {
+            if copy != nil {
+                if let verification { SelectionCompatibility.shared.recheckFailed(in: verification.id) }
+                finish(.unavailable)
+            }
+            return
+        }
+        let request = Request(version: version, verificationID: verification?.id, pid: pid, hint: hint, mouse: mouse,
                               desktopTop: desktop.frame.maxY, copy: copy, action: action)
         if copy != nil {
+            phase = .committing
+            panel?.showFeedback("正在处理", symbol: "ellipsis", color: .secondaryLabelColor)
             pending = request
             beginNext()
             return
@@ -179,38 +231,59 @@ final class SelectionCopyController: NSObject {
         pending = nil
         busy = true
         let hit = request.mouse.map { CGPoint(x: $0.x, y: request.desktopTop - $0.y) }
+        let read = runtime.read
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let selection = SelectionReader.read(pid: request.pid, hint: request.hint,
-                                                 hit: hit, previous: request.copy)
+            let selection = read(request.pid, request.hint, hit, request.copy)
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.busy = false
-                let check = SelectionCompatibility.shared
-                if request.copy != nil, let id = request.verificationID, request.version == self.version,
-                   selection == nil || NSWorkspace.shared.frontmostApplication?.processIdentifier != request.pid {
-                    check.recheckFailed(in: id)
-                }
-                if request.version == self.version, request.verificationID == check.active?.id, self.enabled, let selection,
-                   NSWorkspace.shared.frontmostApplication?.processIdentifier == request.pid,
-                   AXIsProcessTrusted(), !IsSecureEventInputEnabled() {
-                    if request.verificationID != nil {
-                        let bundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-                        if let original = request.copy {
-                            _ = check.receive(selection.text, bundle: bundle) { board in
-                                selection.copyIfUnchanged(since: original, to: board)
-                            }
-                        } else if check.receive(selection.text, bundle: bundle) {
-                            self.present(selection, mouse: request.mouse, desktopTop: request.desktopTop)
-                        }
-                    } else if let original = request.copy {
-                        selection.copyIfUnchanged(since: original, to: .general, action: request.action)
-                    } else {
-                        self.present(selection, mouse: request.mouse, desktopTop: request.desktopTop)
-                    }
+                if request.version == self.version, self.enabled {
+                    self.complete(request, selection: selection)
                 }
                 self.beginNext()
             }
         }
+    }
+
+    private func complete(_ request: Request, selection: SelectionSnapshot?) {
+        let check = SelectionCompatibility.shared
+        guard request.verificationID == check.active?.id else {
+            if request.copy != nil { finish(.verificationEnded) }
+            return
+        }
+        guard runtime.frontPID() == request.pid, runtime.authorized(), let selection else {
+            if request.copy != nil {
+                if let id = request.verificationID { check.recheckFailed(in: id) }
+                finish(.unavailable)
+            }
+            return
+        }
+        if let original = request.copy {
+            if let runID = request.verificationID {
+                var result = SelectionResult.changed
+                let accepted = check.receive(selection.text, bundle: runtime.frontBundle()) { board in
+                    result = selection.copyIfUnchanged(since: original, to: board)
+                }
+                if !accepted { check.recheckFailed(in: runID) }
+                finish(accepted && result == .copied ? .verified : result)
+            } else {
+                finish(selection.copyIfUnchanged(since: original, to: runtime.normalBoard(), action: request.action))
+            }
+        } else if request.verificationID == nil || check.receive(selection.text, bundle: runtime.frontBundle()) {
+            present(selection, mouse: request.mouse, desktopTop: request.desktopTop)
+        }
+    }
+
+    private func finish(_ result: SelectionResult) {
+        phase = .receipt
+        displayed = nil
+        displayedVerificationID = nil
+        panel?.showFeedback(result.message, symbol: result.success ? "checkmark" : "exclamationmark.circle",
+                            color: result.success ? .systemGreen : .systemOrange)
+        expiry?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.invalidate() }
+        expiry = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + (result.success ? 0.65 : 1.3), execute: work)
     }
 
     private func present(_ selection: SelectionSnapshot, mouse: CGPoint?, desktopTop: CGFloat) {
@@ -236,10 +309,9 @@ final class SelectionCopyController: NSObject {
     }
 
     @objc private func copySelection(_ button: NSButton) {
-        guard let displayed, displayedVerificationID == SelectionCompatibility.shared.active?.id, NSWorkspace.shared.frontmostApplication?.processIdentifier == displayed.pid else {
-            invalidate()
-            return
-        }
+        guard phase == .observing, let displayed else { return }
+        guard displayedVerificationID == SelectionCompatibility.shared.active?.id else { finish(.verificationEnded); return }
+        guard runtime.frontPID() == displayed.pid, runtime.authorized() else { finish(.unavailable); return }
         schedule(hint: displayed.element, mouse: nil, copy: displayed, action: SelectionAction(rawValue: button.tag) ?? .copy)
     }
 }
@@ -254,8 +326,9 @@ private struct SelectionSnapshot {
     let bounds: CGRect?
     var sourceHit: SelectionHit? = nil
 
-    func copyIfUnchanged(since original: Self, to board: NSPasteboard, action: SelectionAction = .copy) {
-        guard matches(original) else { return }
+    @discardableResult
+    func copyIfUnchanged(since original: Self, to board: NSPasteboard, action: SelectionAction = .copy) -> SelectionResult {
+        guard matches(original) else { return .changed }
         let output: String
         switch action {
         case .copy: output = text
@@ -266,11 +339,14 @@ private struct SelectionSnapshot {
             link.scheme = "dict"
             link.host = ""
             link.path = "/" + text
-            if let url = link.url { NSWorkspace.shared.open(url) }
-            return
+            guard let url = link.url, NSWorkspace.shared.open(url) else { return .failed }
+            return .dictionary
         }
+        let item = NSPasteboardItem()
+        guard item.setString(output, forType: .string) else { return .failed }
         board.clearContents()
-        board.setString(output, forType: .string)
+        guard board.writeObjects([item]), board.string(forType: .string) == output else { return .failed }
+        return .copied
     }
 
     private func matches(_ other: Self) -> Bool {
@@ -282,6 +358,9 @@ private struct SelectionSnapshot {
         case let (lhs?, rhs?) where CFEqual(lhs, rhs): break
         default: return false
         }
+        // A concrete range and the same text in the same source identify the selection;
+        // WebKit may regenerate its additional opaque marker objects between AX reads.
+        if range != nil { return true }
         switch (marker, other.marker) {
         case (nil, nil): return true
         case let (lhs?, rhs?): return CFEqual(lhs, rhs)
@@ -490,19 +569,49 @@ private enum SelectionReader {
 }
 
 private final class SelectionButton: NSButton {
+    private(set) var trackingPress = false
+    override var needsPanelToBecomeKey: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        trackingPress = true
+        layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.15).cgColor
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            let press = CABasicAnimation(keyPath: "transform.scale")
+            press.fromValue = 1.0
+            press.toValue = 0.94
+            press.duration = 0.08
+            press.fillMode = .forwards
+            press.isRemovedOnCompletion = false
+            layer?.add(press, forKey: "press")
+        }
+        defer {
+            trackingPress = false
+            layer?.removeAnimation(forKey: "press")
+            layer?.backgroundColor = nil
+        }
+        super.mouseDown(with: event)
+    }
 }
 
 private final class SelectionPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
+    private let toolbarWidth: CGFloat
+    private var buttons: [SelectionButton] = []
+    private let feedback = NSStackView()
+    private let feedbackLabel = NSTextField(labelWithString: "")
+    private let feedbackIcon = NSImageView()
+    var isTrackingPress: Bool { buttons.contains(where: { $0.trackingPress }) }
+
     init(target: AnyObject, action: Selector, style: SelectionStyle = SelectionStyle()) {
         let widths: [CGFloat] = style.actions.map { item in
             if style.compact { return 36 }
-            return CGFloat(item.title.count * 14 + 38)
+            return CGFloat((style.verification ? "验证复制" : item.title).count * 14 + 38)
         }
-        let size = NSSize(width: widths.reduce(8, +), height: 36)
+        toolbarWidth = widths.reduce(8, +)
+        let size = NSSize(width: toolbarWidth, height: 36)
         super.init(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel],
                    backing: .buffered, defer: false)
         isFloatingPanel = true
@@ -524,24 +633,69 @@ private final class SelectionPanel: NSPanel {
 
         var left: CGFloat = 4
         for (item, width) in zip(style.actions, widths) {
-            let button = SelectionButton(title: style.compact ? "" : item.title, target: target, action: action)
+            let title = style.verification ? "验证复制" : item.title
+            let button = SelectionButton(title: style.compact ? "" : title, target: target, action: action)
+            button.wantsLayer = true
+            button.layer?.cornerRadius = 7
             button.setButtonType(.momentaryChange)
             button.isBordered = false
             button.tag = item.rawValue
             button.image = NSImage(systemSymbolName: item.symbol, accessibilityDescription: nil)
             button.imagePosition = style.compact ? .imageOnly : .imageLeading
             button.imageHugsTitle = true
-            button.toolTip = item.title
-            button.setAccessibilityLabel(item.title)
+            button.toolTip = style.verification ? "复制到验证专用剪贴板" : item.title
+            button.setAccessibilityLabel(button.toolTip)
             button.font = .systemFont(ofSize: 13, weight: .medium)
             button.refusesFirstResponder = true
             button.frame = NSRect(x: left, y: 0, width: width, height: size.height)
             material.addSubview(button)
+            buttons.append(button)
             left += width
+        }
+        feedback.orientation = .horizontal
+        feedback.spacing = 6
+        feedback.alignment = .centerY
+        feedback.translatesAutoresizingMaskIntoConstraints = false
+        feedbackLabel.font = .systemFont(ofSize: 13, weight: .medium)
+        feedbackIcon.imageScaling = .scaleProportionallyDown
+        feedback.addArrangedSubview(feedbackIcon)
+        feedback.addArrangedSubview(feedbackLabel)
+        material.addSubview(feedback)
+        NSLayoutConstraint.activate([
+            feedback.centerXAnchor.constraint(equalTo: material.centerXAnchor),
+            feedback.centerYAnchor.constraint(equalTo: material.centerYAnchor),
+            feedbackIcon.widthAnchor.constraint(equalToConstant: 16),
+            feedbackIcon.heightAnchor.constraint(equalToConstant: 16)
+        ])
+        feedback.isHidden = true
+    }
+
+    func showFeedback(_ message: String, symbol: String, color: NSColor) {
+        buttons.forEach { $0.isHidden = true }
+        feedbackLabel.stringValue = message
+        feedbackIcon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        feedbackIcon.contentTintColor = color
+        feedback.isHidden = false
+        let width = max(84, feedbackLabel.intrinsicContentSize.width + 46)
+        var origin = CGPoint(x: frame.midX - width / 2, y: frame.minY)
+        if let visible = screen?.visibleFrame {
+            origin.x = min(max(origin.x, visible.minX + 4), visible.maxX - width - 4)
+        }
+        setFrame(NSRect(origin: origin, size: NSSize(width: width, height: frame.height)), display: true)
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            feedback.wantsLayer = true
+            let appear = CABasicAnimation(keyPath: "opacity")
+            appear.fromValue = 0.45
+            appear.toValue = 1.0
+            appear.duration = 0.12
+            feedback.layer?.add(appear, forKey: "receipt")
         }
     }
 
     func present(near point: NSPoint, within screen: NSRect) {
+        feedback.isHidden = true
+        buttons.forEach { $0.isHidden = false }
+        setContentSize(NSSize(width: toolbarWidth, height: 36))
         let size = frame.size
         let x = max(screen.minX + 4, min(point.x - size.width / 2, screen.maxX - size.width - 4))
         let upper = point.y + 12

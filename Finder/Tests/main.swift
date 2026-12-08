@@ -154,3 +154,30 @@ func tryDevice(_ url: URL) -> dev_t {
     precondition(stat(url.path, &info) == 0)
     return info.st_dev
 }
+
+// Production dispatch authenticates the Apple event before calling this parser.
+let bridgeSelection = [URL(fileURLWithPath: "/tmp/a b/#?中文")]
+let address = try FinderBridge.address(for: FinderRequest(command: .copyTo, urls: bridgeSelection))
+var incoming = FinderIncomingRequests()
+let received = try incoming.consume(address)
+precondition(received?.command == .copyTo && received?.urls == bridgeSelection)
+let duplicate = try incoming.consume(address)
+precondition(duplicate == nil)
+let legacyInNewParser = try incoming.consume(link)
+precondition(legacyInNewParser == nil)
+let badQuery = URL(string: "xtools-finder://action/" + UUID().uuidString + "?paths=etc#e30=")!
+let forged = try incoming.consume(badQuery)
+precondition(forged == nil)
+let tooLarge = Data(repeating: 65, count: FinderBridge.payloadLimit + 8)
+rejects {
+    let oversized = URL(fileURLWithPath: "/tmp/" + String(decoding: tooLarge, as: UTF8.self))
+    _ = try FinderBridge.address(for: FinderRequest(command: .copyTo, urls: [oversized]))
+}
+for command in FinderCommand.allCases {
+    if let template = command.template {
+        let base = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("Finder/Templates")
+        let data = try template.contents(resources: base)
+        if template.text == nil { precondition(data.starts(with: [0x50, 0x4b, 0x03, 0x04])) }
+    }
+}
+print("Finder verified request encoding, replay, size limits and template resources")

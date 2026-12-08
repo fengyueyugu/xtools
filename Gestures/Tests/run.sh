@@ -59,9 +59,15 @@ PY
 xcrun swiftc -swift-version 5 -warnings-as-errors Gestures/GestureContext.swift Gestures/Tests/Focus/main.swift -o build/check-gesture-focus
 build/check-gesture-focus
 
-xcrun swiftc -swift-version 5 -warnings-as-errors Gestures/ShortcutChord.swift Gestures/ShortcutCaptureSession.swift Gestures/GestureBindings.swift Gestures/GestureTestView.swift \
-  Gestures/Tests/Bindings/main.swift -o build/check-gesture-bindings
+xcrun swiftc -swift-version 5 -warnings-as-errors Gestures/ShortcutChord.swift Gestures/ShortcutCaptureSession.swift Gestures/GestureBindings.swift Gestures/GestureLearning.swift Gestures/GestureTestView.swift App/GestureBindingsView.swift \
+  Gestures/Tests/Bindings/*.swift -o build/check-gesture-bindings
 build/check-gesture-bindings
+
+build/gesture-replay < Gestures/Tests/four-tap.frames > build/gesture-learning-replay.txt
+xcrun swiftc -swift-version 5 -warnings-as-errors Gestures/ShortcutChord.swift Gestures/ShortcutCaptureSession.swift \
+  Gestures/GestureBindings.swift Gestures/GestureLearning.swift Gestures/GestureTestView.swift App/GestureBindingsView.swift \
+  Gestures/Tests/Learning/main.swift -o build/check-gesture-learning-window
+build/check-gesture-learning-window build/gesture-learning-replay.txt
 
 xcrun swiftc -swift-version 5 -warnings-as-errors Gestures/ShortcutChord.swift Gestures/ShortcutCaptureSession.swift \
   Screenshots/CaptureHotKey.swift Gestures/Tests/Recording/main.swift -o build/check-priority-recorder

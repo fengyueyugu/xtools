@@ -10,7 +10,7 @@ private extension ToolPage {
         case .finder: "把文件操作放进 Finder 的上下文菜单。"
         case .selection: "选择划词方向、工具栏外观和文本操作。"
         case .screenshots: "选择截取范围、输出位置与图像格式。"
-        case .fans: "查看风扇转速，管理散热模式。"
+        case .fans: "查看芯片温度、风扇转速与散热记录。"
         }
     }
 }
@@ -142,7 +142,7 @@ struct ControlCenter: View {
                 Spacer()
                 Button(action: model.showTest) { Label("测试手势", systemImage: "hand.tap") }
             }
-            GestureBindingsView().padding(16).modifier(WorkbenchSurface())
+            GestureBindingsView(adoption: $model.pendingGestureAdoption).padding(16).modifier(WorkbenchSurface())
             if let last = model.lastGestureAction {
                 LabeledContent("最近后台动作", value: last).font(.callout)
             }
@@ -162,11 +162,9 @@ struct ControlCenter: View {
                     if picker.runModal() == .OK, let directory = picker.url { favoriteDirectory = directory.path }
                 }
             }
-            Text("常用目录可以从右键打开，也会作为“复制到”和“移动到”的起始目录。").font(.callout).foregroundStyle(.secondary)
+            Text("在 Finder 右键菜单中打开常用目录。使用“复制到”或“移动到”时，会另行选择目标文件夹。").font(.callout).foregroundStyle(.secondary)
             Divider()
-            ForEach([("新建文件","TXT、Markdown、RTF"),("文件操作","复制路径、剪切、粘贴移动、复制到、移动到"),("终端","iTerm2、系统终端")], id: \.0) { item in
-                LabeledContent(item.0, value: item.1)
-            }
+            FinderMenuSettingsView()
             FinderTransferHistoryView()
         case .selection: SelectionSettingsView().padding(16).modifier(WorkbenchSurface()); permission
         case .screenshots: ScreenshotSettingsView(tool: model.screenshots, inspect: model.query).padding(16).modifier(WorkbenchSurface())

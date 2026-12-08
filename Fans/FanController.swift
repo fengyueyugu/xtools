@@ -20,12 +20,15 @@ struct FanSnapshot: Decodable {
     let model: String
     let custom: Bool
     let fans: [FanReading]
+    var temperature: Double? = nil
+    var sensorCount: Int? = nil
 }
 
 @MainActor final class FanController: ObservableObject {
     static let shared = FanController()
 
     @Published private(set) var snapshot: FanSnapshot?
+    @Published private(set) var thermalHistory: [FanTemperaturePoint] = []
     @Published private(set) var readError: String?
     @Published private(set) var message = ""
     @Published private(set) var busy = false
@@ -47,6 +50,7 @@ struct FanSnapshot: Decodable {
         self.prefs = prefs
         if let data = prefs.data(forKey: Self.receiptKey),
            var previous = try? JSONDecoder().decode(FanReceipt.self, from: data) {
+            if let report = previous.temperature, !report.isSane { previous.temperature = nil }
             if [.requested, .returning].contains(previous.state) {
                 previous.state = .interrupted
                 previous.detail = "上次进程退出前未获得最终回执，请核对当前模式。"
@@ -108,6 +112,10 @@ struct FanSnapshot: Decodable {
     private func accept(_ sample: FanSnapshot, version: Int) {
         guard version == observerVersion else { return }
         snapshot = sample
+        if let value = sample.temperature, FanTemperatureReport.valid(value) {
+            let now = ProcessInfo.processInfo.systemUptime
+            thermalHistory = Array(thermalHistory.suffix(47)) + [FanTemperaturePoint(seconds: now, celsius: value)]
+        } else if !thermalHistory.isEmpty { thermalHistory = [] }
         readError = nil
         if mayStop, !desired.isEmpty {
             var update = receipt
@@ -119,12 +127,18 @@ struct FanSnapshot: Decodable {
         }
     }
 
+    func retryObservation() {
+        stopObserving()
+        observe()
+    }
+
     func stopObserving() {
         observerVersion &+= 1
         try? observationInput?.close()
         observationInput = nil
         observation = nil
         snapshot = nil
+        thermalHistory = []
     }
 
     func boost(index: Int, rpm: Int, minutes: Int) {
@@ -146,7 +160,9 @@ struct FanSnapshot: Decodable {
         keeper = child
         keeperInput = pipe.fileHandleForWriting
         desired = Dictionary(uniqueKeysWithValues: chosen.map { ($0.id, rpm == 0 ? $0.maximum : rpm) })
-        record(FanReceipt(model: sample.model, fanIDs: chosen.map(\.id), targets: desired, minutes: minutes))
+        var request = FanReceipt(model: sample.model, fanIDs: chosen.map(\.id), targets: desired, minutes: minutes)
+        request.requestedTemperature = sample.temperature.flatMap { FanTemperatureReport.valid($0) ? $0 : nil }
+        record(request)
         mayStop = true
         authorize(["boost", String(index), String(rpm), String(minutes * 60), String(child.processIdentifier)])
     }

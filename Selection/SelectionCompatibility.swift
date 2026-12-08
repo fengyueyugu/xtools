@@ -172,7 +172,7 @@ struct SelectionCompatibilityView: View {
                 Divider()
                 if let run = check.active {
                     Text("\(run.surface.title) · 已识别 \(run.seen.count)/20 · 复制匹配 \(run.copied.count)/20 · 复核失败 \(run.copyRejections)").monospacedDigit()
-                    Text("依次选中测试文档中的完整编号并点复制。每个编号只计一次；试完 20 项再记录结果。")
+                    Text("在测试文档中选中一个完整编号，点「验证复制」。验证板会检查复制结果。记录或放弃本轮后，即可恢复日常划词复制。")
                         .font(.caption).foregroundStyle(.secondary)
                     HStack {
                         Button("记录本轮结果") { check.finish() }
@@ -182,7 +182,7 @@ struct SelectionCompatibilityView: View {
                     Picker("测试位置", selection: $surface) {
                         ForEach(SelectionSurface.allCases) { Text($0.title).tag($0) }
                     }
-                    Text("将用所选应用打开仅含 20 条合成样本的临时文档。验证期间使用专用剪贴板。")
+                    Text("所选应用会打开含 20 条样本的临时文档。验证结果写入专用剪贴板，每个编号计一次。")
                         .font(.caption).foregroundStyle(.secondary)
                     Button("打开测试文档并验证") { check.start(surface) }
                 }

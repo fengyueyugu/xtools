@@ -26,6 +26,29 @@ struct FanControlView: View {
                     Text(sample.custom ? "支持单风扇增强目标" : "按固件能力提供控制")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                if let temp = sample.temperature, FanTemperatureReport.valid(temp) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("芯片当前最高温度").font(.headline)
+                            Spacer()
+                            Text(String(format: "%.1f °C", temp)).font(.title2.monospacedDigit().weight(.semibold))
+                        }
+                        if controller.busy, let receipt = controller.receipt, let baseline = receipt.requestedTemperature {
+                            let difference = temp - baseline
+                            Text(String(format: "请求增强时 %.1f °C  ·  当前变化 %+.1f °C", baseline, difference))
+                                .font(.callout.monospacedDigit())
+                        }
+                        ThermalTrace(points: controller.thermalHistory)
+                        Text("CPU/GPU 可读测点最高值 · \(sample.sensorCount ?? 0) 个测点 · 约每 2.5 秒更新")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }.padding(14).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                } else {
+                    HStack {
+                        Text(sample.custom ? "温度采样暂时不可用" : "当前设备未提供已验证的芯片温度读数")
+                            .font(.callout).foregroundStyle(.secondary)
+                        if sample.custom { Button("重新读取测点", action: controller.retryObservation) }
+                    }
+                }
                 if sample.fans.isEmpty {
                     Label("此设备未报告内置风扇", systemImage: "fan")
                 } else {
@@ -112,6 +135,7 @@ struct FanControlView: View {
 
 private struct FanReceiptView: View {
     let receipt: FanReceipt
+    @State private var copied = false
 
     private var outcome: String {
         switch receipt.state {
@@ -124,9 +148,21 @@ private struct FanReceiptView: View {
         }
     }
 
+    private func display(_ value: Double?) -> String {
+        value.map { String(format: "%.1f °C", $0) } ?? "未取得"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text("最近控制回执").font(.headline)
+            HStack {
+                Text("最近控制回执").font(.headline)
+                Spacer()
+                Button(copied ? "已复制" : "复制报告") {
+                    let board = NSPasteboard.general
+                    board.clearContents()
+                    copied = board.setString(receipt.reportText, forType: .string)
+                }.controlSize(.small).disabled(receipt.completedAt == nil)
+            }
             Text("\(receipt.model) · " + receipt.fanIDs.map { "风扇 \($0 + 1)" }.joined(separator: "、"))
                 .font(.caption).foregroundStyle(.secondary)
             Text("请求于 " + receipt.requestedAt.formatted(date: .abbreviated, time: .standard))
@@ -146,9 +182,44 @@ private struct FanReceiptView: View {
             if let time = receipt.completedAt {
                 LabeledContent("最后回执", value: time.formatted(date: .abbreviated, time: .standard))
             }
+            if let temp = receipt.temperature {
+                Divider()
+                Text("增强期间温度").font(.headline)
+                LabeledContent("前后实测变化", value: temp.changeDescription)
+                LabeledContent("控制前 / 结束时", value: display(temp.start) + "  /  " + display(temp.end))
+                LabeledContent("最低 / 最高", value: display(temp.minimum) + "  /  " + display(temp.maximum))
+                ThermalTrace(points: temp.trace)
+                Text("\(Int(temp.seconds.rounded())) 秒 · \(temp.samples) 次有效采样 · \(temp.missing) 次缺读。负载和环境也会影响前后差值。")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else if receipt.minutes != nil && receipt.completedAt != nil {
+                Text("本次没有可核验的温度报告").font(.caption).foregroundStyle(.secondary)
+            }
             if !receipt.detail.isEmpty {
                 Text(receipt.detail).foregroundStyle(.secondary).textSelection(.enabled)
             }
         }.font(.callout).frame(maxWidth: .infinity, alignment: .leading)
+         .onChange(of: receipt) { _, _ in copied = false }
+    }
+}
+
+private struct ThermalTrace: View {
+    let points: [FanTemperaturePoint]
+    var body: some View {
+        if points.count >= 2, let start = points.first?.seconds, let end = points.last?.seconds, end > start {
+            let low = points.map(\.celsius).min() ?? 0
+            let high = points.map(\.celsius).max() ?? low
+            let span = max(2, high - low)
+            Canvas { ctx, size in
+                var path = Path()
+                for (index, sample) in points.enumerated() {
+                    let x = (sample.seconds - start) / (end - start) * max(1, size.width - 4) + 2
+                    let y = size.height / 2 - (sample.celsius - (high + low)/2) / span * (size.height - 6)
+                    let point = CGPoint(x: x, y: y)
+                    if index == 0 { path.move(to: point) } else { path.addLine(to: point) }
+                }
+                ctx.stroke(path, with: .color(.orange), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+            }.frame(height: 34)
+             .accessibilityLabel("温度趋势，最低 " + String(format: "%.1f", low) + "，最高 " + String(format: "%.1f", high) + " 摄氏度")
+        }
     }
 }
