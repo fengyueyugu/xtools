@@ -1,0 +1,97 @@
+
+private final class SelectionClickFixture: NSObject {
+    let board = NSPasteboard.withUniqueName()
+    let source = AXUIElementCreateApplication(getpid())
+
+    func sample(text: String = "划词样本", start: Int = 3, focus: AXUIElement? = nil,
+                marker: CFTypeRef? = nil) -> SelectionSnapshot {
+        SelectionSnapshot(pid: getpid(), element: source, focus: focus ?? source, text: text,
+                          range: CFRange(location: start, length: text.utf16.count), marker: marker, bounds: nil)
+    }
+
+    @objc func clickCopy() {
+        sample().copyIfUnchanged(since: sample(), to: board)
+    }
+}
+
+extension SelectionReader {
+    fileprivate static func testSelectionGuards() {
+        let app = AXUIElementCreateApplication(getpid())
+        let deadline = ProcessInfo.processInfo.systemUptime + 1
+        for status: AXError in [.cannotComplete, .apiDisabled, .invalidUIElement] {
+            let failed = SelectionOrigin(status: status, value: nil)
+            guard case .failed = failed else { fatalError("AX failure counted as a verified origin") }
+            precondition(verifiedSources(focus: failed, hit: .found(app), hint: app, pid: getpid(), deadline: deadline) == nil)
+            precondition(verifiedSources(focus: .found(app), hit: failed, hint: app, pid: getpid(), deadline: deadline) == nil)
+        }
+        precondition(verifiedSources(focus: .absent, hit: .absent, hint: app, pid: getpid(), deadline: deadline) == nil)
+        guard case .failed = SelectionOrigin(status: .success, value: "invalid" as CFString),
+              case .absent = SelectionOrigin(status: .noValue, value: nil) else { fatalError("Invalid AX origin") }
+        precondition(!allowsReading(role: kAXSecureTextFieldSubrole) { _ in fatalError("Secure role should stop immediately") })
+        precondition(!allowsReading(role: kAXTextFieldRole) { _ in (.success, kAXSecureTextFieldSubrole as CFString) })
+        precondition(!allowsReading(role: kAXWindowRole) { key in
+            key == kAXSubroleAttribute ? (.attributeUnsupported, nil) : (.success, kCFBooleanTrue)
+        })
+        precondition(!allowsReading(role: kAXTextAreaRole) { _ in (.cannotComplete, nil) })
+        precondition(!allowsReading(role: kAXTextAreaRole) { _ in (.success, nil) })
+        precondition(allowsReading(role: kAXTextAreaRole) { key in
+            key == kAXSubroleAttribute ? (.noValue, nil) : (.success, kCFBooleanFalse)
+        })
+        precondition(selectedString(direct: { "" }, marked: { "网页选区" }, ranged: { fatalError() }) == "网页选区")
+        precondition(selectedString(direct: { nil }, marked: { nil }, ranged: { "文本选区" }) == "文本选区")
+        let start = AXTextMarkerCreate(nil, [1], 1)
+        let end = AXTextMarkerCreate(nil, [2], 1)
+        precondition(nonemptyMarker(AXTextMarkerRangeCreate(nil, start, end)) != nil)
+        precondition(nonemptyMarker(AXTextMarkerRangeCreate(nil, start, start)) == nil)
+        var caret = CFRange(location: 3, length: 0)
+        precondition(textRange(AXValueCreate(.cfRange, &caret)) == nil)
+    }
+}
+
+private func testSelection() {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.prohibited)
+    SelectionReader.testSelectionGuards()
+    let fixture = SelectionClickFixture()
+    let board = fixture.board
+    defer { board.releaseGlobally() }
+    board.setString("原文", forType: .string)
+
+    let original = fixture.sample()
+    let changed = [fixture.sample(text: "其他文字"), fixture.sample(start: 9),
+                   fixture.sample(focus: AXUIElementCreateSystemWide())]
+    for candidate in changed {
+        candidate.copyIfUnchanged(since: original, to: board)
+        precondition(board.string(forType: .string) == "原文")
+    }
+
+    let bytes: [UInt8] = [1, 4, 8]
+    let point = AXTextMarkerCreate(nil, bytes, bytes.count)
+    let rangeA = AXTextMarkerRangeCreate(nil, point, point)
+    let rangeB = AXTextMarkerRangeCreate(nil, point, point)
+    fixture.sample(marker: rangeA).copyIfUnchanged(since: fixture.sample(marker: rangeB), to: board)
+    precondition(board.string(forType: .string) == original.text)
+
+    board.clearContents()
+    board.setString("原文", forType: .string)
+    let panel = SelectionPanel(target: fixture, action: #selector(SelectionClickFixture.clickCopy))
+    precondition(!panel.canBecomeMain && !panel.canBecomeKey)
+    precondition(panel.styleMask.contains(.nonactivatingPanel))
+    let area = NSRect(x: -9000, y: -9000, width: 600, height: 400)
+    panel.present(near: NSPoint(x: area.maxX - 2, y: area.maxY - 2), within: area)
+    precondition(area.contains(panel.frame))
+    guard let button = panel.contentView?.subviews.first as? SelectionButton else {
+        fatalError("Missing copy control")
+    }
+    precondition(button.acceptsFirstMouse(for: nil))
+    precondition(!panel.isKeyWindow && !panel.isMainWindow)
+    button.performClick(nil)
+    precondition(board.string(forType: .string) == original.text)
+    panel.orderOut(nil)
+    let controller = SelectionCopyController()
+    if !AXIsProcessTrusted() { controller.setEnabled(true) }
+    controller.setEnabled(false)
+    print("Selection tests passed: AX failures, secure controls, source verification, stale text, range and focus, native and web selection ranges, offscreen panel, copy button, private pasteboard, lifecycle.")
+}
+
+testSelection()

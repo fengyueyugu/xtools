@@ -1,0 +1,8 @@
+#!/bin/bash
+set -euo pipefail
+selection_dir=$(cd "$(dirname "$0")/.." && pwd)
+fixture_dir=$(mktemp -d "${TMPDIR:-/tmp}/xtools-selection.XXXXXX")
+trap 'rm -rf "$fixture_dir"' EXIT
+cat "$selection_dir/SelectionCopyController.swift" "$selection_dir/Tests/Smoke.inc" > "$fixture_dir/main.swift"
+xcrun swiftc -swift-version 5 -warnings-as-errors "$fixture_dir/main.swift" -o "$fixture_dir/check"
+"$fixture_dir/check"

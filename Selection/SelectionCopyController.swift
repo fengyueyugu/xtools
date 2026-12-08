@@ -1,0 +1,481 @@
+import AppKit
+import ApplicationServices
+import Carbon.HIToolbox
+
+/// Main-thread controller for the selection copy panel. The host owns the AX permission UI.
+final class SelectionCopyController: NSObject {
+    private var enabled = false
+    private var pid: pid_t = 0
+    private var workspaceTokens: [NSObjectProtocol] = []
+    private var monitor: Any?
+    private var observer: AXObserver?
+    private var mouseDown: NSPoint?
+    private var version: UInt64 = 0
+    private var delay: DispatchWorkItem?
+    private var pending: Request?
+    private var busy = false
+    private var displayed: SelectionSnapshot?
+    private var panel: SelectionPanel?
+    private var expiry: DispatchWorkItem?
+
+    private struct Request {
+        let version: UInt64
+        let pid: pid_t
+        let hint: AXUIElement?
+        let mouse: CGPoint?
+        let desktopTop: CGFloat
+        let copy: SelectionSnapshot?
+    }
+
+    func setEnabled(_ newValue: Bool) {
+        precondition(Thread.isMainThread)
+        enabled = newValue
+        if !enabled {
+            let center = NSWorkspace.shared.notificationCenter
+            workspaceTokens.forEach(center.removeObserver)
+            workspaceTokens.removeAll()
+            detach()
+            return
+        }
+        if workspaceTokens.isEmpty {
+            let center = NSWorkspace.shared.notificationCenter
+            for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.didWakeNotification,
+                         NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
+                workspaceTokens.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    self?.attach(force: true)
+                })
+            }
+            for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
+                workspaceTokens.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    self?.detach()
+                })
+            }
+        }
+        attach(force: false)
+    }
+
+    private func attach(force: Bool) {
+        guard enabled, AXIsProcessTrusted(),
+              let front = NSWorkspace.shared.frontmostApplication,
+              front.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
+            detach()
+            return
+        }
+        if pid == front.processIdentifier && !force { return }
+        detach()
+        pid = front.processIdentifier
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.15)
+        var next: AXObserver?
+        if AXObserverCreate(pid, { _, element, name, context in
+            guard let context else { return }
+            let controller = Unmanaged<SelectionCopyController>.fromOpaque(context).takeUnretainedValue()
+            controller.received(element, name as String)
+        }, &next) == .success, let next {
+            observer = next
+            let reference = Unmanaged.passUnretained(self).toOpaque()
+            for name in [kAXSelectedTextChangedNotification, kAXFocusedUIElementChangedNotification,
+                         kAXFocusedWindowChangedNotification] {
+                AXObserverAddNotification(next, app, name as CFString, reference)
+            }
+            CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(next), .commonModes)
+        }
+        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseUp, .rightMouseDown, .scrollWheel]
+        monitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
+            self?.received(event)
+        }
+    }
+
+    private func detach() {
+        invalidate()
+        mouseDown = nil
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        if let observer {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+        }
+        observer = nil
+        pid = 0
+    }
+
+    deinit {
+        setEnabled(false)
+    }
+
+    private func received(_ element: AXUIElement, _ name: String) {
+        if name == kAXSelectedTextChangedNotification {
+            guard mouseDown == nil, NSEvent.pressedMouseButtons & 1 == 0 else { return }
+            schedule(hint: element, mouse: nil)
+        } else {
+            invalidate()
+        }
+    }
+
+    private func received(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown:
+            invalidate()
+            mouseDown = NSEvent.mouseLocation
+        case .leftMouseUp:
+            let start = mouseDown
+            mouseDown = nil
+            let end = NSEvent.mouseLocation
+            let dragged = start.map { hypot(end.x - $0.x, end.y - $0.y) >= 3 } ?? false
+            if dragged || event.clickCount >= 2 || event.modifierFlags.contains(.shift) {
+                schedule(hint: nil, mouse: end)
+            }
+        case .rightMouseDown, .scrollWheel:
+            if displayed != nil || pending != nil || busy || delay != nil { invalidate() }
+        default:
+            break
+        }
+    }
+
+    private func invalidate() {
+        version &+= 1
+        delay?.cancel()
+        delay = nil
+        pending = nil
+        expiry?.cancel()
+        expiry = nil
+        displayed = nil
+        panel?.orderOut(nil)
+    }
+
+    private func schedule(hint: AXUIElement?, mouse: CGPoint?, copy: SelectionSnapshot? = nil) {
+        invalidate()
+        guard enabled, pid > 0, let desktop = NSScreen.screens.first else { return }
+        let request = Request(version: version, pid: pid, hint: hint, mouse: mouse,
+                              desktopTop: desktop.frame.maxY, copy: copy)
+        if copy != nil {
+            pending = request
+            beginNext()
+            return
+        }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, request.version == self.version else { return }
+            self.delay = nil
+            self.pending = request
+            self.beginNext()
+        }
+        delay = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.075, execute: work)
+    }
+
+    /// Allow one AX query in flight and retain only the latest pending request.
+    private func beginNext() {
+        guard !busy, let request = pending else { return }
+        pending = nil
+        busy = true
+        let hit = request.mouse.map { CGPoint(x: $0.x, y: request.desktopTop - $0.y) }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let selection = SelectionReader.read(pid: request.pid, hint: request.hint,
+                                                 hit: hit, previous: request.copy)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.busy = false
+                if request.version == self.version, self.enabled, let selection,
+                   NSWorkspace.shared.frontmostApplication?.processIdentifier == request.pid,
+                   AXIsProcessTrusted(), !IsSecureEventInputEnabled() {
+                    if let original = request.copy {
+                        selection.copyIfUnchanged(since: original, to: .general)
+                    } else {
+                        self.present(selection, mouse: request.mouse, desktopTop: request.desktopTop)
+                    }
+                }
+                self.beginNext()
+            }
+        }
+    }
+
+    private func present(_ selection: SelectionSnapshot, mouse: CGPoint?, desktopTop: CGFloat) {
+        let point: CGPoint
+        if let mouse { point = mouse }
+        else if let rect = selection.bounds {
+            point = CGPoint(x: rect.midX, y: desktopTop - rect.minY)
+        } else {
+            point = NSEvent.mouseLocation
+        }
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else { return }
+        let panel = self.panel ?? SelectionPanel(target: self, action: #selector(copySelection))
+        self.panel = panel
+        displayed = selection
+        panel.present(near: point, within: screen.visibleFrame)
+        let work = DispatchWorkItem { [weak self] in self?.invalidate() }
+        expiry = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: work)
+    }
+
+    @objc private func copySelection() {
+        guard let displayed, NSWorkspace.shared.frontmostApplication?.processIdentifier == displayed.pid else {
+            invalidate()
+            return
+        }
+        schedule(hint: displayed.element, mouse: nil, copy: displayed)
+    }
+}
+
+private struct SelectionSnapshot {
+    let pid: pid_t
+    let element: AXUIElement
+    let focus: AXUIElement?
+    let text: String
+    let range: CFRange?
+    let marker: CFTypeRef?
+    let bounds: CGRect?
+
+    func copyIfUnchanged(since original: Self, to board: NSPasteboard) {
+        guard matches(original) else { return }
+        board.clearContents()
+        board.setString(text, forType: .string)
+    }
+
+    private func matches(_ other: Self) -> Bool {
+        guard pid == other.pid, CFEqual(element, other.element), text == other.text,
+              range?.location == other.range?.location, range?.length == other.range?.length
+        else { return false }
+        switch (focus, other.focus) {
+        case (nil, nil): break
+        case let (lhs?, rhs?) where CFEqual(lhs, rhs): break
+        default: return false
+        }
+        switch (marker, other.marker) {
+        case (nil, nil): return true
+        case let (lhs?, rhs?): return CFEqual(lhs, rhs)
+        default: return false
+        }
+    }
+}
+
+private enum SelectionOrigin {
+    case found(AXUIElement)
+    case absent
+    case failed
+
+    init(status: AXError, value: CFTypeRef?) {
+        switch status {
+        case .success:
+            guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else {
+                self = .failed
+                return
+            }
+            self = .found(value as! AXUIElement)
+        case .attributeUnsupported, .noValue, .notImplemented:
+            self = .absent
+        default:
+            self = .failed
+        }
+    }
+
+    var element: AXUIElement? {
+        if case .found(let element) = self { return element }
+        return nil
+    }
+}
+
+private enum SelectionReader {
+    static func read(pid: pid_t, hint: AXUIElement?, hit: CGPoint?,
+                     previous: SelectionSnapshot?) -> SelectionSnapshot? {
+        guard AXIsProcessTrusted(), !IsSecureEventInputEnabled() else { return nil }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.15)
+        var focusedValue: CFTypeRef?
+        let focusStatus = AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &focusedValue)
+        let focus = SelectionOrigin(status: focusStatus, value: focusedValue)
+        var hitOrigin = SelectionOrigin.absent
+        if let hit {
+            var hitElement: AXUIElement?
+            let hitStatus = AXUIElementCopyElementAtPosition(app, Float(hit.x), Float(hit.y), &hitElement)
+            hitOrigin = SelectionOrigin(status: hitStatus, value: hitElement)
+        }
+        // Bound work on deep AX trees and slow clients. The controller coalesces later input.
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.8
+        guard let verified = verifiedSources(focus: focus, hit: hitOrigin, hint: hint, pid: pid, deadline: deadline)
+        else { return nil }
+        let candidates = previous.map { [$0.element] } ?? verified
+
+        var seen: [AXUIElement] = []
+        for item in candidates where !seen.contains(where: { CFEqual($0, item) }) {
+            guard ProcessInfo.processInfo.systemUptime < deadline, !IsSecureEventInputEnabled() else { return nil }
+            seen.append(item)
+            let rangeObject = attribute(kAXSelectedTextRangeAttribute, of: item)
+            let range = textRange(rangeObject)
+            let marker = nonemptyMarker(attribute(kAXSelectedTextMarkerRangeAttribute, of: item))
+            if rangeObject != nil && range == nil && marker == nil { continue }
+            let text = selectedString(
+                direct: { attribute(kAXSelectedTextAttribute, of: item) as? String },
+                marked: {
+                    marker.flatMap { parameter(kAXStringForTextMarkerRangeParameterizedAttribute, of: item, value: $0) as? String }
+                },
+                ranged: {
+                    guard range != nil, let rangeObject else { return nil }
+                    return parameter(kAXStringForRangeParameterizedAttribute, of: item, value: rangeObject) as? String
+                }
+            )
+            guard let text else { continue }
+            var bounds: CGRect?
+            if range != nil, let rangeObject {
+                bounds = rectangle(parameter(kAXBoundsForRangeParameterizedAttribute, of: item, value: rangeObject))
+            }
+            return SelectionSnapshot(pid: pid, element: item, focus: focus.element, text: text,
+                                     range: range, marker: marker, bounds: bounds)
+        }
+        return nil
+    }
+
+    private static func selectedString(direct: () -> String?, marked: () -> String?, ranged: () -> String?) -> String? {
+        if let text = direct(), !text.isEmpty { return text }
+        if let text = marked(), !text.isEmpty { return text }
+        if let text = ranged(), !text.isEmpty { return text }
+        return nil
+    }
+
+    private static func verifiedSources(focus: SelectionOrigin, hit: SelectionOrigin, hint: AXUIElement?,
+                                        pid: pid_t, deadline: TimeInterval) -> [AXUIElement]? {
+        if case .failed = focus { return nil }
+        if case .failed = hit { return nil }
+        guard let focusPath = path(from: focus.element, pid: pid, deadline: deadline),
+              let hitPath = path(from: hit.element, pid: pid, deadline: deadline),
+              !focusPath.isEmpty || !hitPath.isEmpty,
+              let hintPath = path(from: hint, pid: pid, deadline: deadline) else { return nil }
+        return hintPath + hitPath + focusPath
+    }
+
+    private static func nonemptyMarker(_ value: CFTypeRef?) -> AXTextMarkerRange? {
+        guard let value, CFGetTypeID(value) == AXTextMarkerRangeGetTypeID() else { return nil }
+        let range = value as! AXTextMarkerRange
+        return CFEqual(AXTextMarkerRangeCopyStartMarker(range), AXTextMarkerRangeCopyEndMarker(range)) ? nil : range
+    }
+
+    // Validate the containing controls before asking for any selected text.
+    // A failed AX request to an unresponsive app stops this path.
+    private static func path(from first: AXUIElement?, pid: pid_t, deadline: TimeInterval) -> [AXUIElement]? {
+        var items: [AXUIElement] = []
+        var current = first
+        while let item = current {
+            guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
+            var owner: pid_t = 0
+            guard AXUIElementGetPid(item, &owner) == .success, owner == pid else { return nil }
+            AXUIElementSetMessagingTimeout(item, 0.15)
+            guard let role = attribute(kAXRoleAttribute, of: item) as? String else { return nil }
+            let readable = allowsReading(role: role) { name in
+                var value: CFTypeRef?
+                let status = AXUIElementCopyAttributeValue(item, name as CFString, &value)
+                return (status, value)
+            }
+            guard readable else { return nil }
+            if role == kAXApplicationRole || role == kAXWindowRole { return items }
+            guard items.count < 32, !items.contains(where: { CFEqual($0, item) }) else { return nil }
+            items.append(item)
+            var parent: CFTypeRef?
+            let next = AXUIElementCopyAttributeValue(item, kAXParentAttribute as CFString, &parent)
+            // Every non-root AX element must identify its parent. A detached
+            // control cannot establish that its enclosing window permits access.
+            guard next == .success, let nextItem = element(parent) else { return nil }
+            current = nextItem
+        }
+        return items
+    }
+
+    private static func allowsReading(role: String, query: (String) -> (AXError, CFTypeRef?)) -> Bool {
+        guard role != kAXSecureTextFieldSubrole else { return false }
+        let protected = NSAccessibility.Attribute.containsProtectedContent.rawValue
+        for name in [kAXSubroleAttribute, protected] {
+            let (status, value) = query(name)
+            if status == .attributeUnsupported || status == .noValue { continue }
+            guard status == .success else { return false }
+            if name == kAXSubroleAttribute {
+                guard let subrole = value as? String, subrole != kAXSecureTextFieldSubrole else { return false }
+            } else {
+                guard let flag = value as? Bool, !flag else { return false }
+            }
+        }
+        return true
+    }
+
+    private static func attribute(_ name: String, of item: AXUIElement) -> CFTypeRef? {
+        var result: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(item, name as CFString, &result) == .success else { return nil }
+        return result
+    }
+
+    private static func parameter(_ name: String, of item: AXUIElement, value: CFTypeRef) -> CFTypeRef? {
+        var result: CFTypeRef?
+        guard AXUIElementCopyParameterizedAttributeValue(item, name as CFString, value, &result) == .success
+        else { return nil }
+        return result
+    }
+
+    private static func element(_ value: CFTypeRef?) -> AXUIElement? {
+        guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return (value as! AXUIElement)
+    }
+
+    private static func textRange(_ value: CFTypeRef?) -> CFRange? {
+        guard let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        var range = CFRange()
+        guard AXValueGetValue(value as! AXValue, .cfRange, &range),
+              range.location >= 0, range.length > 0 else { return nil }
+        return range
+    }
+
+    private static func rectangle(_ value: CFTypeRef?) -> CGRect? {
+        guard let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        var rect = CGRect.zero
+        guard AXValueGetValue(value as! AXValue, .cgRect, &rect),
+              !rect.isInfinite, !rect.isNull, !rect.isEmpty else { return nil }
+        return rect
+    }
+}
+
+private final class SelectionButton: NSButton {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+private final class SelectionPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+
+    init(target: AnyObject, action: Selector) {
+        let size = NSSize(width: 83, height: 36)
+        super.init(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel],
+                   backing: .buffered, defer: false)
+        isFloatingPanel = true
+        becomesKeyOnlyIfNeeded = true
+        hidesOnDeactivate = false
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        level = .floating
+        isReleasedWhenClosed = false
+        collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        let material = NSVisualEffectView(frame: NSRect(origin: .zero, size: size))
+        material.material = .popover
+        material.state = .active
+        material.wantsLayer = true
+        material.layer?.cornerRadius = 10
+        material.layer?.masksToBounds = true
+        contentView = material
+
+        let button = SelectionButton(title: "复制", target: target, action: action)
+        button.setButtonType(.momentaryChange)
+        button.isBordered = false
+        button.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil)
+        button.imagePosition = .imageLeading
+        button.imageHugsTitle = true
+        button.font = .systemFont(ofSize: 13, weight: .medium)
+        button.refusesFirstResponder = true
+        button.frame = material.bounds
+        button.autoresizingMask = [.width, .height]
+        material.addSubview(button)
+    }
+
+    func present(near point: NSPoint, within screen: NSRect) {
+        let size = frame.size
+        let x = max(screen.minX + 4, min(point.x - size.width / 2, screen.maxX - size.width - 4))
+        let upper = point.y + 12
+        let y = upper + size.height < screen.maxY ? upper : point.y - size.height - 12
+        setFrameOrigin(CGPoint(x: x, y: max(screen.minY + 4, y)))
+        orderFrontRegardless()
+    }
+}
