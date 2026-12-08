@@ -54,6 +54,7 @@ enum ToolPage: String, CaseIterable, Identifiable {
     @Published private(set) var lastGestureAction: String?
     @Published private(set) var loginStatus = SMAppService.Status.notRegistered
     @Published var feedback: String?
+    @Published var showingPermissions = false
 
     private let gestureController = GestureController()
     private let selectionController = SelectionCopyController()
@@ -74,6 +75,7 @@ enum ToolPage: String, CaseIterable, Identifiable {
 
     func refresh() {
         refreshAccess()
+        screenshots.refreshScreenPermission()
         let screen = CGPreflightScreenCaptureAccess()
         if screenAllowed != screen { screenAllowed = screen }
         let finder = FIFinderSyncController.isExtensionEnabled

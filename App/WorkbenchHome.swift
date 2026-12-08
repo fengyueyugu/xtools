@@ -1,0 +1,99 @@
+import SwiftUI
+
+struct WorkbenchHome: View {
+    @ObservedObject var model: ToolModel
+    @ObservedObject private var rules = GestureBindingStore.shared
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    private static let photograph = Bundle.main.url(forResource: "CaptureStudy", withExtension: "jpg").flatMap(NSImage.init(contentsOf:))
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            ZStack(alignment: .leading) {
+                GeometryReader { geometry in
+                    ZStack {
+                        Color(red: 0.19, green: 0.20, blue: 0.18)
+                        if let photo = Self.photograph {
+                            Image(nsImage: photo).resizable().scaledToFill()
+                                .frame(width: geometry.size.width, height: geometry.size.height).clipped()
+                        }
+                        Canvas { context, size in
+                            let target = CGRect(x: size.width * 0.58, y: size.height * 0.17,
+                                                width: size.width * 0.33, height: size.height * 0.58)
+                            context.stroke(Path(roundedRect: target, cornerRadius: 1), with: .color(.white.opacity(0.9)),
+                                           style: StrokeStyle(lineWidth: 1.15, dash: [4, 3]))
+                            for x in [target.minX,target.maxX] {
+                                for y in [target.minY,target.maxY] {
+                                    context.fill(Path(roundedRect: CGRect(x:x-3,y:y-3,width:6,height:6),cornerRadius:1),with:.color(.white))
+                                }
+                            }
+                        }.accessibilityHidden(true)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("截图与标注", systemImage: "viewfinder").font(.system(size: 22, weight: .semibold))
+                    Text("框选后画箭头或线框，直接复制到剪贴板。")
+                        .font(.callout).foregroundStyle(.white.opacity(0.88)).fixedSize(horizontal:false,vertical:true)
+                    Button(action:model.screenshots.captureArea) {
+                        Label("开始框选",systemImage:"plus.viewfinder")
+                            .font(.callout.weight(.semibold)).padding(.horizontal,13).padding(.vertical,7)
+                            .background(.white, in: Capsule()).foregroundStyle(Color(white:0.13))
+                    }.buttonStyle(WorkbenchPress()).padding(.top,6)
+                }
+                .foregroundStyle(.white).padding(18).frame(width: 260, alignment:.leading)
+                .background {
+                    if opaque { RoundedRectangle(cornerRadius:14).fill(Color(white:0.14)) }
+                    else if #available(macOS 26.0, *) {
+                        RoundedRectangle(cornerRadius:14).fill(.black.opacity(0.34))
+                            .glassEffect(.clear.tint(.black.opacity(0.12)), in: RoundedRectangle(cornerRadius:14))
+                    } else {
+                        RoundedRectangle(cornerRadius:14).fill(.ultraThinMaterial).environment(\.colorScheme,.dark)
+                        RoundedRectangle(cornerRadius:14).fill(.black.opacity(0.22))
+                    }
+                }
+                .overlay { RoundedRectangle(cornerRadius:14).strokeBorder(.white.opacity(0.24)) }
+                .padding(17)
+            }.frame(height: 185).clipShape(RoundedRectangle(cornerRadius:19))
+            HStack(alignment:.top,spacing:12) {
+                VStack(alignment:.leading, spacing:12) {
+                    Label("快捷键查询",systemImage:"keyboard").font(.headline)
+                    HStack(spacing:6) {
+                        key("⌃ A", 0, .control); key("⌘ W", 13, .command); key("⌃ ⌘ A", 0, [.control,.command])
+                    }
+                    Button { model.query(nil) } label: {
+                        Label("打开查询",systemImage:"arrow.up.right").font(.callout.weight(.medium))
+                    }.buttonStyle(WorkbenchPress())
+                }.padding(16).frame(maxWidth:.infinity,minHeight:120,alignment:.topLeading).modifier(WorkbenchSurface())
+                VStack(alignment:.leading,spacing:12) {
+                    Label("触控板手势",systemImage:"hand.tap").font(.headline)
+                    Text("\(rules.bindings.filter(\.enabled).count) 条已启用规则").font(.callout).foregroundStyle(.secondary)
+                    HStack { Button("测试手势", action:model.showTest); Button("编辑规则") { model.page = .gestures } }
+                        .controlSize(.small)
+                }.padding(16).frame(maxWidth:.infinity,minHeight:120,alignment:.topLeading).modifier(WorkbenchSurface())
+            }
+            VStack(alignment:.leading,spacing:0) {
+                ForEach([ToolPage.finder,.selection,.fans]) { item in
+                    Button { model.page = item } label: {
+                        HStack(spacing:12) {
+                            Image(systemName:item.icon).frame(width:22)
+                            Text(item.title).font(.body.weight(.medium))
+                            Spacer()
+                            Text(item == .fans ? "查看转速" : model.status(for:item))
+                                .font(.caption).foregroundStyle(.secondary)
+                            Image(systemName:"chevron.right").font(.caption2).foregroundStyle(.tertiary)
+                        }.padding(.horizontal,16).padding(.vertical,10).contentShape(Rectangle())
+                    }.buttonStyle(WorkbenchPress())
+                    if item != .fans { Divider().padding(.leading,50) }
+                }
+            }.modifier(WorkbenchSurface())
+        }
+    }
+
+    private func key(_ name: String,_ code:UInt16,_ modifiers:NSEvent.ModifierFlags) -> some View {
+        Button { model.query(ShortcutChord(keyCode:code,modifiers:modifiers)) } label: {
+            Text(name).font(.system(size:12,weight:.medium,design:.monospaced))
+                .padding(.horizontal,8).padding(.vertical,5)
+                .background(.background, in: RoundedRectangle(cornerRadius:5))
+                .overlay { RoundedRectangle(cornerRadius:5).strokeBorder(.primary.opacity(0.15)) }
+        }.buttonStyle(WorkbenchPress()).accessibilityLabel("查询 " + name)
+    }
+}

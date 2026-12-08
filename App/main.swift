@@ -19,6 +19,12 @@ import SwiftUI
         item.menu = menu
         statusItem = item
 
+        model.screenshots.onNeedsAttention = { [weak self] in
+            guard let self else { return }
+            if self.model.page == .screenshots && self.window?.isKeyWindow == true { return }
+            self.model.page = .screenshots
+            self.showPanel()
+        }
         FinderIntegration.shared.start()
         activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
@@ -74,6 +80,7 @@ import SwiftUI
         _ = add("Finder 扩展…", #selector(showFinder))
         _ = add(model.screenshots.busy ? "取消截图" : "开始截图", #selector(capture))
         _ = add("风扇控制…", #selector(showFans))
+        _ = add("权限与签名…", #selector(showPermissions))
         if !model.trusted && (model.wantsGestures || model.wantsSelection) {
             _ = add("打开辅助功能设置…", #selector(openPermissions))
         }
@@ -83,13 +90,14 @@ import SwiftUI
 
     @objc private func showPanel() {
         if window == nil {
-            let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 656),
-                styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+            let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1048, height: 710),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
             panel.title = "XTools"
+            panel.titleVisibility = .hidden
             panel.titlebarSeparatorStyle = .none
             panel.titlebarAppearsTransparent = true
             panel.isOpaque = false
-            panel.backgroundColor = .windowBackgroundColor
+            panel.backgroundColor = .clear
             panel.isReleasedWhenClosed = false
             panel.contentView = NSHostingView(rootView: ControlCenter(model: model))
             panel.contentMinSize = NSSize(width: 808, height: 568)
@@ -154,6 +162,7 @@ import SwiftUI
     @objc private func toggleSelection() { model.enable(.selection, !model.wantsSelection) }
     @objc private func showTest() { model.showTest() }
     @objc private func openPermissions() { model.openAccessibilitySettings() }
+    @objc private func showPermissions() { showPanel(); model.showingPermissions = true }
     @objc private func showShortcuts() { model.query(nil); showPanel() }
     @objc private func showFans() { model.page = .fans; showPanel() }
     @objc private func capture() {

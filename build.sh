@@ -10,6 +10,7 @@ trap 'rm -rf "$stage"' EXIT
 app="$stage/XTools.app"
 mkdir -p "$app/Contents/"{MacOS,Helpers,Resources}
 cp App/Info.plist "$app/Contents/Info.plist"
+cp App/Assets/CaptureStudy.jpg "$app/Contents/Resources/CaptureStudy.jpg"
 XTOOLS_VERSION=$(Scripts/version.sh)
 XTOOLS_BUILD_NUMBER=$(Scripts/version.sh --build)
 export XTOOLS_VERSION XTOOLS_BUILD_NUMBER

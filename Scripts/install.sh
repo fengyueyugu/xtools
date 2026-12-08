@@ -1,8 +1,16 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-app="$PWD/build/XTools.app"
+if [[ "$#" == 0 ]]; then
+    app="$PWD/build/XTools.app"
+elif [[ "$#" == 2 && "$1" == --from ]]; then
+    app=$(cd "$2" && pwd -P)
+else
+    echo "用法：Scripts/install.sh [--from 已构建的XTools.app]" >&2
+    exit 2
+fi
 [[ -x "$app/Contents/MacOS/XTools" ]] || { echo "请先运行 ./build.sh" >&2; exit 1; }
+[[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Contents/Info.plist")" == local.xtools.app ]] || { echo "应用标识与 XTools 不符。" >&2; exit 1; }
 codesign --verify --deep --strict "$app"
 install_root="$HOME/Applications"
 destination="$install_root/XTools.app"
