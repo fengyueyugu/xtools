@@ -12,7 +12,7 @@ private struct SelectionRuntime {
 }
 
 private enum SelectionResult {
-    case copied, verified, dictionary, changed, unavailable, failed, verificationEnded
+    case copied, verified, dictionary, changed, unavailable, failed, verificationEnded, superseded, noNativeText
 
     var success: Bool { self == .copied || self == .verified || self == .dictionary }
     var message: String {
@@ -24,12 +24,37 @@ private enum SelectionResult {
         case .unavailable: return "无法复核选区"
         case .failed: return "操作失败"
         case .verificationEnded: return "验证状态已变化"
+        case .superseded: return "已保留较新的复制"
+        case .noNativeText: return "应用未复制文字"
         }
     }
 }
 
+/// Start the AX check on press. AppKit tracks the button until release, during which
+/// a main-queue completion might not run. The group publishes the worker's result.
+private final class SelectionPressCheck {
+    private let group = DispatchGroup()
+    private(set) var selection: SelectionSnapshot?
+    let started = ProcessInfo.processInfo.systemUptime
+
+    init(read: @escaping () -> SelectionSnapshot?) {
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            self.selection = read()
+            self.group.leave()
+        }
+    }
+
+    func ready(within milliseconds: Int) -> Bool {
+        group.wait(timeout: .now() + .milliseconds(milliseconds)) == .success
+    }
+    func result() -> SelectionSnapshot? { group.wait(); return selection }
+}
+
 /// Main-thread controller for the selection copy panel. The host owns the AX permission UI.
 final class SelectionCopyController: NSObject {
+    var onOutcome: ((String) -> Void)?
+    private var copySourceName: String?
     private enum Phase { case observing, committing, receipt }
     private var phase = Phase.observing
     private let runtime: SelectionRuntime
@@ -48,6 +73,9 @@ final class SelectionCopyController: NSObject {
     private var pending: Request?
     private var busy = false
     private var displayed: SelectionSnapshot?
+    private var nativeSelection: NativeSelectionCopy?
+    private var pressCheck: SelectionPressCheck?
+    private var lastPointerRelease = -Double.infinity
     private var displayedVerificationID: UUID?
     private var panelStyle: SelectionStyle?
     private var panel: SelectionPanel?
@@ -62,6 +90,8 @@ final class SelectionCopyController: NSObject {
         let desktopTop: CGFloat
         let copy: SelectionSnapshot?
         let action: SelectionAction
+        var press: SelectionPressCheck?
+        var boardGeneration: Int?
     }
 
     func setEnabled(_ newValue: Bool) {
@@ -77,7 +107,9 @@ final class SelectionCopyController: NSObject {
         }
         if workspaceTokens.isEmpty {
             let center = NSWorkspace.shared.notificationCenter
-            for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.didWakeNotification,
+            workspaceTokens.append(center.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
+                object: nil, queue: .main) { [weak self] _ in self?.attach(force: false, preservingCopy: true) })
+            for name in [NSWorkspace.didWakeNotification,
                          NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
                 workspaceTokens.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                     self?.attach(force: true)
@@ -92,15 +124,15 @@ final class SelectionCopyController: NSObject {
         attach(force: false)
     }
 
-    private func attach(force: Bool) {
+    private func attach(force: Bool, preservingCopy: Bool = false) {
         guard enabled, AXIsProcessTrusted(),
               let front = NSWorkspace.shared.frontmostApplication,
               front.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
-            detach()
+            detach(preservingCopy: preservingCopy)
             return
         }
         if pid == front.processIdentifier && !force { return }
-        detach()
+        detach(preservingCopy: preservingCopy)
         pid = front.processIdentifier
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.15)
@@ -124,9 +156,10 @@ final class SelectionCopyController: NSObject {
         }
     }
 
-    private func detach() {
-        invalidate()
+    private func detach(preservingCopy: Bool = false) {
+        if !(preservingCopy && phase == .committing) { invalidate() }
         mouseDown = nil
+        lastPointerRelease = -.infinity
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
         if let observer {
@@ -143,40 +176,57 @@ final class SelectionCopyController: NSObject {
     private func received(_ element: AXUIElement, _ name: String) {
         // A click owns its recheck until it completes. Background AX notifications can
         // describe the very selection being copied; the fresh read below detects real changes.
-        guard phase == .observing, panel?.isTrackingPress != true else { return }
+        guard phase == .observing else { return }
+        if panel?.isTrackingPress == true {
+            pressCheck = nil // A source notification after down requires a fresh release check.
+            return
+        }
         if name == kAXSelectedTextChangedNotification {
             guard (UserDefaults.standard.string(forKey: "selection.direction") ?? "any") == "any", mouseDown == nil, NSEvent.pressedMouseButtons & 1 == 0 else { return }
+            // The mouse-up carries the selection point; a duplicate browser notification does not.
+            guard ProcessInfo.processInfo.systemUptime - lastPointerRelease > 0.35 else { return }
             schedule(hint: element, mouse: nil)
         } else {
             invalidate()
         }
     }
 
+    static func mouseLocation(for event: NSEvent, desktopTop: CGFloat) -> NSPoint {
+        if let position = event.cgEvent?.location {
+            return NSPoint(x: position.x, y: desktopTop - position.y)
+        }
+        if let window = event.window { return window.convertPoint(toScreen: event.locationInWindow) }
+        return event.locationInWindow
+    }
+
     private func received(_ event: NSEvent) {
         guard phase != .committing else { return }
+        guard let desktop = NSScreen.screens.first else { return }
+        let position = Self.mouseLocation(for: event, desktopTop: desktop.frame.maxY)
         if event.type == .leftMouseDown || event.type == .leftMouseUp,
-           let panel, panel.isVisible, panel.frame.contains(NSEvent.mouseLocation) {
+           let panel, panel.isVisible, panel.frame.contains(position) {
             mouseDown = nil
             return
         }
         switch event.type {
         case .leftMouseDown:
             invalidate()
-            mouseDown = NSEvent.mouseLocation
+            mouseDown = position
         case .leftMouseUp:
             let start = mouseDown
             mouseDown = nil
-            let end = NSEvent.mouseLocation
+            let end = position
             let dragged = start.map { hypot(end.x - $0.x, end.y - $0.y) >= 3 } ?? false
             let direction = UserDefaults.standard.string(forKey: "selection.direction") ?? "any"
             if direction != "any" {
                 guard dragged, let start, (direction == "right" ? end.x - start.x >= 3 : start.x - end.x >= 3) else { return }
             }
             if dragged || event.clickCount >= 2 || event.modifierFlags.contains(.shift) {
+                lastPointerRelease = ProcessInfo.processInfo.systemUptime
                 schedule(hint: nil, mouse: end)
             }
         case .rightMouseDown, .scrollWheel:
-            if displayed != nil || pending != nil || busy || delay != nil { invalidate() }
+            if displayed != nil || nativeSelection != nil || pending != nil || busy || delay != nil { invalidate() }
         default:
             break
         }
@@ -190,12 +240,15 @@ final class SelectionCopyController: NSObject {
         expiry?.cancel()
         expiry = nil
         displayed = nil
+        nativeSelection = nil
+        pressCheck = nil
         displayedVerificationID = nil
         phase = .observing
         if hidePanel { panel?.orderOut(nil) }
     }
 
     private func schedule(hint: AXUIElement?, mouse: CGPoint?, copy: SelectionSnapshot? = nil, action: SelectionAction = .copy) {
+        let preflight = copy == nil ? nil : pressCheck.flatMap { ProcessInfo.processInfo.systemUptime - $0.started < 0.5 ? $0 : nil }
         invalidate(hidePanel: copy == nil)
         let verification = SelectionCompatibility.shared.active
         guard enabled, pid > 0, let desktop = NSScreen.screens.first,
@@ -206,10 +259,15 @@ final class SelectionCopyController: NSObject {
             }
             return
         }
-        let request = Request(version: version, verificationID: verification?.id, pid: pid, hint: hint, mouse: mouse,
-                              desktopTop: desktop.frame.maxY, copy: copy, action: action)
+        var request = Request(version: version, verificationID: verification?.id, pid: pid, hint: hint, mouse: mouse,
+                              desktopTop: desktop.frame.maxY, copy: copy, action: action, press: preflight)
         if copy != nil {
+            if verification == nil && action != .dictionary { request.boardGeneration = runtime.normalBoard().changeCount }
             phase = .committing
+            if let preflight, preflight.ready(within: 20) {
+                complete(request, selection: preflight.selection)
+                return
+            }
             panel?.showFeedback("正在处理", symbol: "ellipsis", color: .secondaryLabelColor)
             pending = request
             beginNext()
@@ -232,29 +290,46 @@ final class SelectionCopyController: NSObject {
         busy = true
         let hit = request.mouse.map { CGPoint(x: $0.x, y: request.desktopTop - $0.y) }
         let read = runtime.read
+        let allowNative = hit != nil && request.verificationID == nil && NativeSelectionCopy.supports(bundleID: runtime.frontBundle())
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let selection = read(request.pid, request.hint, hit, request.copy)
+            let selection: SelectionSnapshot?
+            if let press = request.press { selection = press.result() }
+            else { selection = read(request.pid, request.hint, hit, request.copy) }
+            let native = selection == nil && allowNative ? hit.flatMap { NativeSelectionCopy.candidate(pid: request.pid, point: $0) } : nil
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.busy = false
                 if request.version == self.version, self.enabled {
-                    self.complete(request, selection: selection)
+                    self.complete(request, selection: selection, native: native)
                 }
                 self.beginNext()
             }
         }
     }
 
-    private func complete(_ request: Request, selection: SelectionSnapshot?) {
+    private func complete(_ request: Request, selection: SelectionSnapshot?, native: NativeSelectionCopy? = nil) {
         let check = SelectionCompatibility.shared
         guard request.verificationID == check.active?.id else {
             if request.copy != nil { finish(.verificationEnded) }
             return
         }
-        guard runtime.frontPID() == request.pid, runtime.authorized(), let selection else {
+        let acceptedCopy = request.copy != nil && request.verificationID == nil && request.action != .dictionary
+        guard runtime.authorized(), acceptedCopy || runtime.frontPID() == request.pid else {
+            if request.copy != nil { finish(.unavailable) }
+            return
+        }
+        guard let selection else {
+            if let native, let mouse = request.mouse {
+                nativeSelection = native
+                presentToolbar(near: mouse, style: SelectionStyle(copyOnly: true))
+                return
+            }
             if request.copy != nil {
                 if let id = request.verificationID { check.recheckFailed(in: id) }
                 finish(.unavailable)
+            } else if request.mouse != nil, request.verificationID == nil, NativeSelectionCopy.supports(bundleID: runtime.frontBundle()) {
+                let source = NSRunningApplication(processIdentifier: request.pid)?.localizedName ?? "来源应用"
+                onOutcome?(source + " · 此处未取得可复制的选区")
             }
             return
         }
@@ -267,7 +342,9 @@ final class SelectionCopyController: NSObject {
                 if !accepted { check.recheckFailed(in: runID) }
                 finish(accepted && result == .copied ? .verified : result)
             } else {
-                finish(selection.copyIfUnchanged(since: original, to: runtime.normalBoard(), action: request.action))
+                let board = runtime.normalBoard()
+                if let change = request.boardGeneration, board.changeCount != change { finish(.superseded); return }
+                finish(selection.copyIfUnchanged(since: original, to: board, action: request.action))
             }
         } else if request.verificationID == nil || check.receive(selection.text, bundle: runtime.frontBundle()) {
             present(selection, mouse: request.mouse, desktopTop: request.desktopTop)
@@ -277,9 +354,14 @@ final class SelectionCopyController: NSObject {
     private func finish(_ result: SelectionResult) {
         phase = .receipt
         displayed = nil
+        nativeSelection = nil
+        pressCheck = nil
         displayedVerificationID = nil
         panel?.showFeedback(result.message, symbol: result.success ? "checkmark" : "exclamationmark.circle",
                             color: result.success ? .systemGreen : .systemOrange)
+        if let name = copySourceName {
+            onOutcome?(name + " · " + (result == .copied ? "已复制到系统剪贴板" : result.message))
+        }
         expiry?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.invalidate() }
         expiry = work
@@ -294,13 +376,20 @@ final class SelectionCopyController: NSObject {
         } else {
             point = NSEvent.mouseLocation
         }
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else { return }
         let style = SelectionStyle(verification: SelectionCompatibility.shared.active != nil)
+        displayed = selection
+        displayedVerificationID = SelectionCompatibility.shared.active?.id
+        presentToolbar(near: point, style: style)
+    }
+
+    private func presentToolbar(near point: CGPoint, style: SelectionStyle) {
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else { return }
         if panelStyle != style { panel?.orderOut(nil); panel = nil; panelStyle = style }
         let panel = self.panel ?? SelectionPanel(target: self, action: #selector(copySelection(_:)), style: style)
         self.panel = panel
-        displayed = selection
-        displayedVerificationID = SelectionCompatibility.shared.active?.id
+        panel.onPress = { [weak self] tracking in
+            if tracking { self?.prepareCopy() } else { self?.pressCheck = nil }
+        }
         panel.present(near: point, within: screen.visibleFrame)
         let work = DispatchWorkItem { [weak self] in self?.invalidate() }
         expiry = work
@@ -308,7 +397,34 @@ final class SelectionCopyController: NSObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + Double(min(12, max(3, duration))), execute: work)
     }
 
+    private func prepareCopy() {
+        guard phase == .observing, let original = displayed, runtime.frontPID() == original.pid, runtime.authorized() else { return }
+        let read = runtime.read
+        pressCheck = SelectionPressCheck { read(original.pid, original.element, nil, original) }
+    }
+
     @objc private func copySelection(_ button: NSButton) {
+        copySourceName = NSRunningApplication(processIdentifier: pid)?.localizedName
+        if let native = nativeSelection, phase == .observing {
+            guard runtime.authorized(), SelectionCompatibility.shared.active == nil else { finish(.unavailable); return }
+            invalidate(hidePanel: false)
+            phase = .committing
+            let generation = version
+            panel?.showFeedback("正在复制", symbol: "ellipsis", color: .secondaryLabelColor)
+            native.perform(isCurrent: { [weak self] in
+                guard let self else { return false }
+                return enabled && phase == .committing && version == generation
+            }) { [weak self] outcome in
+                guard let self, enabled, version == generation else { return }
+                switch outcome {
+                case .copied: finish(.copied)
+                case .sourceChanged: finish(.changed)
+                case .unavailable: finish(.unavailable)
+                case .noText: finish(.noNativeText)
+                }
+            }
+            return
+        }
         guard phase == .observing, let displayed else { return }
         guard displayedVerificationID == SelectionCompatibility.shared.active?.id else { finish(.verificationEnded); return }
         guard runtime.frontPID() == displayed.pid, runtime.authorized() else { finish(.unavailable); return }
@@ -474,10 +590,11 @@ private enum SelectionReader {
                                         pid: pid_t, deadline: TimeInterval) -> [AXUIElement]? {
         if case .failed = focus { return nil }
         if case .failed = hit { return nil }
-        guard let focusPath = path(from: focus.element, pid: pid, deadline: deadline),
-              let hitPath = path(from: hit.element, pid: pid, deadline: deadline),
+        var paths: [[AXUIElement]] = []
+        guard let focusPath = path(from: focus.element, pid: pid, deadline: deadline, checked: &paths),
+              let hitPath = path(from: hit.element, pid: pid, deadline: deadline, checked: &paths),
               !focusPath.isEmpty || !hitPath.isEmpty,
-              let hintPath = path(from: hint, pid: pid, deadline: deadline) else { return nil }
+              let hintPath = path(from: hint, pid: pid, deadline: deadline, checked: &paths) else { return nil }
         return hintPath + hitPath + focusPath
     }
 
@@ -489,11 +606,21 @@ private enum SelectionReader {
 
     // Validate the containing controls before asking for any selected text.
     // A failed AX request to an unresponsive app stops this path.
-    private static func path(from first: AXUIElement?, pid: pid_t, deadline: TimeInterval) -> [AXUIElement]? {
+    private static func path(from first: AXUIElement?, pid: pid_t, deadline: TimeInterval,
+                             checked: inout [[AXUIElement]]) -> [AXUIElement]? {
         var items: [AXUIElement] = []
         var current = first
         while let item = current {
             guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
+            // Focus, hit and notification often point into the very same WebKit tree.
+            // Reuse only ancestors already verified in this individual AX read.
+            for path in checked {
+                if let i = path.firstIndex(where: { CFEqual($0, item) }) {
+                    let result = items + path[i...]
+                    checked.append(result)
+                    return result
+                }
+            }
             var owner: pid_t = 0
             guard AXUIElementGetPid(item, &owner) == .success, owner == pid else { return nil }
             AXUIElementSetMessagingTimeout(item, 0.15)
@@ -504,7 +631,10 @@ private enum SelectionReader {
                 return (status, value)
             }
             guard readable else { return nil }
-            if role == kAXApplicationRole || role == kAXWindowRole { return items }
+            if role == kAXApplicationRole || role == kAXWindowRole {
+                checked.append(items)
+                return items
+            }
             guard items.count < 32, !items.contains(where: { CFEqual($0, item) }) else { return nil }
             items.append(item)
             var parent: CFTypeRef?
@@ -569,12 +699,14 @@ private enum SelectionReader {
 }
 
 private final class SelectionButton: NSButton {
+    var onPress: ((Bool) -> Void)?
     private(set) var trackingPress = false
     override var needsPanelToBecomeKey: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func mouseDown(with event: NSEvent) {
         trackingPress = true
+        onPress?(true)
         layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.15).cgColor
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             let press = CABasicAnimation(keyPath: "transform.scale")
@@ -587,6 +719,7 @@ private final class SelectionButton: NSButton {
         }
         defer {
             trackingPress = false
+            onPress?(false)
             layer?.removeAnimation(forKey: "press")
             layer?.backgroundColor = nil
         }
@@ -595,6 +728,7 @@ private final class SelectionButton: NSButton {
 }
 
 private final class SelectionPanel: NSPanel {
+    var onPress: ((Bool) -> Void)?
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
@@ -635,6 +769,7 @@ private final class SelectionPanel: NSPanel {
         for (item, width) in zip(style.actions, widths) {
             let title = style.verification ? "验证复制" : item.title
             let button = SelectionButton(title: style.compact ? "" : title, target: target, action: action)
+            button.onPress = { [weak self] tracking in self?.onPress?(tracking) }
             button.wantsLayer = true
             button.layer?.cornerRadius = 7
             button.setButtonType(.momentaryChange)

@@ -25,14 +25,15 @@ struct SelectionStyle: Equatable {
     let verification: Bool
     let compact: Bool
     let actions: [SelectionAction]
-    init(_ prefs: UserDefaults = .standard, verification: Bool = false) {
+    init(_ prefs: UserDefaults = .standard, verification: Bool = false, copyOnly: Bool = false) {
         self.verification = verification
         compact = !verification && prefs.bool(forKey: "selection.iconsOnly")
-        actions = verification ? [.copy] : SelectionAction.allCases.filter { $0 == .copy || prefs.bool(forKey: "selection.action.\($0.rawValue)") }
+        actions = verification || copyOnly ? [.copy] : SelectionAction.allCases.filter { $0 == .copy || prefs.bool(forKey: "selection.action.\($0.rawValue)") }
     }
 }
 
 struct SelectionSettingsView: View {
+    var lastResult: String? = nil
     @AppStorage("selection.iconsOnly") var compact = false
     @AppStorage("selection.direction") var direction = "any"
     @AppStorage("selection.duration") var duration = 8
@@ -42,6 +43,7 @@ struct SelectionSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
+            Text("浮层外观预览").font(.caption).foregroundStyle(.secondary)
             HStack(spacing: 14) {
                 ForEach(SelectionAction.allCases.filter {
                     $0 == .copy || ($0 == .dictionary && dictionary) || ($0 == .uppercase && uppercase) || ($0 == .lowercase && lowercase)
@@ -68,6 +70,9 @@ struct SelectionSettingsView: View {
             Toggle("复制为大写", isOn: $uppercase)
             Toggle("复制为小写", isOn: $lowercase)
             Divider()
+            if let lastResult {
+                LabeledContent("最近划词结果", value: lastResult).font(.callout)
+            }
             SelectionCompatibilityView()
         }
     }

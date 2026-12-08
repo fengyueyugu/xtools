@@ -54,6 +54,7 @@ enum ToolPage: String, CaseIterable, Identifiable {
     let identity = PermissionIdentity.current()
     @Published private(set) var gestureDetail = ""
     @Published private(set) var lastGestureAction: String?
+    @Published private(set) var lastSelectionResult: String?
     @Published private(set) var loginStatus = SMAppService.Status.notRegistered
     @Published var feedback: String?
     @Published var showingPermissions = false
@@ -67,6 +68,9 @@ enum ToolPage: String, CaseIterable, Identifiable {
     init() {
         wantsGestures = settings.bool(forKey: "gestures.enabled")
         wantsSelection = settings.bool(forKey: "selection.enabled")
+        selectionController.onOutcome = { [weak self] result in
+            if self?.lastSelectionResult != result { self?.lastSelectionResult = result }
+        }
         gestureController.onActionOutcome = { [weak self] message in
             self?.lastGestureAction = message
         }

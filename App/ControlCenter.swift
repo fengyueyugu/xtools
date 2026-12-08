@@ -166,7 +166,7 @@ struct ControlCenter: View {
             Divider()
             FinderMenuSettingsView()
             FinderTransferHistoryView()
-        case .selection: SelectionSettingsView().padding(16).modifier(WorkbenchSurface()); permission
+        case .selection: SelectionSettingsView(lastResult: model.lastSelectionResult).padding(16).modifier(WorkbenchSurface()); permission
         case .screenshots: ScreenshotSettingsView(tool: model.screenshots, inspect: model.query).padding(16).modifier(WorkbenchSurface())
         case .fans: FanControlView()
         case .shortcuts: EmptyView()

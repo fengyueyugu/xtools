@@ -330,3 +330,127 @@ try SelectionCopyController.verifyPanelTransaction(verification: false, changeSe
 try SelectionCopyController.verifyPanelTransaction(verification: false, changeSelection: true)
 try SelectionCopyController.verifyPanelTransaction(verification: true, changeSelection: false)
 print("Production panel clicks survived duplicate AX notifications, pasted plain text in a second NSTextView process, rejected a changed selection and isolated verification clipboard writes.")
+
+extension SelectionCopyController {
+    private enum PasteTiming { case release, changedDuringPress, switchApps, copiedElsewhere, deactivate }
+
+    private static func checkPasteTiming(_ timing: PasteTiming) {
+        let output = NSPasteboard.withUniqueName()
+        defer { output.releaseGlobally() }
+        let oldText = "previous-clipboard"
+        let selected = "new-selected-text"
+        let laterText = "other-copy-after-click"
+        precondition(output.setString(oldText, forType: .string))
+        let source = AXUIElementCreateApplication(getpid())
+        let original = SelectionSnapshot(pid: getpid(), element: source, focus: source, text: selected,
+            range: CFRange(location: 0, length: selected.utf16.count), marker: nil, bounds: nil)
+        let readStarted = DispatchSemaphore(value: 0)
+        let allowRead = DispatchSemaphore(value: 0)
+        let sourceChanged = DispatchSemaphore(value: 0)
+        var foreground = getpid()
+        var runtime = SelectionRuntime()
+        runtime.frontPID = { foreground }
+        runtime.authorized = { true }
+        runtime.normalBoard = { output }
+        runtime.read = { _, _, _, previous in
+            precondition(previous != nil)
+            readStarted.signal()
+            if timing == .changedDuringPress, sourceChanged.wait(timeout: .now()) == .success {
+                return SelectionSnapshot(pid: getpid(), element: source, focus: source, text: "new range",
+                    range: CFRange(location: 12, length: 9), marker: nil, bounds: nil)
+            }
+            if timing != .release && timing != .changedDuringPress { _ = allowRead.wait(timeout: .now() + 2) }
+            return original
+        }
+        let controller = SelectionCopyController(runtime: runtime)
+        controller.enabled = true
+        controller.pid = getpid()
+        let screen = NSScreen.screens.first!.visibleFrame
+        controller.present(original, mouse: CGPoint(x: screen.midX, y: screen.midY), desktopTop: screen.maxY)
+        let panel = controller.panel!
+        defer { controller.setEnabled(false) }
+        panel.setFrameOrigin(NSPoint(x: -8800, y: -8800))
+        let button = panel.contentView!.subviews.compactMap { $0 as? SelectionButton }.first { $0.tag == SelectionAction.copy.rawValue }!
+        if timing == .release || timing == .changedDuringPress {
+            defer { panel.onPress = nil }
+            let point = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+            func mouse(_ type: NSEvent.EventType) -> NSEvent {
+                NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                   windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            }
+            let release = mouse(.leftMouseUp)
+            if timing == .changedDuringPress {
+                let normalPress = panel.onPress
+                panel.onPress = { tracking in
+                    normalPress?(tracking)
+                    guard tracking else { return }
+                    precondition(panel.isTrackingPress && controller.pressCheck?.ready(within: 500) == true)
+                    sourceChanged.signal()
+                    controller.received(source, kAXSelectedTextChangedNotification)
+                }
+            }
+            DispatchQueue.global(qos: .userInitiated).async {
+                _ = readStarted.wait(timeout: .now() + 0.6)
+                Thread.sleep(forTimeInterval: 0.06)
+                precondition(output.string(forType: .string) == oldText, "Pressing without releasing committed a copy")
+                NSApp.postEvent(release, atStart: false)
+            }
+            panel.sendEvent(mouse(.leftMouseDown))
+            if timing == .release {
+                precondition(output.string(forType: .string) == selected, "Immediate paste after release still sees the previous clipboard")
+            } else {
+                let deadline = Date().addingTimeInterval(2)
+                while controller.phase != .receipt && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.005)) }
+                precondition(panel.visibleMessage == "选区已变化" && output.string(forType: .string) == oldText,
+                             "A source change between down and up must invalidate the completed preflight")
+            }
+            return
+        }
+        // Accessibility activation has no mouse-down preflight. The accepted click must
+        // survive switching to the paste destination, with security and ownership fences.
+        controller.copySelection(button)
+        precondition(readStarted.wait(timeout: .now() + 1) == .success)
+        switch timing {
+        case .switchApps:
+            foreground += 1
+            controller.detach(preservingCopy: true)
+        case .copiedElsewhere:
+            output.clearContents()
+            precondition(output.setString(laterText, forType: .string))
+        case .deactivate:
+            controller.setEnabled(false)
+        case .release, .changedDuringPress: preconditionFailure()
+        }
+        allowRead.signal()
+        let deadline = Date().addingTimeInterval(2)
+        while controller.busy && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.005)) }
+        let expected = timing == .switchApps ? selected : timing == .copiedElsewhere ? laterText : oldText
+        precondition(!controller.busy && output.string(forType: .string) == expected, "Wrong pasteboard after pending copy: \(timing)")
+    }
+
+    fileprivate static func verifyImmediatePaste() {
+        for timing in [PasteTiming.release, .changedDuringPress, .switchApps, .copiedElsewhere, .deactivate] { checkPasteTiming(timing) }
+    }
+
+    fileprivate static func verifyQueuedDragLocations() {
+        let controller = SelectionCopyController()
+        controller.enabled = true
+        controller.pid = getpid()
+        defer { controller.setEnabled(false) }
+        func mouse(_ type: CGEventType, x: CGFloat) -> NSEvent {
+            let cg = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: x, y: 150), mouseButton: .left)!
+            return NSEvent(cgEvent: cg)!
+        }
+        let down = mouse(.leftMouseDown, x: 100), up = mouse(.leftMouseUp, x: 340)
+        let top = NSScreen.screens.first!.frame.maxY
+        precondition(Self.mouseLocation(for: down, desktopTop: top) == NSPoint(x: 100, y: top - 150))
+        precondition(Self.mouseLocation(for: up, desktopTop: top) == NSPoint(x: 340, y: top - 150))
+        // Both events reach the callback together; the real pointer has not moved.
+        controller.received(down)
+        controller.received(up)
+        precondition(controller.delay != nil, "A queued 240 pt selection drag was treated as a single click")
+    }
+}
+SelectionCopyController.verifyImmediatePaste()
+SelectionCopyController.verifyQueuedDragLocations()
+print("Verified paste immediately on mouse-up, application switch after click, newer external copy preserved and disabling cancels pending copy.")
