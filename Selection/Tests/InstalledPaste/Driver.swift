@@ -14,7 +14,8 @@ func wait(_ time: Double, _ check: () -> Bool) -> Bool {
     return false
 }
 let root=URL(fileURLWithPath:CommandLine.arguments[1],isDirectory:true)
-let token="XToolsQA"+UUID().uuidString.prefix(8)
+guard let token=ProcessInfo.processInfo.environment["XTOOLS_PASTE_FIXTURE_TOKEN"],
+      token.hasPrefix("XToolsQA"), token.count==16 else { fatalError("Run the clipboard supervisor first") }
 let board=NSPasteboard.general
 let front = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
 let original=NSWorkspace.shared.frontmostApplication
@@ -22,10 +23,12 @@ let originalMouse=CGEvent(source:nil)?.location
 let args=Set(CommandLine.arguments.dropFirst(2))
 let noWrite=args.contains("--observe")
 let quick=args.contains("--quick")
-let surfaces=args.contains("--custom") ? ["custom"] : args.contains("--input") ? ["input"] : args.contains("--body") ? ["body"] : ["body","input","custom"]
-let supported=["public.utf8-plain-text","public.utf16-external-plain-text","public.utf16-plain-text","NSStringPboardType","public.rtf","public.rtfd","public.html","public.tiff","public.png","public.jpeg","com.adobe.pdf","Apple HTML pasteboard type","NeXT Rich Text Format v1.0 pasteboard type","NeXT RTFD pasteboard type","NeXT TIFF v4.0 pasteboard type"]
-typealias Item = [(NSPasteboard.PasteboardType,Data)]
-var snapshot:[Item]=[]
+let surfaces: [String]
+if args.contains("--retained") { surfaces = ["input","retained"] }
+else if args.contains("--custom") { surfaces = ["custom"] }
+else if args.contains("--input") { surfaces = ["input"] }
+else if args.contains("--body") { surfaces = ["body"] }
+else { surfaces = ["body","custom","input","retained"] }
 var ownerGeneration:Int?
 var expected=""
 var latestMouse:CGPoint?
@@ -47,22 +50,12 @@ func seed() throws {
     if let own=ownerGeneration {
         try require(board.changeCount==own,"clipboard changed concurrently before next case")
     } else {
-        let start=board.changeCount
-        var total=0
-        guard let items=board.pasteboardItems else { throw Failure("existing clipboard cannot be snapshotted") }
-        snapshot = try items.map { item in
-            try item.types.map { type in
-                try require(supported.contains(type.rawValue),"clipboard contains a non-restorable type; left intact")
-                guard let data=item.data(forType:type) else { throw Failure("clipboard data not materialized; left intact") }
-                total+=data.count
-                try require(total<=16*1024*1024,"clipboard exceeds snapshot limit; left intact")
-                return (type,data)
-            }
-        }
-        try require(board.changeCount==start,"clipboard changed during snapshot")
+        let start=ProcessInfo.processInfo.environment["XTOOLS_PASTE_START_GENERATION"].flatMap(Int.init)
+        try require(start==board.changeCount, "clipboard changed after the supervisor saved it")
     }
     board.clearContents()
     ownerGeneration=board.changeCount
+    try String(board.changeCount).write(to:root.appendingPathComponent("clipboard-generation"),atomically:true,encoding:.utf8)
     try require(board.setString(token+"-old",forType:.string),"could not seed fixture text")
     ownerGeneration=board.changeCount
 }
@@ -70,21 +63,6 @@ func acceptClipboard() -> Bool {
     guard board.string(forType:.string)==expected else { return false }
     ownerGeneration=board.changeCount
     return true
-}
-func restore() {
-    guard let own=ownerGeneration else { return }
-    if board.changeCount != own && !acceptClipboard() { print("Clipboard changed outside fixture; newer contents preserved."); return }
-    let items=snapshot.map { fields -> NSPasteboardItem in
-        let item=NSPasteboardItem(); for (type,data) in fields { item.setData(data,forType:type) }; return item
-    }
-    board.clearContents()
-    if !items.isEmpty && !board.writeObjects(items) { print("FAIL: original clipboard restore failed."); restorationFailed = true; return }
-    let current=board.pasteboardItems ?? []
-    let exact=current.count==snapshot.count && zip(current,snapshot).allSatisfy { (item,fields) in
-        Set(item.types)==Set(fields.map{$0.0}) && fields.allSatisfy{item.data(forType:$0.0)==$0.1}
-    }
-    if !exact { print("FAIL: restored clipboard did not match its original data."); restorationFailed = true; return }
-    print("Original system clipboard restored and verified byte-for-byte.")
 }
 struct Window {
     let pid:pid_t, id:Int, layer:Int, rect:CGRect, title:String
@@ -156,7 +134,6 @@ func run() throws {
     let sinkApp=root.appendingPathComponent("sink.app").standardizedFileURL
     var procs:[Process]=[]
     defer {
-        restore()
         try? "".write(to:root.appendingPathComponent("stop"),atomically:true,encoding:.utf8)
         if let p=front(), ownedPids.contains(p), let original, !original.isTerminated {
             _ = original.activate(options: [.activateAllWindows])
@@ -191,23 +168,30 @@ func run() throws {
         try require(g.count==4,"fixture returned invalid browser coordinates")
         let a=CGPoint(x:g[0],y:g[1]), b=CGPoint(x:g[2],y:g[3])
         try drag(from:a, to:b, in:w, pid:source)
-        try require(wait(1){(try? reply("source","selected",surface))=="ok"},"physical drag did not select the exact browser test text on "+surface)
-        print(surface == "custom" ? "Canvas selection verified; browser DOM selection is empty." : surface+": exact selection verified by live Chrome DOM.")
+        if !wait(1,{(try? reply("source","selected",surface))=="ok"}) {
+            throw Failure("Browser drag on " + surface + " did not match; fixture state: " + (try reply("source","state",surface)))
+        }
+        if surface == "custom" { print("Canvas selection verified; browser DOM selection is empty.") }
+        else if surface == "retained" { print("Canvas selection verified; DOM still reports the previous textarea selection.") }
+        else { print(surface+": exact selection verified by live Chrome DOM.") }
         var overlay:Window?
-        try require(wait(2){
-            overlay=windows().first(where:{$0.pid==xtpid && $0.rect.height==36 && $0.layer>0 && $0.rect.intersects(w.rect)})
-            return overlay != nil
-        },"installed XTools did not display a copy panel on "+surface)
+        let axApp=AXUIElementCreateApplication(xtpid)
+        try require(wait(2.5){
+            for candidate in windows() where candidate.pid==xtpid && candidate.rect.height==36 && candidate.layer>0 && candidate.rect.intersects(w.rect) {
+                var hit:AXUIElement?
+                let point=CGPoint(x:candidate.rect.minX+18,y:candidate.rect.midY)
+                guard AXUIElementCopyElementAtPosition(axApp,Float(point.x),Float(point.y),&hit) == .success, let hit else { continue }
+                for attr in [kAXDescriptionAttribute,kAXTitleAttribute,kAXHelpAttribute] {
+                    var val:CFTypeRef?
+                    if AXUIElementCopyAttributeValue(hit,attr as CFString,&val) == .success,(val as? String)=="复制" {
+                        overlay=candidate; return true
+                    }
+                }
+            }
+            return false
+        },"installed XTools did not display a clickable copy button on "+surface)
         let panel=overlay!
         let p=CGPoint(x:panel.rect.minX+18,y:panel.rect.midY)
-        var element:AXUIElement?,desc:CFTypeRef?
-        let axApp=AXUIElementCreateApplication(xtpid)
-        try require(AXUIElementCopyElementAtPosition(axApp,Float(p.x),Float(p.y),&element) == .success && element != nil,"could not verify XTools copy control")
-        for attr in [kAXDescriptionAttribute,kAXTitleAttribute,kAXHelpAttribute] {
-            var val:CFTypeRef?
-            if AXUIElementCopyAttributeValue(element!,attr as CFString,&val) == .success,(val as? String)=="复制" {desc=val;break}
-        }
-        try require(desc != nil,"panel control is not the ordinary copy button")
         print(surface+": installed copy button verified.")
         if noWrite { continue }
         try sendMouse(.leftMouseDown,p,panel,source)
@@ -224,7 +208,7 @@ func run() throws {
         _=wait(1){actual=(try? reply("sink","pasted",surface)) ?? "unavailable";return actual != "empty"}
         let matched=acceptClipboard()
         print(surface+": general clipboard="+(matched ? "selected":"unchanged or other")+"; Cmd+V="+actual+"; switch="+(quick ? "immediate":"after feedback interval"))
-        if surface == "custom" {
+        if ["custom","retained"].contains(surface) {
             let nativeCopy = try reply("source","native-copy",surface)
             print("Canvas native copy event: " + nativeCopy)
             try require(nativeCopy == "ok","source canvas did not receive exactly one native copy command")

@@ -14,4 +14,4 @@ mv "$root/Editor" "$app/Contents/MacOS/Editor"
 /usr/bin/plutil -insert CFBundlePackageType -string APPL "$app/Contents/Info.plist"
 /usr/bin/codesign --force --sign - "$app" 2>/dev/null
 cp Browser.py "$root/Browser.py"
-/usr/bin/xcrun swift - "$root" "$@" < Driver.swift
+/usr/bin/xcrun swift - "$root" "$@" < ClipboardGuard.swift

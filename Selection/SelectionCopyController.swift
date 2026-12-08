@@ -30,27 +30,6 @@ private enum SelectionResult {
     }
 }
 
-/// Start the AX check on press. AppKit tracks the button until release, during which
-/// a main-queue completion might not run. The group publishes the worker's result.
-private final class SelectionPressCheck {
-    private let group = DispatchGroup()
-    private(set) var selection: SelectionSnapshot?
-    let started = ProcessInfo.processInfo.systemUptime
-
-    init(read: @escaping () -> SelectionSnapshot?) {
-        group.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
-            self.selection = read()
-            self.group.leave()
-        }
-    }
-
-    func ready(within milliseconds: Int) -> Bool {
-        group.wait(timeout: .now() + .milliseconds(milliseconds)) == .success
-    }
-    func result() -> SelectionSnapshot? { group.wait(); return selection }
-}
-
 /// Main-thread controller for the selection copy panel. The host owns the AX permission UI.
 final class SelectionCopyController: NSObject {
     var onOutcome: ((String) -> Void)?
@@ -74,7 +53,8 @@ final class SelectionCopyController: NSObject {
     private var busy = false
     private var displayed: SelectionSnapshot?
     private var nativeSelection: NativeSelectionCopy?
-    private var pressCheck: SelectionPressCheck?
+    private var pressCheck: SelectionPressCheck<SelectionSnapshot?>?
+    private var nativePress: SelectionPressCheck<NativeSelectionCopy.Outcome?>?
     private var lastPointerRelease = -Double.infinity
     private var displayedVerificationID: UUID?
     private var panelStyle: SelectionStyle?
@@ -90,7 +70,7 @@ final class SelectionCopyController: NSObject {
         let desktopTop: CGFloat
         let copy: SelectionSnapshot?
         let action: SelectionAction
-        var press: SelectionPressCheck?
+        var press: SelectionPressCheck<SelectionSnapshot?>?
         var boardGeneration: Int?
     }
 
@@ -178,6 +158,7 @@ final class SelectionCopyController: NSObject {
         // describe the very selection being copied; the fresh read below detects real changes.
         guard phase == .observing else { return }
         if panel?.isTrackingPress == true {
+            nativePress = nil
             pressCheck = nil // A source notification after down requires a fresh release check.
             return
         }
@@ -242,6 +223,7 @@ final class SelectionCopyController: NSObject {
         displayed = nil
         nativeSelection = nil
         pressCheck = nil
+        nativePress = nil
         displayedVerificationID = nil
         phase = .observing
         if hidePanel { panel?.orderOut(nil) }
@@ -265,7 +247,7 @@ final class SelectionCopyController: NSObject {
             if verification == nil && action != .dictionary { request.boardGeneration = runtime.normalBoard().changeCount }
             phase = .committing
             if let preflight, preflight.ready(within: 20) {
-                complete(request, selection: preflight.selection)
+                complete(request, selection: preflight.result())
                 return
             }
             panel?.showFeedback("正在处理", symbol: "ellipsis", color: .secondaryLabelColor)
@@ -295,7 +277,9 @@ final class SelectionCopyController: NSObject {
             let selection: SelectionSnapshot?
             if let press = request.press { selection = press.result() }
             else { selection = read(request.pid, request.hint, hit, request.copy) }
-            let native = selection == nil && allowNative ? hit.flatMap { NativeSelectionCopy.candidate(pid: request.pid, point: $0) } : nil
+            // Web content can retain an old DOM/AX range after the user selects new
+            // text in a canvas. Its own Copy command resolves the active selection.
+            let native = allowNative ? hit.flatMap { NativeSelectionCopy.candidate(pid: request.pid, point: $0) } : nil
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.busy = false
@@ -318,12 +302,17 @@ final class SelectionCopyController: NSObject {
             if request.copy != nil { finish(.unavailable) }
             return
         }
-        guard let selection else {
-            if let native, let mouse = request.mouse {
-                nativeSelection = native
+        if let native, let mouse = request.mouse {
+            nativeSelection = native
+            let hit = CGPoint(x: mouse.x, y: request.desktopTop - mouse.y)
+            if let selection, let bounds = selection.bounds, bounds.insetBy(dx: -14, dy: -14).contains(hit) {
+                present(selection, mouse: mouse, desktopTop: request.desktopTop)
+            } else {
                 presentToolbar(near: mouse, style: SelectionStyle(copyOnly: true))
-                return
             }
+            return
+        }
+        guard let selection else {
             if request.copy != nil {
                 if let id = request.verificationID { check.recheckFailed(in: id) }
                 finish(.unavailable)
@@ -356,6 +345,7 @@ final class SelectionCopyController: NSObject {
         displayed = nil
         nativeSelection = nil
         pressCheck = nil
+        nativePress = nil
         displayedVerificationID = nil
         panel?.showFeedback(result.message, symbol: result.success ? "checkmark" : "exclamationmark.circle",
                             color: result.success ? .systemGreen : .systemOrange)
@@ -387,8 +377,11 @@ final class SelectionCopyController: NSObject {
         if panelStyle != style { panel?.orderOut(nil); panel = nil; panelStyle = style }
         let panel = self.panel ?? SelectionPanel(target: self, action: #selector(copySelection(_:)), style: style)
         self.panel = panel
-        panel.onPress = { [weak self] tracking in
-            if tracking { self?.prepareCopy() } else { self?.pressCheck = nil }
+        panel.onPress = { [weak self] tracking, tag in
+            guard let self else { return }
+            if tracking, let nativeSelection, tag == SelectionAction.copy.rawValue { nativePress = nativeSelection.prepare() }
+            else if tracking { prepareCopy() }
+            else { pressCheck = nil; nativePress = nil }
         }
         panel.present(near: point, within: screen.visibleFrame)
         let work = DispatchWorkItem { [weak self] in self?.invalidate() }
@@ -405,13 +398,14 @@ final class SelectionCopyController: NSObject {
 
     @objc private func copySelection(_ button: NSButton) {
         copySourceName = NSRunningApplication(processIdentifier: pid)?.localizedName
-        if let native = nativeSelection, phase == .observing {
+        if let native = nativeSelection, button.tag == SelectionAction.copy.rawValue, phase == .observing {
             guard runtime.authorized(), SelectionCompatibility.shared.active == nil else { finish(.unavailable); return }
+            let prepared = nativePress
             invalidate(hidePanel: false)
             phase = .committing
             let generation = version
             panel?.showFeedback("正在复制", symbol: "ellipsis", color: .secondaryLabelColor)
-            native.perform(isCurrent: { [weak self] in
+            native.perform(prepared: prepared, isCurrent: { [weak self] in
                 guard let self else { return false }
                 return enabled && phase == .committing && version == generation
             }) { [weak self] outcome in
@@ -728,7 +722,7 @@ private final class SelectionButton: NSButton {
 }
 
 private final class SelectionPanel: NSPanel {
-    var onPress: ((Bool) -> Void)?
+    var onPress: ((Bool, Int) -> Void)?
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
@@ -769,7 +763,7 @@ private final class SelectionPanel: NSPanel {
         for (item, width) in zip(style.actions, widths) {
             let title = style.verification ? "验证复制" : item.title
             let button = SelectionButton(title: style.compact ? "" : title, target: target, action: action)
-            button.onPress = { [weak self] tracking in self?.onPress?(tracking) }
+            button.onPress = { [weak self] tracking in self?.onPress?(tracking, item.rawValue) }
             button.wantsLayer = true
             button.layer?.cornerRadius = 7
             button.setButtonType(.momentaryChange)

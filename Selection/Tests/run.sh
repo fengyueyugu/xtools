@@ -8,3 +8,4 @@ xcrun swiftc -swift-version 5 -warnings-as-errors "$fixture_dir/main.swift" -o "
 "$fixture_dir/check"
 xcrun swiftc -swift-version 5 -warnings-as-errors "$selection_dir/NativeSelectionCopy.swift" "$selection_dir/Tests/Native/main.swift" -o "$fixture_dir/native"
 "$fixture_dir/native"
+/usr/bin/xcrun swift "$selection_dir/Tests/InstalledPaste/ClipboardGuard.swift" --check-restoration

@@ -2,6 +2,32 @@ import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
 
+/// AppKit can track a click without running main-queue completions. The worker
+/// publishes its result on press so the matching release can use it immediately.
+final class SelectionPressCheck<Value> {
+    private enum State { case running, finished(Value) }
+    private let group = DispatchGroup()
+    private var state = State.running
+    let started = ProcessInfo.processInfo.systemUptime
+
+    init(read: @escaping () -> Value) {
+        group.enter()
+        DispatchQueue.global(qos:.userInitiated).async {
+            self.state = .finished(read())
+            self.group.leave()
+        }
+    }
+    func ready(within milliseconds: Int) -> Bool { group.wait(timeout:.now() + .milliseconds(milliseconds)) == .success }
+    func result() -> Value {
+        group.wait()
+        guard case .finished(let value) = state else { preconditionFailure("Check did not finish") }
+        return value
+    }
+    func deliver(_ action: @escaping (Value) -> Void) {
+        group.notify(queue:.main) { action(self.result()) }
+    }
+}
+
 /// For user-initiated selections in canvases that expose a window but no AXSelectedText.
 /// The source application implements Copy; XTools never needs the conversation or web text.
 struct NativeSelectionCopy {
@@ -84,51 +110,58 @@ struct NativeSelectionCopy {
                Self.frontWindow(at: point, pid: pid) == windowNumber
     }
 
-    /// Call from the main thread in the click handler. The lease and pasteboard generation
-    /// are checked again on the main thread immediately before issuing a native command.
-    func perform(isCurrent: @escaping () -> Bool = { true }, completion: @escaping (Outcome) -> Void) {
-        precondition(Thread.isMainThread)
-        let generationAtClick = NSPasteboard.general.changeCount
-        DispatchQueue.global(qos: .userInitiated).async {
-            let result = self.performCopy(generation: generationAtClick, isCurrent: isCurrent)
-            DispatchQueue.main.async { completion(result) }
+    func prepare() -> SelectionPressCheck<Outcome?> {
+        SelectionPressCheck {
+            guard sameForeground() else { return .sourceChanged }
+            let reader = Reader(pid: pid, within: 0.55)
+            guard let current = reader.source(at: point), source.matches(current) else { return .sourceChanged }
+            if let item = copyMenu, reader.attribute(item,kAXEnabledAttribute) as? Bool == false { return .noText }
+            return reader.withinBudget ? nil : .unavailable
         }
     }
 
-    private func performCopy(generation: Int, isCurrent: @escaping () -> Bool) -> Outcome {
-        guard sameForeground() else { return .sourceChanged }
-        let reader = Reader(pid: pid, within: 0.55)
-        guard let current = reader.source(at: point), source.matches(current) else { return .sourceChanged }
+    func perform(prepared: SelectionPressCheck<Outcome?>?, isCurrent: @escaping () -> Bool, completion: @escaping (Outcome) -> Void) {
+        precondition(Thread.isMainThread)
         let board = NSPasteboard.general
-        if let item = copyMenu, reader.attribute(item,kAXEnabledAttribute) as? Bool == false { return .noText }
-        return Self.copyAndVerify(board: board, timeout: 0.85) {
-            DispatchQueue.main.sync {
-                guard isCurrent(), board.changeCount == generation, reader.withinBudget, sameForeground() else { return .sourceChanged }
-                if let item = copyMenu {
-                    switch AXUIElementPerformAction(item, kAXPressAction as CFString) {
-                    case .success: return nil
-                    case .actionUnsupported, .notImplemented, .invalidUIElement: break
-                    default: return .unavailable
-                    }
-                }
-                guard isCurrent(), board.changeCount == generation, sameForeground(), let stream = CGEventSource(stateID: .privateState),
-                      let down = CGEvent(keyboardEventSource: stream, virtualKey: CGKeyCode(kVK_ANSI_C), keyDown: true),
-                      let up = CGEvent(keyboardEventSource: stream, virtualKey: CGKeyCode(kVK_ANSI_C), keyDown: false)
-                else { return .sourceChanged }
-                down.flags = .maskCommand
-                up.flags = .maskCommand
-                down.postToPid(pid)
-                up.postToPid(pid)
-                return nil
+        let generation = board.changeCount
+        let recent = prepared.flatMap { ProcessInfo.processInfo.systemUptime - $0.started < 0.5 ? $0 : nil }
+        let check = recent ?? prepare()
+        let issue: (Outcome?) -> Void = { rejection in
+            if let rejection { completion(rejection); return }
+            guard isCurrent(), board.changeCount == generation, self.sameForeground(),
+                  ProcessInfo.processInfo.systemUptime - check.started < 0.65 else { completion(.sourceChanged); return }
+            if let failure = self.issueCopy() { completion(failure); return }
+            DispatchQueue.global(qos:.userInitiated).async {
+                let outcome = Self.waitForText(board: board, after: generation, timeout: 0.85)
+                DispatchQueue.main.async { completion(outcome) }
             }
         }
+        if check.ready(within: recent == nil ? 0 : 20) { issue(check.result()) }
+        else { check.deliver(issue) }
+    }
+
+    private func issueCopy() -> Outcome? {
+        if let item = copyMenu {
+            switch AXUIElementPerformAction(item, kAXPressAction as CFString) {
+            case .success: return nil
+            case .actionUnsupported, .notImplemented, .invalidUIElement: break
+            default: return .unavailable
+            }
+        }
+        guard sameForeground(), let stream = CGEventSource(stateID: .privateState),
+              let down = CGEvent(keyboardEventSource: stream, virtualKey: CGKeyCode(kVK_ANSI_C), keyDown: true),
+              let up = CGEvent(keyboardEventSource: stream, virtualKey: CGKeyCode(kVK_ANSI_C), keyDown: false)
+        else { return .sourceChanged }
+        down.flags = .maskCommand
+        up.flags = .maskCommand
+        down.postToPid(pid)
+        up.postToPid(pid)
+        return nil
     }
 
     /// A pre-existing string cannot acknowledge a command; wait for a new text generation.
     /// Inspect pasteboard types only. Native rich-text/HTML representations remain available.
-    static func copyAndVerify(board: NSPasteboard, timeout: TimeInterval, issue: () -> Outcome?) -> Outcome {
-        let before = board.changeCount
-        if let rejected = issue() { return rejected }
+    static func waitForText(board: NSPasteboard, after before: Int, timeout: TimeInterval) -> Outcome {
         let until = ProcessInfo.processInfo.systemUptime + timeout
         repeat {
             let after = board.changeCount

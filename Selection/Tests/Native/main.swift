@@ -1,5 +1,13 @@
 import AppKit
 
+private extension NativeSelectionCopy {
+    static func copyAndVerify(board: NSPasteboard, timeout: TimeInterval, issue: () -> Outcome?) -> Outcome {
+        let before = board.changeCount
+        if let rejected = issue() { return rejected }
+        return waitForText(board: board, after: before, timeout: timeout)
+    }
+}
+
 precondition(NativeSelectionCopy.supports(bundleID: "com.tencent.xinWeChat"))
 precondition(NativeSelectionCopy.supports(bundleID: "com.apple.Safari"))
 precondition(!NativeSelectionCopy.supports(bundleID: "com.apple.finder"))

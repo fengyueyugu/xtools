@@ -18,7 +18,7 @@ width:425px;height:28px;border:0;font:inherit}}</style>
 <script>
 const editor = document.querySelector('#custom');
 const drawing = editor.querySelector('canvas').getContext('2d');
-const word = document.title + '-custom';
+let word = document.title + '-custom', retainPriorSelection = false;
 let began = null, highlighted = false, copies = 0;
 function paint() {
   drawing.clearRect(0, 0, 390, 38);
@@ -28,6 +28,10 @@ function paint() {
 paint();
 editor.onpointerdown = event => {
   event.preventDefault(); editor.focus(); began = event.clientX; highlighted = false;
+  if (!retainPriorSelection) {
+    const input = document.querySelector('#input');
+    input.setSelectionRange(0, 0); getSelection().removeAllRanges(); editor.focus();
+  }
   editor.setPointerCapture(event.pointerId); paint();
 };
 editor.onpointerup = event => {
@@ -70,12 +74,15 @@ with sync_playwright() as playwright:
             if command and command!=seq:
                 seq=command
                 i, action, surface=seq.split()
-                assert surface in ("body","input","custom")
+                assert surface in ("body","input","custom","retained")
+                target = "custom" if surface == "retained" else surface
                 if action=="show":
                     page.bring_to_front()
+                    page.evaluate("""surface => { retainPriorSelection = surface==='retained';
+                        word=document.title+'-'+surface; copies=0; paint(); }""", surface)
                     result="ok"
                 elif action=="geometry":
-                    values=page.locator("#"+surface).evaluate("""n => {
+                    values=page.locator("#"+target).evaluate("""n => {
                       const r=n.getBoundingClientRect(),c=document.createElement('canvas').getContext('2d');
                       c.font=getComputedStyle(n).font;const w=n.id==='custom'?250:n.id==='input'?c.measureText(n.value).width:r.width;
                       const x=screenX+(outerWidth-innerWidth)/2,y=screenY+outerHeight-innerHeight;
@@ -83,10 +90,15 @@ with sync_playwright() as playwright:
                     result=" ".join(str(v) for v in values)
                 elif action=="native-copy":
                     result="ok" if page.evaluate("copies === 1") else "mismatch"
+                elif action=="state":
+                    result=page.evaluate("""() => JSON.stringify({focus:document.activeElement.id,
+                      painted:highlighted, emptyDOM:!getSelection().toString(),
+                      priorInput:getSelection().toString()===document.querySelector('#input').value})""")
                 elif action=="selected":
-                    match=page.locator("#"+surface).evaluate("""n => n.id==='input'
+                    match=page.locator("#"+target).evaluate("""n => n.id==='input'
                       ? document.activeElement===n && n.selectionStart===0 && n.selectionEnd===n.value.length
-                      : n.id==='custom' ? document.activeElement===n && highlighted && getSelection().toString()===''
+                      : n.id==='custom' ? document.activeElement===n && highlighted && (retainPriorSelection
+                        ? getSelection().toString()===document.querySelector('#input').value : getSelection().toString()==='')
                       : getSelection().toString()===n.textContent""")
                     result="ok" if match else "mismatch"
                 (root/("source."+i)).write_text(result)

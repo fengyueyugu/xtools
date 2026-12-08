@@ -381,8 +381,8 @@ extension SelectionCopyController {
             let release = mouse(.leftMouseUp)
             if timing == .changedDuringPress {
                 let normalPress = panel.onPress
-                panel.onPress = { tracking in
-                    normalPress?(tracking)
+                panel.onPress = { tracking, tag in
+                    normalPress?(tracking, tag)
                     guard tracking else { return }
                     precondition(panel.isTrackingPress && controller.pressCheck?.ready(within: 500) == true)
                     sourceChanged.signal()

@@ -37,7 +37,7 @@ final class Fixture: NSObject, NSApplicationDelegate {
               command != sequence else { return }
         sequence = command
         let f = command.split(separator:" ").map(String.init)
-        guard f.count==3, ["body","input","custom"].contains(f[2]) else { return }
+        guard f.count==3, ["body","input","custom","retained"].contains(f[2]) else { return }
         let result: String
         if f[1]=="show" {
             window.makeKeyAndOrderFront(nil); NSApp.activate(); window.makeFirstResponder(editor); editor.string = ""
