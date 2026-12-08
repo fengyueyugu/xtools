@@ -1,0 +1,10 @@
+[package]
+name = "xtools-gesture-core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+[lib]
+name = "gesture_recognizer"
+crate-type = ["staticlib"]
