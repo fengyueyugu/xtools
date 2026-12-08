@@ -21,7 +21,6 @@ struct ControlCenter: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var selectionRail
-    @AppStorage("finder.favoriteDirectory") private var favoriteDirectory = ""
 
     private let groups: [(String, [ToolPage])] = [
         ("输入与交互", [.gestures, .shortcuts, .selection]),
@@ -152,17 +151,6 @@ struct ControlCenter: View {
                 LabeledContent("Finder 右键菜单", value: model.status(for: .finder))
                 Button("管理扩展", action: model.openFinderSettings)
             }
-            Divider()
-            LabeledContent("常用目录") {
-                Text(favoriteDirectory.isEmpty ? "尚未设置" : favoriteDirectory)
-                    .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
-                Button("选择…") {
-                    let picker = NSOpenPanel()
-                    picker.canChooseDirectories = true; picker.canChooseFiles = false
-                    if picker.runModal() == .OK, let directory = picker.url { favoriteDirectory = directory.path }
-                }
-            }
-            Text("在 Finder 右键菜单中打开常用目录。使用“复制到”或“移动到”时，会另行选择目标文件夹。").font(.callout).foregroundStyle(.secondary)
             Divider()
             FinderMenuSettingsView()
             FinderTransferHistoryView()

@@ -63,10 +63,6 @@ final class FinderIntegration: NSObject, ObservableObject {
             let files = try FinderActions.prepareCut(urls, board: .general, finderPaste: fromExtension)
             cutFiles = fromExtension ? files : []
             cutChangeCount = fromExtension ? NSPasteboard.general.changeCount : nil
-        case .favorite:
-            guard let folder = favoriteDirectory(), NSWorkspace.shared.open(folder) else {
-                throw FinderError("请先在 XTools 的 Finder 扩展设置中选择常用目录。")
-            }
         case .copyTo, .moveTo:
             try chooseAndTransfer(urls, copy: command == .copyTo)
         case .terminal, .appleTerminal:
@@ -107,11 +103,6 @@ final class FinderIntegration: NSObject, ObservableObject {
         panel.directoryURL = source.deletingLastPathComponent()
         guard let destination = present(panel) else { return }
         transfer(files, to: destination, copy: copy, generation: nil)
-    }
-
-    private func favoriteDirectory() -> URL? {
-        guard let path = UserDefaults.standard.string(forKey: "finder.favoriteDirectory"), !path.isEmpty else { return nil }
-        return URL(fileURLWithPath: path, isDirectory: true)
     }
 
     private func transfer(_ sources: [CutFile], to folder: URL, copy: Bool, generation: Int?) {

@@ -347,8 +347,7 @@ final class SelectionCopyController: NSObject {
         pressCheck = nil
         nativePress = nil
         displayedVerificationID = nil
-        panel?.showFeedback(result.message, symbol: result.success ? "checkmark" : "exclamationmark.circle",
-                            color: result.success ? .systemGreen : .systemOrange)
+        panel?.showFeedback(for: result)
         if let name = copySourceName {
             onOutcome?(name + " · " + (result == .copied ? "已复制到系统剪贴板" : result.message))
         }
@@ -439,24 +438,7 @@ private struct SelectionSnapshot {
     @discardableResult
     func copyIfUnchanged(since original: Self, to board: NSPasteboard, action: SelectionAction = .copy) -> SelectionResult {
         guard matches(original) else { return .changed }
-        let output: String
-        switch action {
-        case .copy: output = text
-        case .uppercase: output = text.uppercased()
-        case .lowercase: output = text.lowercased()
-        case .dictionary:
-            var link = URLComponents()
-            link.scheme = "dict"
-            link.host = ""
-            link.path = "/" + text
-            guard let url = link.url, NSWorkspace.shared.open(url) else { return .failed }
-            return .dictionary
-        }
-        let item = NSPasteboardItem()
-        guard item.setString(output, forType: .string) else { return .failed }
-        board.clearContents()
-        guard board.writeObjects([item]), board.string(forType: .string) == output else { return .failed }
-        return .copied
+        return action.perform(on: text, to: board)
     }
 
     private func matches(_ other: Self) -> Bool {
@@ -477,6 +459,143 @@ private struct SelectionSnapshot {
         default: return false
         }
     }
+}
+
+private extension SelectionAction {
+    func perform(on text: String, to board: NSPasteboard, didCopy: ((String) -> Void)? = nil) -> SelectionResult {
+        let output: String
+        switch self {
+        case .copy: output = text
+        case .uppercase: output = text.uppercased()
+        case .lowercase: output = text.lowercased()
+        case .dictionary:
+            var link = URLComponents()
+            link.scheme = "dict"
+            link.host = ""
+            link.path = "/" + text
+            guard let url = link.url, NSWorkspace.shared.open(url) else { return .failed }
+            return .dictionary
+        }
+        let item = NSPasteboardItem()
+        guard item.setString(output, forType: .string) else { return .failed }
+        board.clearContents()
+        guard board.writeObjects([item]), board.string(forType: .string) == output else { return .failed }
+        didCopy?(output)
+        return .copied
+    }
+}
+
+/// The settings sample supplies its own text view. Only external applications use the AX reader.
+final class SelectionPracticePresenter: NSObject {
+    var onCopied: ((String) -> Void)?
+    private let board: NSPasteboard
+    private weak var source: NSTextView?
+    private var range: NSRange?
+    private var text: String?
+    private var panel: SelectionPanel?
+    private var expiry: DispatchWorkItem?
+    private var observers: [NSObjectProtocol] = []
+
+    init(board: NSPasteboard = .general) {
+        self.board = board
+        super.init()
+    }
+
+    func present(in source: NSTextView, near screenPoint: NSPoint? = nil) {
+        dismiss()
+        guard let selection = Self.currentSelection(in: source), let window = source.window else { return }
+        let visible = window.convertToScreen(source.convert(source.visibleRect, to: nil))
+        guard !visible.isEmpty else { return }
+        let point: NSPoint
+        if let screenPoint, visible.contains(screenPoint) {
+            point = screenPoint
+        } else {
+            let rect = source.firstRect(forCharacterRange: selection.range, actualRange: nil).intersection(visible)
+            guard !rect.isNull, !rect.isEmpty else { return }
+            point = NSPoint(x: rect.midX, y: rect.maxY)
+        }
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else { return }
+        self.source = source
+        range = selection.range
+        text = selection.text
+        let popup = SelectionPanel(target: self, action: #selector(activate(_:)), style: SelectionStyle())
+        panel = popup
+        window.addChildWindow(popup, ordered: .above)
+        popup.present(near: point, within: screen.visibleFrame)
+        for name in [NSWindow.didResignKeyNotification, NSWindow.willCloseNotification] {
+            dismiss(on: name, from: window)
+        }
+        var ancestor = source.superview
+        while let view = ancestor {
+            if let clip = view as? NSClipView {
+                dismiss(on: NSView.boundsDidChangeNotification, from: clip)
+            }
+            if let scroll = view as? NSScrollView, !scroll.contentView.postsBoundsChangedNotifications {
+                dismiss(on: NSScrollView.willStartLiveScrollNotification, from: scroll)
+            }
+            ancestor = view.superview
+        }
+        let duration = UserDefaults.standard.object(forKey: "selection.duration") as? Int ?? 8
+        expire(after: Double(min(12, max(3, duration))))
+    }
+
+    private static func currentSelection(in source: NSTextView) -> (range: NSRange, text: String)? {
+        guard let window = source.window, window.isKeyWindow, window.firstResponder === source,
+              source.isSelectable, !source.isFieldEditor, !source.isHiddenOrHasHiddenAncestor,
+              source.selectedRanges.count == 1 else { return nil }
+        let range = source.selectedRange()
+        let content = source.string as NSString
+        guard range.location != NSNotFound, range.location >= 0, range.location <= content.length,
+              range.length > 0, range.length <= content.length - range.location else { return nil }
+        return (range, content.substring(with: range))
+    }
+
+    @objc private func activate(_ sender: NSButton) {
+        guard let panel, panel.isVisible, sender.window === panel, let range, let text, let source,
+              source.window === panel.parent, let action = SelectionAction(rawValue: sender.tag) else { return }
+        var copied: String?
+        let result: SelectionResult
+        if let current = Self.currentSelection(in: source), current.range == range, current.text == text {
+            result = action.perform(on: text, to: board) { copied = $0 }
+        } else {
+            result = .changed
+        }
+        self.range = nil
+        self.text = nil
+        panel.showFeedback(for: result)
+        expire(after: result.success ? 0.65 : 1.3)
+        if let copied { onCopied?(copied) }
+    }
+
+    private func expire(after seconds: TimeInterval) {
+        expiry?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.dismiss() }
+        expiry = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+    }
+
+    private func dismiss(on notification: Notification.Name, from object: NSObject) {
+        observers.append(NotificationCenter.default.addObserver(forName: notification, object: object, queue: .main) { [weak self] _ in
+            self?.dismiss()
+        })
+    }
+
+    func dismiss() {
+        expiry?.cancel()
+        expiry = nil
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers.removeAll()
+        if let panel {
+            panel.orderOut(nil)
+            panel.parent?.removeChildWindow(panel)
+        }
+        panel = nil
+        source = nil
+        range = nil
+        text = nil
+    }
+
+    deinit { dismiss() }
 }
 
 private enum SelectionOrigin {
@@ -797,6 +916,11 @@ private final class SelectionPanel: NSPanel {
             feedbackIcon.heightAnchor.constraint(equalToConstant: 16)
         ])
         feedback.isHidden = true
+    }
+
+    func showFeedback(for result: SelectionResult) {
+        showFeedback(result.message, symbol: result.success ? "checkmark" : "exclamationmark.circle",
+                     color: result.success ? .systemGreen : .systemOrange)
     }
 
     func showFeedback(_ message: String, symbol: String, color: NSColor) {

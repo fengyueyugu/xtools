@@ -74,7 +74,6 @@ final class XToolsFinderSync: FIFinderSync {
         let startOfOpen = submenu.numberOfItems
         add(.terminal, background ? #selector(terminalInContainer(_:)) : #selector(terminalInItem(_:)))
         add(.appleTerminal, background ? #selector(systemTerminalInContainer(_:)) : #selector(systemTerminalInItem(_:)))
-        add(.favorite, #selector(openFavorite(_:)))
         add(.openInCode, background ? #selector(codeInContainer(_:)) : #selector(codeInItem(_:)))
         if startOfOpen > 0 && submenu.numberOfItems > startOfOpen { submenu.insertItem(.separator(), at: startOfOpen) }
         guard !submenu.items.isEmpty else { return nil }
@@ -121,7 +120,6 @@ final class XToolsFinderSync: FIFinderSync {
     @objc private func moveToFolder(_ sender: Any?) { run(.moveTo) }
     @objc private func systemTerminalInContainer(_ sender: Any?) { run(.appleTerminal, container: true) }
     @objc private func systemTerminalInItem(_ sender: Any?) { run(.appleTerminal) }
-    @objc private func openFavorite(_ sender: Any?) { run(.favorite, container: true) }
     @objc private func copyItems(_ sender: Any?) { run(.copyPaths) }
     @objc private func copyContainer(_ sender: Any?) { run(.copyPaths, container: true) }
     @objc private func cutItems(_ sender: Any?) { run(.cut) }

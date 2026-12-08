@@ -16,6 +16,9 @@ func folder(_ name: String) throws -> URL {
 let sources = try folder("sources")
 let firstDestination = try folder("one")
 let secondDestination = try folder("two")
+// Upgrading from a version with a saved favorite must not expose it as a command or a transfer target.
+precondition(FinderCommand(rawValue: "favorite") == nil)
+precondition(FinderCommand.allCases.contains(.copyTo) && FinderCommand.allCases.contains(.moveTo))
 let favorite = try folder("favorite")
 UserDefaults.standard.register(defaults: ["finder.favoriteDirectory": favorite.path])
 let model = FinderIntegration()

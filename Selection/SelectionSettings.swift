@@ -43,18 +43,7 @@ struct SelectionSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("浮层外观预览").font(.caption).foregroundStyle(.secondary)
-            HStack(spacing: 14) {
-                ForEach(SelectionAction.allCases.filter {
-                    $0 == .copy || ($0 == .dictionary && dictionary) || ($0 == .uppercase && uppercase) || ($0 == .lowercase && lowercase)
-                }) { action in
-                    if compact { Image(systemName: action.symbol).accessibilityLabel(action.title) }
-                    else { Label(action.title, systemImage: action.symbol) }
-                }
-            }.font(.callout.weight(.medium)).padding(.horizontal, 14).padding(.vertical, 10)
-                .background(.regularMaterial, in: Capsule()).overlay(Capsule().strokeBorder(.primary.opacity(0.1)))
-                .frame(maxWidth: .infinity, minHeight: 78)
-                .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+            SelectionPracticeView()
             Picker("浮层外观", selection: $compact) {
                 Text("图标和文字").tag(false); Text("仅图标").tag(true)
             }.pickerStyle(.segmented)
