@@ -88,14 +88,15 @@ enum FinderActions {
         return files
     }
 
-    static func preflight(_ sources: [CutFile], to folder: URL) throws {
+    static func preflight(_ sources: [CutFile], to folder: URL, checking: (Int) -> Void = { _ in }) throws {
         var isDirectory: ObjCBool = false
         guard folder.isFileURL, FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory),
               isDirectory.boolValue else { throw FinderError("目标文件夹不存在。") }
         let caseSensitive = (try? folder.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]))?.volumeSupportsCaseSensitiveNames ?? false
         let destination = folder.resolvingSymlinksInPath().standardizedFileURL.path
         var names = Set<String>()
-        for source in sources {
+        for (index, source) in sources.enumerated() {
+            checking(index)
             try source.validate()
             let name = source.url.lastPathComponent
             let normalized = name.precomposedStringWithCanonicalMapping
@@ -104,8 +105,13 @@ enum FinderActions {
             }
             var existing = stat()
             let target = folder.appendingPathComponent(name)
-            guard lstat(target.path, &existing) != 0, errno == ENOENT else {
-                throw FinderError("目标已有“\(name)”或无法访问该名称，请更换目标文件夹。")
+            if lstat(target.path, &existing) == 0 {
+                throw FinderError("目标存在同名项目“\(name)”。请更名或移走现有项目后重试。")
+            }
+            let lookupError = errno
+            guard lookupError == ENOENT else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(lookupError),
+                              userInfo: [NSFilePathErrorKey: target.path])
             }
             var src = stat()
             if lstat(source.url.path, &src) == 0, (src.st_mode & S_IFMT) == S_IFDIR {

@@ -48,7 +48,13 @@ let existing = try Data(contentsOf: destination)
 precondition(original == Data("source".utf8) && existing == Data("existing".utf8))
 try fm.removeItem(at: destination)
 try fm.createSymbolicLink(atPath: destination.path, withDestinationPath: "/nowhere/missing")
-rejects { try FinderActions.preflight(chosen, to: folder) }
+do {
+    try FinderActions.preflight(chosen, to: folder)
+    fatalError("Expected destination collision")
+} catch {
+    precondition(error.localizedDescription.contains("同名") && !error.localizedDescription.contains("或无法访问"),
+                 "A verified name collision must be distinguishable from missing permissions")
+}
 try fm.removeItem(at: destination)
 try FinderActions.move(chosen[0], to: folder)
 precondition(!fm.fileExists(atPath: source.path) && fm.fileExists(atPath: destination.path))
@@ -83,8 +89,52 @@ let requestFile = requestDir.appendingPathComponent(linkedRequest.lastPathCompon
 try fm.removeItem(at: requestFile)
 try fm.createSymbolicLink(at: requestFile, withDestinationURL: a)
 rejects { _ = try FinderRequest.take(linkedRequest, in: requestDir) }
+// Simulate a real destination racing the second item after batch preflight. The
+// returned receipt is exactly what the host uses for user-requested retry.
+func checkBatch(to outputRoot: URL, copy: Bool) throws {
+    let input = base.appendingPathComponent(UUID().uuidString)
+    let output = outputRoot.appendingPathComponent(UUID().uuidString)
+    try fm.createDirectory(at: input, withIntermediateDirectories: false)
+    try fm.createDirectory(at: output, withIntermediateDirectories: false)
+    defer { try? fm.removeItem(at: output) }
+    let sources = try ["A", "B", "C"].map { name -> CutFile in
+        let url = input.appendingPathComponent(name)
+        try Data(name.utf8).write(to: url)
+        return try CutFile(url)
+    }
+    let conflict = output.appendingPathComponent("B")
+    let batch = FinderTransfer(sources, to: output, copy: copy)
+    try Data("existing".utf8).write(to: conflict)
+    let rejected = batch.execute()
+    precondition(rejected.items.map(\.status) == [.pending, .failed, .pending])
+    precondition(rejected.completedCount == 0 && rejected.remaining.count == 3 && rejected.issue!.contains("同名"))
+    try fm.removeItem(at: conflict)
+    let partial = batch.execute { count in
+        if count == 1 { try! Data("existing".utf8).write(to: conflict) }
+    }
+    precondition(partial.items.map(\.status) == [.completed, .failed, .pending])
+    precondition(partial.remaining.map { $0.url.lastPathComponent } == ["B","C"])
+    let originalConflict = try Data(contentsOf: conflict)
+    precondition(originalConflict == Data("existing".utf8))
+    precondition(fm.fileExists(atPath: input.appendingPathComponent("B").path))
+    try fm.removeItem(at: conflict)
+    var attempts = 0
+    let success = partial.execute { _ in attempts += 1 }
+    precondition(attempts == 2 && success.issue == nil && success.completedCount == 3 && success.remaining.isEmpty)
+    for source in sources {
+        let result = try Data(contentsOf: output.appendingPathComponent(source.url.lastPathComponent))
+        precondition(result == Data(source.url.lastPathComponent.utf8))
+        precondition(fm.fileExists(atPath: source.url.path) == copy)
+    }
+}
+try checkBatch(to: base, copy: true)
+try checkBatch(to: base, copy: false)
+precondition(FinderTransfer.describe(NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES))).contains("权限"))
+print("Batch preflight, partial copy/move receipts, exclusive collision and remainder-only retry passed")
 if CommandLine.arguments.count == 2 {
     let otherVolume = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+    try checkBatch(to: otherVolume, copy: true)
+    try checkBatch(to: otherVolume, copy: false)
     let otherDest = otherVolume.appendingPathComponent(b.lastPathComponent)
     precondition(tryDevice(otherVolume) != tryDevice(b))
     try Data("existing".utf8).write(to: otherDest)

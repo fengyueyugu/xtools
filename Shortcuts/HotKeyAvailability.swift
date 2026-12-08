@@ -22,7 +22,7 @@ enum CarbonSlot: Equatable {
 
     var text: String {
         switch self {
-        case .occupied: "当前已被系统热键注册占用。可对照下方配置查找候选应用。"
+        case .occupied: "系统热键已被占用，归属未知。点候选记录的“核对”可查看依据。"
         case .available: "当前可在 Carbon 注册。事件监听器、应用内命令仍可能响应。"
         case .unsupported: "请选择带修饰键的组合。"
         case .failed(let code): "系统未能确认注册状态（\(code)）。"
@@ -30,23 +30,37 @@ enum CarbonSlot: Equatable {
     }
 }
 
+struct HotKeyMeasurement {
+    let chord: ShortcutChord
+    let slot: CarbonSlot
+    let at: Date
+
+    @MainActor init(_ chord: ShortcutChord) {
+        self.chord = chord
+        slot = CarbonSlot.inspect(chord)
+        at = Date()
+    }
+}
+
 struct HotKeyAvailabilityView: View {
     let chord: ShortcutChord?
-    @State private var measurement: (ShortcutChord, CarbonSlot)?
+    @Binding var measurement: HotKeyMeasurement?
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 14) {
-            if let measurement, measurement.0 == chord {
-                Text(measurement.1.text).font(.callout).fixedSize(horizontal: false, vertical: true)
+            if let measurement, measurement.chord == chord {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(measurement.slot.text).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    Text("检测于 " + measurement.at.formatted(date: .omitted, time: .standard)).font(.caption).foregroundStyle(.secondary)
+                }
             } else {
                 Text("可检测当前组合是否已被注册为系统热键。").font(.callout).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
-            Button("检测当前占用") {
-                if let chord { measurement = (chord, CarbonSlot.inspect(chord)) }
+            Button(measurement == nil ? "检测当前占用" : "重新检测占用") {
+                if let chord { measurement = HotKeyMeasurement(chord) }
             }.disabled(chord == nil || chord?.modifiers.isEmpty == true)
                 .help("短暂尝试独占注册并立即释放；系统不会提供注册者名称。")
         }
-        .onChange(of: chord) { _, _ in measurement = nil }
     }
 }

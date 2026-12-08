@@ -271,6 +271,9 @@ private extension ShortcutReport {
 
 struct ShortcutInspectorView: View {
     private let initialChord: ShortcutChord?
+    private let openLocalSettings: ((ShortcutReviewTarget) -> Void)?
+    @State private var evidence: ShortcutFact?
+    @State private var measurement: HotKeyMeasurement?
     @ObservedObject private var model: ShortcutInspectorModel
     @ObservedObject private var gestureStore = GestureBindingStore.shared
     @AppStorage("capture.shortcut") private var captureBinding: Data?
@@ -278,7 +281,9 @@ struct ShortcutInspectorView: View {
     @State private var showCoverage = false
     @State private var locations = false
 
-    init(initialChord: ShortcutChord? = nil, model: ShortcutInspectorModel? = nil) {
+    init(initialChord: ShortcutChord? = nil, model: ShortcutInspectorModel? = nil,
+         openLocalSettings: ((ShortcutReviewTarget) -> Void)? = nil) {
+        self.openLocalSettings = openLocalSettings
         self.initialChord = initialChord
         _model = ObservedObject(wrappedValue:model ?? .shared)
         _query = State(initialValue:ShortcutQuery(seed:initialChord))
@@ -296,6 +301,10 @@ struct ShortcutInspectorView: View {
         }
         for rule in gestureStore.bindings where rule.enabled && (all || running.contains("local.xtools.app")) {
             if !all {
+                guard running.contains(where: { id in
+                    id != "local.xtools.app" && gestureStore.rule(for: rule.trigger, bundle: id)?.id == rule.id
+                        && rule.action.shortcut(for: id) == chord
+                }) else { continue }
                 switch rule.scope {
                 case .application(let id,_) where !running.contains(id): continue
                 case .browsers where running.isDisjoint(with:GestureScope.browserIDs): continue
@@ -304,6 +313,7 @@ struct ShortcutInspectorView: View {
             }
             let targets: String
             switch rule.action {
+            case .ignore: continue
             case .chord(let bound):
                 guard bound == chord else { continue }
                 targets = rule.scope.label
@@ -362,7 +372,7 @@ struct ShortcutInspectorView: View {
                     Text("当前查询").font(.caption).foregroundStyle(.secondary)
                     Text(chord.displayName).font(.headline.monospaced())
                 }
-                HotKeyAvailabilityView(chord:chord).id(chord)
+                HotKeyAvailabilityView(chord: chord, measurement: $measurement).id(chord)
             } else {
                 Text(query.recording ? "正在等待新的组合键…" : "此次未录入新的组合键。请重新录入，或手动选择。")
                     .font(.callout).foregroundStyle(.secondary)
@@ -393,6 +403,9 @@ struct ShortcutInspectorView: View {
                                         }
                                         Spacer(minLength:8)
                                         Text(row.name).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                                        Button("核对") { evidence = row }
+                                            .controlSize(.small)
+                                            .accessibilityLabel("核对" + row.name + "的" + row.action)
                                     }
                                     Divider()
                                 }
@@ -416,28 +429,35 @@ struct ShortcutInspectorView: View {
             } else { Spacer() }
         }
         .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+        .onChange(of: query.lookup) { _,_ in measurement = nil }
         .onAppear { model.enter() }
         .onDisappear { model.leave() }
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in model.syncRunning() }
         .onChange(of:initialChord) { _, value in if let value { query.recordingChanged(false); query.select(value) } }
+        .sheet(isPresented: Binding(get: { evidence != nil }, set: { if !$0 { evidence = nil } })) {
+            if let evidence {
+                ShortcutEvidenceView(fact: evidence, scope: model.scope, scanned: model.completed,
+                    openLocalSettings: openLocalSettings, refresh: { model.refresh() }, measurement: $measurement)
+            }
+        }
         .sheet(isPresented:$showCoverage) { ShortcutCoverageView(scope:model.scope,report:model.report,completed:model.completed,onDeepScan:{ model.refresh(deep:true) }) }
     }
 
     @ViewBuilder private func overlap(_ rows: [ShortcutFact]) -> some View {
-        let receivers = rows.filter { ![.gestureOutput,.vendorDefault,.declaration].contains($0.scope) }
-        let globals = receivers.filter { $0.scope.global }
-        if !globals.isEmpty {
-            let text = receivers.count > 1
+        let state = ShortcutOverlap(rows)
+        switch state {
+        case .global, .potentialConflict:
+            let text = state == .potentialConflict
                 ? "发现全局绑定与其他记录重叠。实际响应取决于注册状态、前台应用和焦点。"
                 : "此组合有全局绑定记录，可能在应用菜单之前响应。"
             Label(text,systemImage:"arrow.triangle.branch").foregroundStyle(.secondary).font(.callout)
-        } else if Dictionary(grouping: receivers.filter { $0.scope == .app }, by: \.owner)
-            .values.contains(where: { Set($0.map(\.action)).count > 1 }) {
+        case .contextual:
             Label("同一应用有多个候选动作，取决于窗口、选区和当前菜单状态。",systemImage:"macwindow")
                 .foregroundStyle(.secondary).font(.callout)
-        } else if Set(rows.filter { $0.scope == .app }.map(\.owner)).count > 1 {
+        case .sharedByForegroundApps:
             Label("多个应用复用此组合，由当前前台应用响应。",systemImage:"macwindow.on.rectangle")
                 .foregroundStyle(.secondary).font(.callout)
+        case .none: EmptyView()
         }
     }
 }

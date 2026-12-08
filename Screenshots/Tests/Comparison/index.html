@@ -1,0 +1,47 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>XTools · 截图工作流对照</title>
+<style>:root{color-scheme:light dark}*{box-sizing:border-box}body{font:14px/1.65 -apple-system,BlinkMacSystemFont,sans-serif;margin:32px auto;padding:0 18px;max-width:1100px;color:CanvasText;background:Canvas}h1,h2{letter-spacing:-.025em;margin:0 0 6px}h2{margin-top:28px}p{margin:.35em 0 .8em}button,input,select{font:inherit}button{cursor:pointer;border:1px solid #829590;border-radius:7px;background:ButtonFace;color:ButtonText;padding:3px 9px}button:disabled{opacity:.5;cursor:default}button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid #339a80}a{color:inherit}input[type=number]{width:66px}input[type=date]{max-width:145px}.wrap{overflow:auto}table{width:100%;border-collapse:collapse;text-align:left}th,td{border-bottom:1px solid #a7b4ae;padding:5px 7px}th{font-weight:600;white-space:nowrap}td{white-space:nowrap}.notice{background:#56847415;padding:10px 14px;border-left:3px solid #428571}small{color:GrayText}.controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0}#status{min-height:23px}.active{background:#52978021}</style></head>
+<body><h1>截图工作流对照</h1>
+<p>比较同一台 Mac 上的 XTools、微信 Mac 版和系统「截屏」。所有记录初始为空。页面离线可用，保存的数据仅含试验计数和耗时。</p>
+<div class="controls"><button id="sample">打开合成样本窗口</button><button id="download">导出本次 CSV</button><button id="clear">清空本地记录</button></div>
+<div class="notice"><b>固定条件</b>　同一屏幕、缩放、输出目录与测试样本。每种工具先熟悉一轮。使用微信只操作合成样本，完成后退出截图，勿发送消息。测量时将本页放在其他窗口。</div>
+<p><b>归档</b>　截取整个样本窗口，关闭阴影，得到 PNG 并保存到指定项目目录。<br><b>脱敏</b>　仅截取样本卡片，完全遮住订单编号，将结果复制为可直接粘贴的图像，粘贴进临时空白文稿复核。两项均须按实际结果判定，若需要预览等其他应用，也计入步骤。</p>
+<p><b>计时与计步</b>　点击开始后切回样本。自触发截图至交付完成计时；如果切换实验页影响测量，可用秒表并在耗时栏录入秒数。一次热键、一次拖动或一次点击各算一步。排除计时台自身的登记操作。只在真实交付后标记通过。</p>
+<p id="status" role="status"></p><div class="wrap"><table><thead><tr><th>轮次</th><th>任务</th><th>工具</th><th>结果</th><th>步骤</th><th>秒</th><th>外部步骤</th><th>计时</th></tr></thead><tbody id="trials"></tbody></table></div>
+<h2>本次结果</h2><div id="summary"></div>
+<h2>七日自然使用观察</h2><p>每天只记实际复制、保存次数和切换输出设置的次数。留空表示尚无观察，按需填写 0。记录不含截图、文字、路径或文件名。</p><div class="wrap"><table><thead><tr><th>日期</th><th>复制次数</th><th>保存次数</th><th>手动切换输出设置次数</th></tr></thead><tbody id="week"></tbody></table></div>
+<script>
+'use strict';
+const key='xtools-screen-comparison-v1', tools=['XTools','微信','macOS'], tasks=['归档','脱敏'], records=[], days=[];
+let stored;
+try{stored=JSON.parse(localStorage.getItem(key)||'{}')||{}}catch{stored={}}
+const persist=()=>{try{localStorage.setItem(key,JSON.stringify({records,days}))}catch{document.querySelector('#status').textContent='本地存储不可用，可通过 CSV 保留结果。'}};
+const mk=(type,text='')=>Object.assign(document.createElement(type),{textContent:text});
+function cell(row,node){let td=mk('td');td.append(node);row.append(td)}
+function field(row,rec,k,type,allowed){
+ const el=mk(type==='select'?'select':'input'); if(type==='select'){for(const value of allowed){let o=mk('option',value);o.value=value;el.append(o)}}else{el.type=type;if(type==='number'){el.min=0;el.step=k==='seconds'?'0.01':'1'}}
+ el.value=rec[k]??'';el.setAttribute('aria-label',k);el.oninput=()=>{rec[k]=el.value;persist();summarize()};cell(row,el);return el
+}
+let active=null;
+function summarize(){
+ const target=document.querySelector('#summary');target.replaceChildren();
+ for(const task of tasks){let line=mk('p');line.append(mk('b',task+'　'));for(const tool of tools){
+  const subset=records.filter(r=>r.task===task&&r.tool===tool), done=subset.filter(r=>r.state==='通过');
+  function median(k){let nums=done.filter(r=>r[k]!==''&&r[k]!=null&&Number.isFinite(Number(r[k]))).map(r=>Number(r[k])).sort((a,b)=>a-b);let n=nums.length;return n?Number(((nums[Math.floor((n-1)/2)]+nums[Math.floor(n/2)])/2).toFixed(2)):'—'}
+  line.append(document.createTextNode(tool+' '+done.length+'/5，中位 '+median('seconds')+' 秒 / '+median('steps')+' 步　 '));
+ }target.append(line)}
+}
+for(let round=1;round<=5;round++)for(let t=0;t<2;t++)for(let i=0;i<3;i++){
+ const task=tasks[t],tool=tools[(round-1+t+i)%3], saved=(Array.isArray(stored.records)?stored.records:[]).find(r=>r.round===round&&r.tool===tool&&r.task===task)||{};
+ const rec={round,task,tool,state:saved.state||'未测',steps:saved.steps??'',seconds:saved.seconds??'',external:saved.external||'未记录'};
+ records.push(rec);let tr=mk('tr');for(const v of [round,task,tool])cell(tr,document.createTextNode(v));
+ field(tr,rec,'state','select',['未测','通过','失败','工具不支持']);field(tr,rec,'steps','number');
+ const value=field(tr,rec,'seconds','number');field(tr,rec,'external','select',['未记录','无','有']);let timer=mk('button','开始');
+ timer.onclick=()=>{if(active===null){active={rec,time:performance.now()};timer.textContent='结束';tr.classList.add('active');document.querySelector('#status').textContent='计时中：'+tool+' / '+task+' / 第'+round+'轮'}else if(active.rec===rec){rec.seconds=((performance.now()-active.time)/1000).toFixed(2);value.value=rec.seconds;active=null;timer.textContent='开始';tr.classList.remove('active');document.querySelector('#status').textContent='请登记步骤、外部操作与结果。';persist();summarize()}};
+ cell(tr,timer);document.querySelector('#trials').append(tr)
+}
+for(let i=0;i<7;i++){const s=(Array.isArray(stored.days)?stored.days:[])[i]||{},r={date:s.date||'',copies:s.copies??'',saves:s.saves??'',switches:s.switches??''};days.push(r);let tr=mk('tr');field(tr,r,'date','date');for(const k of ['copies','saves','switches'])field(tr,r,k,'number');document.querySelector('#week').append(tr)}
+document.querySelector('#sample').onclick=()=>window.open('fixture.html','xtoolsFixture','popup,width=640,height=360');
+document.querySelector('#download').onclick=()=>{let rows=[['轮次','任务','工具','结果','步骤','秒','外部步骤'],...records.map(r=>[r.round,r.task,r.tool,r.state,r.steps,r.seconds,r.external]),[],['日期','复制次数','保存次数','切换次数'],...days.map(r=>[r.date,r.copies,r.saves,r.switches])];let link=mk('a'),blob=new Blob(['\ufeff'+rows.map(row=>row.map(v=>'"'+String(v??'').replaceAll('"','""')+'"').join(',')).join('\n')],{type:'text/csv;charset=utf-8'});link.href=URL.createObjectURL(blob);link.download='XTools-截图对照.csv';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000)};
+document.querySelector('#clear').onclick=()=>{if(confirm('清空此浏览器保存的这份试验记录？')){localStorage.removeItem(key);location.reload()}};
+summarize()
+</script></body></html>

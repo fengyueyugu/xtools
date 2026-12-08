@@ -54,3 +54,21 @@ var report = ShortcutReport()
 ServicesShortcutScan.scan(apps:[source],layout:map,report:&report)
 precondition(report.facts.contains { $0.owner == source.id && $0.scope == .services && $0.action == "示例服务" })
 print("Extra application roots and localized service shortcuts passed")
+
+guard CarbonSlot.occupied.text.contains("归属未知") else {
+    fputs("FAIL: occupied probe must distinguish an occupied slot from the identity of its owner\n", stderr)
+    exit(1)
+}
+let reference = ShortcutFact(chord: ShortcutChord(keyCode: 0, modifiers: [.command, .control]), scope: .vendorDefault,
+    owner:"com.tencent.xinWeChat", name:"微信", action:"截屏", source:"历史默认值")
+precondition(reference.evidenceLevel.contains("待核验") && reference.verificationStep.contains("设置 → 快捷键"))
+let output = ShortcutFact(chord: reference.chord, scope: .gestureOutput, owner:"local.xtools.app",
+    name:"XTools", action:"四指轻点双击", source:"手势输出")
+precondition(!output.scope.global && output.verificationStep.contains("手势"))
+print("Unknown owner, historical evidence and verification destinations passed")
+
+let saveA = ShortcutFact(chord: reference.chord, scope: .app, owner:"local.test.a", name:"App A", action:"保存", source:"运行中菜单")
+let saveB = ShortcutFact(chord: reference.chord, scope: .app, owner:"local.test.b", name:"App B", action:"保存", source:"运行中菜单")
+precondition(ShortcutOverlap([saveA, saveB]) == .sharedByForegroundApps)
+precondition(ShortcutOverlap([reference, output]) == .none)
+print("Two foreground commands coexist; a historical candidate and gesture output are not global ownership evidence")

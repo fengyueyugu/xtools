@@ -50,3 +50,5 @@ if os.geteuid() != 0:
 assert subprocess.run([str(helper),'boost','-1','0','2000','1'],capture_output=True).returncode
 print('Fan packaging, authorization script, digest tamper rejection, input bounds and stream cleanup passed')
 PY
+xcrun swiftc -swift-version 5 -warnings-as-errors Fans/FanReceipt.swift Fans/FanController.swift Fans/Tests/Receipt/main.swift -o "$tmp/check-receipt"
+"$tmp/check-receipt"

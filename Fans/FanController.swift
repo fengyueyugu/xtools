@@ -17,6 +17,7 @@ struct FanReading: Decodable, Identifiable {
 }
 
 struct FanSnapshot: Decodable {
+    let model: String
     let custom: Bool
     let fans: [FanReading]
 }
@@ -30,6 +31,9 @@ struct FanSnapshot: Decodable {
     @Published private(set) var busy = false
     @Published private(set) var mayStop = false
     @Published private(set) var targetConfirmed = false
+    @Published private(set) var receipt: FanReceipt?
+    private let prefs: UserDefaults
+    private static let receiptKey = "fans.lastControlReceipt"
     private var observation: Process?
     private var observationInput: FileHandle?
     private var observerVersion = 0
@@ -38,6 +42,24 @@ struct FanSnapshot: Decodable {
     private var authorization: Process?
     private var desired: [Int: Int] = [:]
     private let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/XToolsFan")
+
+    init(prefs: UserDefaults = .standard) {
+        self.prefs = prefs
+        if let data = prefs.data(forKey: Self.receiptKey),
+           var previous = try? JSONDecoder().decode(FanReceipt.self, from: data) {
+            if [.requested, .returning].contains(previous.state) {
+                previous.state = .interrupted
+                previous.detail = "上次进程退出前未获得最终回执，请核对当前模式。"
+            }
+            receipt = previous
+        }
+    }
+
+    private func record(_ update: FanReceipt?) {
+        guard let update, update != receipt else { return }
+        receipt = update
+        if let data = try? JSONEncoder().encode(update) { prefs.set(data, forKey: Self.receiptKey) }
+    }
 
     func observe() {
         guard observation == nil else { return }
@@ -88,6 +110,9 @@ struct FanSnapshot: Decodable {
         snapshot = sample
         readError = nil
         if mayStop, !desired.isEmpty {
+            var update = receipt
+            update?.observe(sample)
+            record(update)
             targetConfirmed = desired.allSatisfy { id, target in
                 sample.fans.contains { $0.id == id && $0.mode == 1 && abs($0.target - target) <= 80 }
             }
@@ -121,15 +146,24 @@ struct FanSnapshot: Decodable {
         keeper = child
         keeperInput = pipe.fileHandleForWriting
         desired = Dictionary(uniqueKeysWithValues: chosen.map { ($0.id, rpm == 0 ? $0.maximum : rpm) })
+        record(FanReceipt(model: sample.model, fanIDs: chosen.map(\.id), targets: desired, minutes: minutes))
         mayStop = true
         authorize(["boost", String(index), String(rpm), String(minutes * 60), String(child.processIdentifier)])
     }
 
     func automatic(index: Int) {
         if mayStop {
+            var update = receipt
+            update?.state = .returning
+            record(update)
             stopLease()
             message = "正在交还系统控制…"
-        } else if !busy {
+        } else if !busy, let sample = snapshot {
+            let ids = sample.fans.filter { index == -1 || $0.id == index }.map(\.id)
+            guard !ids.isEmpty else { return }
+            var update = FanReceipt(model: sample.model, fanIDs: ids, targets: [:], minutes: nil)
+            update.state = .returning
+            record(update)
             authorize(["auto", String(index)])
         }
     }
@@ -186,7 +220,8 @@ struct FanSnapshot: Decodable {
     private func authorize(_ args: [String]) {
         guard let digest = Bundle.main.object(forInfoDictionaryKey: "XToolsFanSHA256") as? String,
               digest.count == 64, digest.allSatisfy(\.isHexDigit) else {
-            message = "风扇组件缺少构建签名信息。"; stopLease(); return
+            finishRequest(status: 1, detail: "风扇组件缺少构建签名信息。")
+            return
         }
         let task = Process(), out = Pipe(), err = Pipe()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
@@ -198,12 +233,7 @@ struct FanSnapshot: Decodable {
             let detail = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                self.stopLease()
-                self.busy = false
-                self.authorization = nil
-                if detail.contains("(-128)") { self.message = "已取消管理员授权。" }
-                else if detail.isEmpty { self.message = "操作已结束，请核对当前模式。" }
-                else { self.message = detail }
+                self.finishRequest(status: completed.terminationStatus, detail: detail)
             }
         }
         do {
@@ -212,8 +242,18 @@ struct FanSnapshot: Decodable {
             busy = true
             message = "等待管理员授权和硬件确认…"
         } catch {
-            message = error.localizedDescription
-            stopLease()
+            finishRequest(status: 1, detail: error.localizedDescription)
         }
+    }
+
+    private func finishRequest(status: Int32, detail: String) {
+        var update = receipt
+        update?.finish(status: status, output: detail)
+        record(update)
+        stopLease()
+        busy = false
+        authorization = nil
+        let receiptMessage = update?.detail ?? ""
+        message = receiptMessage.isEmpty ? "操作已结束，请核对当前模式。" : receiptMessage
     }
 }

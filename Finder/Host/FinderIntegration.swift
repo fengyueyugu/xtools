@@ -1,11 +1,14 @@
 import AppKit
-import Foundation
+import SwiftUI
 
-final class FinderIntegration: NSObject {
+final class FinderIntegration: NSObject, ObservableObject {
     static let shared = FinderIntegration()
     private var cutFiles: [CutFile] = []
     private var cutChangeCount: Int?
-    private var moving = false
+    @Published private(set) var activeID: UUID?
+    @Published private(set) var receipts: [FinderTransfer] = []
+    private var resultsWindow: NSWindow?
+    private var moving: Bool { activeID != nil }
     private var terminationPending = false
     private let worker = DispatchQueue(label: "local.xtools.finder.move", qos: .userInitiated)
 
@@ -89,26 +92,25 @@ final class FinderIntegration: NSObject {
     }
 
     private func transfer(_ sources: [CutFile], to folder: URL, copy: Bool, generation: Int?) {
-        moving = true
+        start(FinderTransfer(sources, to: folder, copy: copy, generation: generation))
+    }
+
+    private func start(_ transfer: FinderTransfer) {
+        guard !moving else { return }
+        activeID = transfer.id
+        receipts.removeAll { $0.id == transfer.id }
+        receipts.insert(transfer, at: 0)
+        if receipts.count > 8 { receipts.removeLast(receipts.count - 8) }
         worker.async {
-            var completed = 0
-            var failure: Error?
-            do {
-                try FinderActions.preflight(sources, to: folder)
-                for file in sources {
-                    if copy {
-                        try FinderActions.copy(file, to: folder)
-                    } else { try FinderActions.move(file, to: folder) }
-                    completed += 1
-                }
-            } catch { failure = error }
-            let remainder = Array(sources.dropFirst(completed))
-            let result = failure
+            let receipt = transfer.execute()
             DispatchQueue.main.async {
-                self.moving = false
-                if let generation, self.cutChangeCount == generation {
-                    self.cutFiles = remainder
-                    if remainder.isEmpty {
+                self.activeID = nil
+                if let index = self.receipts.firstIndex(where: { $0.id == receipt.id }) {
+                    self.receipts[index] = receipt
+                }
+                if let generation = receipt.generation, self.cutChangeCount == generation {
+                    self.cutFiles = receipt.remaining
+                    if self.cutFiles.isEmpty {
                         self.cutChangeCount = nil
                         if NSPasteboard.general.changeCount == generation { NSPasteboard.general.clearContents() }
                     }
@@ -116,9 +118,31 @@ final class FinderIntegration: NSObject {
                 if self.terminationPending {
                     self.terminationPending = false
                     NSApp.reply(toApplicationShouldTerminate: true)
-                } else if let result { self.present(result) }
+                } else if receipt.issue != nil {
+                    self.show(receipt)
+                }
             }
         }
+    }
+
+    func retry(_ id: UUID) {
+        guard !moving, let receipt = receipts.first(where: { $0.id == id }), receipt.issue != nil,
+              !receipt.remaining.isEmpty else { return }
+        start(receipt)
+    }
+
+    func show(_ receipt: FinderTransfer) {
+        let window = resultsWindow ?? NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 560, height: 440),
+            styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.title = "XTools · 文件传输结果"
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: FinderTransferDetail(model: self, receiptID: receipt.id))
+        window.contentMinSize = NSSize(width: 430, height: 300)
+        if resultsWindow == nil { window.center() }
+        resultsWindow = window
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
     }
 
     @objc(finderService:userData:error:)

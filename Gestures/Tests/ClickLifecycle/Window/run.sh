@@ -11,13 +11,18 @@ plutil -replace CFBundleIdentifier -string local.xtools.tests.recorder-click "$b
 plutil -replace CFBundleExecutable -string Probe "$bundle/Contents/Info.plist"
 plutil -replace CFBundleName -string 'XTools Click Test' "$bundle/Contents/Info.plist"
 xcrun swiftc -swift-version 5 -warnings-as-errors Gestures/ShortcutChord.swift Gestures/ShortcutCaptureSession.swift \
-  Gestures/Tests/ClickLifecycle/Window/main.swift -o "$bundle/Contents/MacOS/Probe"
+  Gestures/GestureBindings.swift App/GestureBindingsView.swift Screenshots/*.swift Shortcuts/*.swift Gestures/Tests/ClickLifecycle/Window/main.swift -o "$bundle/Contents/MacOS/Probe"
 codesign --force --sign - "$bundle" 2>/dev/null
+if [[ "${1:-}" == --offscreen-release ]]; then
+    "$bundle/Contents/MacOS/Probe" --offscreen-release
+    exit $?
+fi
 cp "$bundle/Contents/MacOS/Probe" "$scratch/activate"
 touch "$scratch/result"
-open -n -W --stdout "$scratch/result" --stderr "$scratch/result" "$bundle" &
+previous_pid=$("$scratch/activate" --front-pid)
+open -n -W --env "XTOOLS_TEST_PREVIOUS_PID=$previous_pid" --stdout "$scratch/result" --stderr "$scratch/result" "$bundle" --args "$@" &
 launcher=$!
 "$scratch/activate" --activate "$bundle"
 wait "$launcher"
 cat "$scratch/result"
-rg -q '^PASS:' "$scratch/result"
+rg -q '^PASS SUITE:' "$scratch/result"

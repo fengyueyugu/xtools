@@ -15,12 +15,14 @@ final class SelectionCopyController: NSObject {
     private var pending: Request?
     private var busy = false
     private var displayed: SelectionSnapshot?
+    private var displayedVerificationID: UUID?
     private var panelStyle: SelectionStyle?
     private var panel: SelectionPanel?
     private var expiry: DispatchWorkItem?
 
     private struct Request {
         let version: UInt64
+        let verificationID: UUID?
         let pid: pid_t
         let hint: AXUIElement?
         let mouse: CGPoint?
@@ -33,6 +35,7 @@ final class SelectionCopyController: NSObject {
         precondition(Thread.isMainThread)
         enabled = newValue
         if !enabled {
+            if SelectionCompatibility.shared.active != nil { SelectionCompatibility.shared.cancel() }
             let center = NSWorkspace.shared.notificationCenter
             workspaceTokens.forEach(center.removeObserver)
             workspaceTokens.removeAll()
@@ -151,7 +154,9 @@ final class SelectionCopyController: NSObject {
     private func schedule(hint: AXUIElement?, mouse: CGPoint?, copy: SelectionSnapshot? = nil, action: SelectionAction = .copy) {
         invalidate()
         guard enabled, pid > 0, let desktop = NSScreen.screens.first else { return }
-        let request = Request(version: version, pid: pid, hint: hint, mouse: mouse,
+        if let run = SelectionCompatibility.shared.active,
+           NSWorkspace.shared.frontmostApplication?.bundleIdentifier != run.surface.bundleID { return }
+        let request = Request(version: version, verificationID: SelectionCompatibility.shared.active?.id, pid: pid, hint: hint, mouse: mouse,
                               desktopTop: desktop.frame.maxY, copy: copy, action: action)
         if copy != nil {
             pending = request
@@ -180,10 +185,24 @@ final class SelectionCopyController: NSObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.busy = false
-                if request.version == self.version, self.enabled, let selection,
+                let check = SelectionCompatibility.shared
+                if request.copy != nil, let id = request.verificationID, request.version == self.version,
+                   selection == nil || NSWorkspace.shared.frontmostApplication?.processIdentifier != request.pid {
+                    check.recheckFailed(in: id)
+                }
+                if request.version == self.version, request.verificationID == check.active?.id, self.enabled, let selection,
                    NSWorkspace.shared.frontmostApplication?.processIdentifier == request.pid,
                    AXIsProcessTrusted(), !IsSecureEventInputEnabled() {
-                    if let original = request.copy {
+                    if request.verificationID != nil {
+                        let bundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+                        if let original = request.copy {
+                            _ = check.receive(selection.text, bundle: bundle) { board in
+                                selection.copyIfUnchanged(since: original, to: board)
+                            }
+                        } else if check.receive(selection.text, bundle: bundle) {
+                            self.present(selection, mouse: request.mouse, desktopTop: request.desktopTop)
+                        }
+                    } else if let original = request.copy {
                         selection.copyIfUnchanged(since: original, to: .general, action: request.action)
                     } else {
                         self.present(selection, mouse: request.mouse, desktopTop: request.desktopTop)
@@ -203,11 +222,12 @@ final class SelectionCopyController: NSObject {
             point = NSEvent.mouseLocation
         }
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else { return }
-        let style = SelectionStyle()
+        let style = SelectionStyle(verification: SelectionCompatibility.shared.active != nil)
         if panelStyle != style { panel?.orderOut(nil); panel = nil; panelStyle = style }
         let panel = self.panel ?? SelectionPanel(target: self, action: #selector(copySelection(_:)), style: style)
         self.panel = panel
         displayed = selection
+        displayedVerificationID = SelectionCompatibility.shared.active?.id
         panel.present(near: point, within: screen.visibleFrame)
         let work = DispatchWorkItem { [weak self] in self?.invalidate() }
         expiry = work
@@ -216,7 +236,7 @@ final class SelectionCopyController: NSObject {
     }
 
     @objc private func copySelection(_ button: NSButton) {
-        guard let displayed, NSWorkspace.shared.frontmostApplication?.processIdentifier == displayed.pid else {
+        guard let displayed, displayedVerificationID == SelectionCompatibility.shared.active?.id, NSWorkspace.shared.frontmostApplication?.processIdentifier == displayed.pid else {
             invalidate()
             return
         }

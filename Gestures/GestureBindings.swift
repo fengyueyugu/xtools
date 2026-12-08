@@ -90,9 +90,11 @@ enum GestureBindingAction: Hashable, Codable {
     case chord(ShortcutChord)
     case previousTab
     case nextTab
+    case ignore
 
     var label: String {
         switch self {
+        case .ignore: "忽略此手势"
         case .chord(let value): value.displayName
         case .previousTab: "上一个标签页"
         case .nextTab: "下一个标签页"
@@ -101,6 +103,7 @@ enum GestureBindingAction: Hashable, Codable {
 
     func shortcut(for bundle: String) -> ShortcutChord? {
         switch self {
+        case .ignore: return nil
         case .chord(let shortcut):
             return shortcut.isUsable ? shortcut : nil
         case .previousTab, .nextTab:
@@ -132,6 +135,10 @@ struct GestureBinding: Codable, Identifiable, Hashable {
     var isValid: Bool {
         guard trigger != .none, trigger != .firstFourTap else { return false }
         if case .application(let id, let name) = scope, id.isEmpty || name.isEmpty { return false }
+        if case .ignore = action {
+            if case .application = scope { return true }
+            return false
+        }
         if case .chord(let value) = action { return value.isUsable }
         return scope == .browsers || GestureScope.browserIDs.contains(scope.identifier)
     }
@@ -140,14 +147,16 @@ struct GestureBinding: Codable, Identifiable, Hashable {
 /// Rules are read and edited on the main thread. GestureActions receives an immutable resolved rule.
 final class GestureBindingStore: ObservableObject {
     static let shared = GestureBindingStore()
-    static let preferenceKey = "gestures.bindings.v1"
+    static let preferenceKey = "gestures.bindings.v2"
+    // Preserve the old payload for rollback; version 1 readers cannot decode an exclusion.
+    private static let previousKey = "gestures.bindings.v1"
     @Published private(set) var bindings: [GestureBinding]
     @Published private(set) var loadIssue: String?
     private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        if let data = defaults.data(forKey: Self.preferenceKey) {
+        if let data = defaults.data(forKey: Self.preferenceKey) ?? defaults.data(forKey: Self.previousKey) {
             if let list = try? JSONDecoder().decode([GestureBinding].self, from: data),
                list.allSatisfy(\.isValid), Set(list.map(\.id)).count == list.count,
                Set(list.map { "\($0.trigger.rawValue):\($0.scope.identifier)" }).count == list.count {
@@ -165,7 +174,7 @@ final class GestureBindingStore: ObservableObject {
         }
     }
 
-    var extraMask: UInt32 { bindings.filter(\.enabled).reduce(UInt32(0)) { $0 | $1.trigger.mask } }
+    var extraMask: UInt32 { bindings.filter { $0.enabled && $0.action != .ignore }.reduce(UInt32(0)) { $0 | $1.trigger.mask } }
 
     func rule(for trigger: TrackpadGesture, bundle: String) -> GestureBinding? {
         var best: GestureBinding?
@@ -180,6 +189,7 @@ final class GestureBindingStore: ObservableObject {
     }
 
     func issue(for candidate: GestureBinding) -> String? {
+        if candidate.action == .ignore, !candidate.isValid { return "请选择要排除的具体应用。" }
         if !candidate.isValid { return "请选择有效的手势、应用和快捷键。" }
         if bindings.contains(where: { $0.id != candidate.id && $0.trigger == candidate.trigger && $0.scope.identifier == candidate.scope.identifier }) {
             return "此范围已有相同手势，可直接编辑已有规则。"
@@ -199,7 +209,7 @@ final class GestureBindingStore: ObservableObject {
 
     private func persist(_ next: [GestureBinding]) -> Bool {
         guard let data = try? JSONEncoder().encode(next) else { return false }
-        if loadIssue != nil, let original = defaults.data(forKey: Self.preferenceKey) {
+        if loadIssue != nil, let original = defaults.data(forKey: Self.preferenceKey) ?? defaults.data(forKey: Self.previousKey) {
             defaults.set(original, forKey: Self.preferenceKey + ".recovery")
             loadIssue = nil
         }

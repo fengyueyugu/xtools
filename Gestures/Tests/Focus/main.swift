@@ -14,3 +14,12 @@ for enabled in [false, true] {
     precondition(front.mode(enabled: enabled, suspended: true, testPaused: false) == nil)
 }
 print("Foreground, background, minimize, pause and return-to-preview routing passed")
+let wakeRoute = [
+    front.mode(enabled:true,suspended:true,testPaused:false), // willSleep → idle
+    front.mode(enabled:true,suspended:false,testPaused:false), // didWake with test window key
+    browser.mode(enabled:true,suspended:false,testPaused:false),
+    browser.mode(enabled:true,suspended:true,testPaused:false), // session inactive
+    browser.mode(enabled:true,suspended:false,testPaused:false)
+]
+precondition(wakeRoute == [nil,.preview,.actions,nil,.actions])
+print("Simulated sleep, wake and session reactivation respected current focus")

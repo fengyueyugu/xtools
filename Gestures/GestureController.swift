@@ -33,6 +33,7 @@ final class GestureController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private var observers: [NSObjectProtocol] = []
     private var appObservers: [NSObjectProtocol] = []
+    private var lastExternalBundle: String?
     private var activeSince = ProcessInfo.processInfo.systemUptime
 
     override init() {
@@ -47,7 +48,11 @@ final class GestureController: NSObject, NSWindowDelegate {
         observe(NSWorkspace.didWakeNotification) { $0.sleeping = false; $0.configure() }
         observe(NSWorkspace.sessionDidResignActiveNotification) { $0.inactiveSession = true; $0.configure() }
         observe(NSWorkspace.sessionDidBecomeActiveNotification) { $0.inactiveSession = false; $0.configure() }
+        lastExternalBundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         observe(NSWorkspace.didActivateApplicationNotification) {
+            if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != getpid() {
+                $0.lastExternalBundle = front.bundleIdentifier
+            }
             $0.activeSince = ProcessInfo.processInfo.systemUptime
             $0.actions.invalidate()
             $0.refreshTestFocus()
@@ -96,18 +101,18 @@ final class GestureController: NSObject, NSWindowDelegate {
             NSApp.activate()
             return
         }
-        let model = GesturePreview()
+        let model = GesturePreview(preferredBundle: lastExternalBundle)
         model.togglePause = { [weak self, weak model] in
             model?.paused.toggle()
             self?.configure()
         }
         preview = model
-        let newWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 465),
+        let newWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 690, height: 545),
                                  styleMask: [.titled, .closable, .resizable, .miniaturizable],
                                  backing: .buffered, defer: false)
         newWindow.title = "XTools · 手势测试"
         newWindow.contentView = NSHostingView(rootView: GestureTestView(model: model))
-        newWindow.contentMinSize = NSSize(width: 535, height: 380)
+        newWindow.contentMinSize = NSSize(width: 570, height: 475)
         newWindow.isReleasedWhenClosed = false
         newWindow.delegate = self
         window = newWindow

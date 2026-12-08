@@ -123,3 +123,74 @@ private func testSelection() {
 }
 
 testSelection()
+
+/// Read actual AppKit selection attributes from a non-frontmost synthetic NSTextView.
+private func testCompatibilitySamples() {
+    let surface = SelectionCompatibility.Sample(surface: .textEdit, appVersion: "fixture")
+    let content = surface.content
+    let textView = NSTextView()
+    textView.string = content
+    let fixture = SelectionClickFixture()
+    let board = fixture.board
+    defer { board.releaseGlobally() }
+    var matches = 0, rejected = 0
+    for number in 1...20 {
+        let token = surface.token(number)
+        precondition(surface.index(token) == number)
+        let range = (content as NSString).range(of: token)
+        textView.setSelectedRange(range)
+        let read = textView.accessibilitySelectedText() ?? ""
+        let liveRange = textView.accessibilitySelectedTextRange()
+        let selected = fixture.sample(text: read, start: liveRange.location)
+        selected.copyIfUnchanged(since: fixture.sample(text: token, start: range.location), to: board)
+        if board.string(forType: .string) == token { matches += 1 }
+        let generation = board.changeCount
+        textView.setSelectedRange(NSRange(location: range.location + 1, length: range.length - 1))
+        let stale = fixture.sample(text: textView.accessibilitySelectedText() ?? "", start: textView.accessibilitySelectedTextRange().location)
+        stale.copyIfUnchanged(since: selected, to: board)
+        if board.changeCount == generation { rejected += 1 }
+        precondition(surface.index(token + "x") == nil && surface.index(token.lowercased()) == nil)
+    }
+    precondition(matches == 20 && rejected == 20)
+    for target in SelectionSurface.allCases {
+        let fixture = SelectionCompatibility.Sample(surface: target, appVersion: "fixture")
+        let content = fixture.content
+        for index in 1...20 { precondition(content.contains(fixture.token(index))) }
+        precondition(!content.contains("http://") && !content.contains("https://"))
+        precondition(content.contains("<textarea") == (target == .safariForm))
+    }
+    print("Native NSTextView AX attributes → private clipboard: 20/20 matched; 20/20 stale selections preserved the board. Five local fixture formats passed.")
+}
+testCompatibilitySamples()
+
+// This fixture has no access to the user's general pasteboard, apps or preferences.
+extension SelectionCompatibility {
+    fileprivate static func verifySessionIsolation() {
+        let suite = "local.xtools.tests.selection-lab." + UUID().uuidString
+        let prefs = UserDefaults(suiteName: suite)!
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let lab = SelectionCompatibility(prefs: prefs)
+        let run = Sample(surface: .safariPage, appVersion: "test")
+        lab.active = run
+        lab.board = NSPasteboard.withUniqueName()
+        precondition(!lab.receive("unrelated selection", bundle: run.surface.bundleID) { _ in fatalError() })
+        precondition(!lab.receive(run.token(1), bundle: "other.app") { _ in fatalError() })
+        for n in 1...20 {
+            let word = run.token(n)
+            precondition(lab.receive(word, bundle: run.surface.bundleID))
+            precondition(lab.receive(word, bundle: run.surface.bundleID) { _ in })
+            precondition(lab.active?.copied.count == n - 1)
+            for _ in 0..<2 {
+                precondition(lab.receive(word, bundle: run.surface.bundleID) { board in board.setString(word, forType: .string) })
+            }
+        }
+        lab.finish()
+        let saved = SelectionCompatibility(prefs: prefs).records[run.surface.rawValue]
+        precondition(saved?.seen == 20 && saved?.copied == 20 && saved?.copyRejections == 20)
+        precondition(!lab.receive(run.token(1), bundle: run.surface.bundleID) { _ in fatalError() })
+        let archive = String(data: prefs.data(forKey: key)!, encoding: .utf8)!
+        precondition(!archive.contains(run.token(1)))
+        print("Diagnostic sessions ignore unrelated selections/apps, count each matched sample once, and persist counts only")
+    }
+}
+SelectionCompatibility.verifySessionIsolation()

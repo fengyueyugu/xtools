@@ -32,12 +32,34 @@ R 0.20 1.20 0 3 0
 assert kinds(swipe, ['--actions']) == []
 assert kinds(swipe, ['--actions','--patterns',str(1 << 8)]) == [8]
 assert kinds(swipe, ['--actions','--patterns',str(1 << 7)]) == []
-print('Hardware decoder + Rust replay passed: exact double tap and clean capture-mode boundary')
+# Soak the decoder without asking the user to close a real window. Every trace
+# starts at a fresh hardware time and frame number; release phases are retained.
+def shift(trace, iteration):
+    output = []
+    for row in trace.splitlines():
+        if not row.startswith('R '):
+            continue
+        fields = row.split()
+        fields[1] = str(float(fields[1]) + 2 * iteration)
+        fields[2] = str(float(fields[2]) + 2 * iteration)
+        fields[4] = str(int(fields[4]) + 100 * iteration)
+        output.append(' '.join(fields))
+    return '\n'.join(output)+'\n'
+real20 = ''.join(shift(sample, i) for i in range(20))
+assert kinds(real20, ['--actions']) == [4,3]*20
+four_swipe = """R 0 1 0 1 4 1,3,1,0.1,0.4 2,3,2,0.3,0.5 3,3,3,0.5,0.4 4,3,4,0.7,0.5
+R 0.15 1.15 0 2 4 1,4,1,0.3,0.4 2,4,2,0.5,0.5 3,4,3,0.7,0.4 4,4,4,0.9,0.5
+R 0.20 1.20 0 3 0
+"""
+swipes20 = ''.join(shift(four_swipe, i) for i in range(20))
+assert kinds(swipes20, ['--actions']) == []
+assert kinds(swipes20, ['--actions','--patterns',str(1 << 12)]) == [12]*20
+print('Hardware decoder + Rust replay passed: 20 repetitions of one captured four-finger double tap, zero double taps in 20 synthetic swipes, and clean capture-mode boundary')
 PY
 xcrun swiftc -swift-version 5 -warnings-as-errors Gestures/GestureContext.swift Gestures/Tests/Focus/main.swift -o build/check-gesture-focus
 build/check-gesture-focus
 
-xcrun swiftc -swift-version 5 -warnings-as-errors Gestures/ShortcutChord.swift Gestures/ShortcutCaptureSession.swift Gestures/GestureBindings.swift \
+xcrun swiftc -swift-version 5 -warnings-as-errors Gestures/ShortcutChord.swift Gestures/ShortcutCaptureSession.swift Gestures/GestureBindings.swift Gestures/GestureTestView.swift \
   Gestures/Tests/Bindings/main.swift -o build/check-gesture-bindings
 build/check-gesture-bindings
 

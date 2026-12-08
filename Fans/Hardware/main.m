@@ -39,12 +39,16 @@ static bool customBoard(void) {
 static int telemetry(bool stream) {
     io_connect_t c = fan_connect();
     if (!c) return fail("无法连接 AppleSMC");
+    char model[64] = {0}; size_t size = sizeof(model);
+    if (sysctlbyname("hw.model", model, &size, NULL, 0) || !model[0] ||
+        strspn(model, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789,.-") != strlen(model))
+        strlcpy(model, "unknown", sizeof(model));
     struct pollfd control = {.fd = STDIN_FILENO, .events = POLLIN};
     do {
         Fan fans[FAN_LIMIT];
         int n = fan_list(c, fans);
         if (n < 0) { IOServiceClose(c); return fail("此设备未提供可识别的风扇数据"); }
-        printf("{\"custom\":%s,\"fans\":[", customBoard() ? "true" : "false");
+        printf("{\"model\":\"%s\",\"custom\":%s,\"fans\":[", model, customBoard() ? "true" : "false");
         for (int i = 0; i < n; i++) {
             Fan f = fans[i];
             printf("%s{\"id\":%d,\"rpm\":%.0f,\"minimum\":%.0f,\"maximum\":%.0f,\"target\":%.0f,\"mode\":%.0f,\"writable\":%s}",
@@ -166,7 +170,7 @@ static int control(bool automatic, int index, int rpm, int duration, pid_t keepe
     unsigned mask = index < 0 ? (1u << lease.count) - 1 : 1u << index;
     if (automatic) {
         if (!fan_release(lease.smc, lease.fans, lease.count, mask)) return fail("固件未确认恢复自动控制");
-        puts("已确认系统自动控制"); return 0;
+        puts("已确认系统自动控制 [XTools:restored=0]"); return 0;
     }
     double targets[FAN_LIMIT] = {0};
     for (int i = 0; i < lease.count; i++) {
@@ -233,8 +237,15 @@ static int control(bool automatic, int index, int rpm, int duration, pid_t keepe
     CFRunLoopRemoveSource(CFRunLoopGetCurrent(), IONotificationPortGetRunLoopSource(port), kCFRunLoopDefaultMode);
     IONotificationPortDestroy(port); IOServiceClose(lease.smc); close(lock);
     if (!restored) return fail("系统自动模式恢复未获确认，请点击「恢复系统自动」并检查转速");
-    if (error) return fail(error);
-    puts(reason); return 0;
+    if (error) {
+        if (lease.touched == mask) {
+            fprintf(stderr, "%s；已确认恢复系统自动。 [XTools:restored=0]\n", error);
+            return 1;
+        }
+        return fail(error);
+    }
+    printf("%s [XTools:restored=0]\n", reason);
+    return 0;
 }
 
 int main(int argc, char **argv) {

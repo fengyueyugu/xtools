@@ -1,17 +1,98 @@
 import SwiftUI
 
+/// Geometry is independent of touch frames and appearance. Canvas still resolves colours per draw.
+private final class GesturePadGeometry: ObservableObject {
+    private let lock = NSLock()
+    private var previous: CGSize?
+    private var outline = Path()
+    private var dots = Path()
+
+    func paths(size: CGSize) -> (outline: Path, dots: Path) {
+        lock.withLock {
+            if previous != size {
+                previous = size
+                let bounds = CGRect(origin: .zero, size: size).insetBy(dx: 1, dy: 1)
+                outline = Path(roundedRect: bounds, cornerRadius: 22)
+                dots = Path()
+                for x in stride(from: 16.0, to: bounds.width, by: 20) {
+                    for y in stride(from: 16.0, to: bounds.height, by: 20) {
+                        dots.addEllipse(in: CGRect(x: x, y: y, width: 1.4, height: 1.4))
+                    }
+                }
+            }
+            return (outline, dots)
+        }
+    }
+}
+
+struct GestureTrial {
+    enum Kind: String, CaseIterable { case doubleTap = "四指双击", swipe = "四指滑动" }
+    let kind: Kind
+    var completed = 0
+    var correct = 0
+    var unexpectedDoubleTaps = 0
+    var doubles = 0
+    var swipes = 0
+    var finished: Bool { completed == 20 }
+
+    mutating func observe(_ gesture: TrackpadGesture) {
+        guard !finished else { return }
+        switch gesture {
+        case .fourDoubleTap: doubles += 1
+        case .fourLeft, .fourRight, .fourUp, .fourDown: swipes += 1
+        default: break
+        }
+    }
+
+    mutating func advance() {
+        guard !finished else { return }
+        switch kind {
+        case .doubleTap:
+            if doubles == 1 && swipes == 0 { correct += 1 }
+            unexpectedDoubleTaps += max(0, doubles - 1)
+        case .swipe:
+            if swipes == 1 && doubles == 0 { correct += 1 }
+            unexpectedDoubleTaps += doubles
+        }
+        completed += 1
+        doubles = 0
+        swipes = 0
+    }
+}
+
 final class GesturePreview: ObservableObject {
     @Published var points: [CGPoint] = []
     @Published var last: TrackpadGesture = .none
     @Published var status = "正在连接触控板"
     @Published var paused = false
+    @Published var trial: GestureTrial?
+
     @Published private(set) var progressText = "等待四指轻点"
     var togglePause: (() -> Void)?
+    let targets: [(id: String, name: String)]
+    @Published var target: String
+
+    init(preferredBundle: String? = nil) {
+        var names: [String:String] = [:]
+        for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
+            if let id = app.bundleIdentifier, id != Bundle.main.bundleIdentifier { names[id] = app.localizedName ?? id }
+        }
+        for rule in GestureBindingStore.shared.bindings {
+            if case let .application(id, name) = rule.scope, id != Bundle.main.bundleIdentifier { names[id] = name }
+        }
+        names["com.apple.finder"] = names["com.apple.finder"] ?? "Finder"
+        targets = names.map { (id:$0.key,name:$0.value) }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        target = preferredBundle.flatMap { names[$0] == nil ? nil : $0 } ?? "com.apple.finder"
+    }
+
     private var stage = -1
     private var deadline = 0.0
     private var hintTimeout: DispatchWorkItem?
 
     func update(_ gesture: TrackpadGesture, progress: Int, stamp: Double, interval: Double) {
+        if gesture == .fourDoubleTap || [.fourLeft,.fourRight,.fourUp,.fourDown].contains(gesture) {
+            trial?.observe(gesture)
+        }
         if gesture == .firstFourTap { deadline = stamp + interval }
         else if gesture != .none { last = gesture }
         guard stage != progress || gesture == .firstFourTap else { return }
@@ -56,10 +137,11 @@ struct GestureTestView: View {
     @ObservedObject private var rules = GestureBindingStore.shared
     private var matchingActions: String {
         guard model.last != .none else { return "" }
-        let matches = rules.bindings.filter { $0.trigger == model.last && $0.enabled }
-        if matches.isEmpty { return "未绑定动作" }
-        return matches.map { $0.scope.label + " · " + $0.action.label }.joined(separator: " / ")
+        guard let match = rules.rule(for: model.last, bundle: model.target) else { return "此应用没有匹配规则" }
+        return "命中“" + match.scope.label + "” · " + match.action.label
     }
+    @State private var testKind = GestureTrial.Kind.doubleTap
+    @StateObject private var geometry = GesturePadGeometry()
     private let ink = Color(red: 0.02, green: 0.54, blue: 0.46)
 
     var body: some View {
@@ -74,17 +156,12 @@ struct GestureTestView: View {
             }
             Canvas { context, size in
                 let area = CGRect(origin: .zero, size: size).insetBy(dx: 1, dy: 1)
-                let pad = Path(roundedRect: area, cornerRadius: 22)
-                context.fill(pad, with: .color(.secondary.opacity(0.06)))
-                context.stroke(pad, with: .color(.secondary.opacity(0.25)), lineWidth: 1)
-                context.clip(to: pad)
-                var grid = Path()
-                for x in stride(from: 16.0, to: area.width, by: 20) {
-                    for y in stride(from: 16.0, to: area.height, by: 20) {
-                        grid.addEllipse(in: CGRect(x: x, y: y, width: 1.4, height: 1.4))
-                    }
-                }
-                context.fill(grid, with: .color(.secondary.opacity(0.25)))
+                guard area.width > 0, area.height > 0 else { return }
+                let cached = geometry.paths(size: size)
+                context.fill(cached.outline, with: .color(.secondary.opacity(0.06)))
+                context.stroke(cached.outline, with: .color(.secondary.opacity(0.25)), lineWidth: 1)
+                context.clip(to: cached.outline)
+                context.fill(cached.dots, with: .color(.secondary.opacity(0.25)))
                 let map = area.insetBy(dx: 19, dy: 19)
                 for point in model.points {
                     let x = map.minX + point.x * map.width
@@ -103,10 +180,37 @@ struct GestureTestView: View {
                 .font(.callout.weight(.medium))
                 .accessibilityLabel("四指识别进度，" + model.progressText)
             Divider()
+            Picker("预览目标应用", selection: $model.target) {
+                ForEach(model.targets, id: \.id) { target in Text(target.name).tag(target.id) }
+            }
             HStack {
                 Text(model.last.label).font(.headline)
                 Spacer()
                 Text(matchingActions).foregroundStyle(.secondary)
+            }
+            DisclosureGroup("验证 20 组真实手势") {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let trial = model.trial {
+                        if trial.finished {
+                            Text("已验证 20 组 · 正确 \(trial.correct)/20 · 多余双击 \(trial.unexpectedDoubleTaps)")
+                            Button("清除本轮") { model.trial = nil }
+                        } else {
+                            Text("第 \(trial.completed + 1)/20 组 · \(trial.kind.rawValue) · 本组识别双击 \(trial.doubles)、滑动 \(trial.swipes)")
+                            HStack {
+                                Button("记下本组结果") { model.trial?.advance() }.disabled(model.paused)
+                                Button("取消本轮") { model.trial = nil }
+                            }
+                        }
+                    } else {
+                        HStack {
+                            Picker("实测动作", selection: $testKind) {
+                                ForEach(GestureTrial.Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                            }
+                            Button("开始") { model.trial = GestureTrial(kind: testKind) }.disabled(model.paused)
+                        }
+                        Text("每组执行一次指定动作，再记录结果；仅在本窗口预览并统计识别。").font(.caption)
+                    }
+                }.padding(.top, 4)
             }
             Text("轻点或向同一方向滑动后抬起手指，即可查看已绑定的操作。")
                 .font(.callout).foregroundStyle(.secondary)

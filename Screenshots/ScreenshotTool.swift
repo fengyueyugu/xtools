@@ -27,6 +27,39 @@ struct CaptureOptions {
 }
 
 enum CaptureOutput {
+    static func deliverEdited(_ image: CGImage, format: String, folder: URL, board: NSPasteboard?) throws -> URL? {
+        if let board {
+            let png = try CaptureRaster.encode(image, format: "png")
+            let item = NSPasteboardItem()
+            guard item.setData(png, forType: .png) else { throw CocoaError(.fileWriteUnknown) }
+            // TIFF and PNG cover native rich-text editors, browsers and messaging clients.
+            if let tiff = NSBitmapImageRep(cgImage: image).tiffRepresentation {
+                item.setData(tiff, forType: .tiff)
+            }
+            board.clearContents()
+            guard board.writeObjects([item]) else { throw CocoaError(.fileWriteUnknown) }
+            return nil
+        }
+        let bytes = try CaptureRaster.encode(image, format: format)
+        let fm = FileManager.default
+        let staging = folder.appendingPathComponent(".xtools-capture-" + UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? fm.removeItem(at: staging) }
+        let payload = staging.appendingPathComponent("image")
+        try bytes.write(to: payload, options: .withoutOverwriting)
+        let destination = outputURL(folder: folder, ext: format)
+        try fm.moveItem(at: payload, to: destination)
+        return destination
+    }
+
+    private static func outputURL(folder: URL, ext: String) -> URL {
+        let stamp = DateFormatter()
+        stamp.locale = Locale(identifier: "en_US_POSIX")
+        stamp.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        let name = "XTools " + stamp.string(from: Date()) + " " + UUID().uuidString.prefix(6)
+        return folder.appendingPathComponent(String(name)).appendingPathExtension(ext)
+    }
+
     static func deliver(_ file: URL, folder: URL, board: NSPasteboard?) throws -> URL? {
         guard let source = CGImageSourceCreateWithURL(file as CFURL, nil), CGImageSourceGetCount(source) > 0 else {
             throw CocoaError(.fileReadCorruptFile)
@@ -37,11 +70,7 @@ enum CaptureOutput {
             guard board.writeObjects([image]) else { throw CocoaError(.fileWriteUnknown) }
             return nil
         }
-        let stamp = DateFormatter()
-        stamp.locale = Locale(identifier: "en_US_POSIX")
-        stamp.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        let name = "XTools " + stamp.string(from: Date()) + " " + UUID().uuidString.prefix(6)
-        let destination = folder.appendingPathComponent(String(name)).appendingPathExtension(file.pathExtension)
+        let destination = outputURL(folder: folder, ext: file.pathExtension)
         try FileManager.default.moveItem(at: file, to: destination)
         return destination
     }
@@ -69,6 +98,9 @@ enum CaptureOutput {
     private let prefs: UserDefaults
     private var work: Task<Void, Never>?
     private var process: Process?
+    private var areaEditor: AreaCaptureEditor?
+    private var requestedScreenAccess = false
+    var onNeedsAttention: (() -> Void)?
 
     init(prefs: UserDefaults = .standard) {
         self.prefs = prefs
@@ -115,30 +147,91 @@ enum CaptureOutput {
 
     func cancel() {
         work?.cancel()
+        areaEditor?.cancel()
         if process?.isRunning == true { process?.terminate() }
     }
 
-    func capture() {
+    func refreshScreenPermission() {
+        if needsPermission && CGPreflightScreenCaptureAccess() {
+            needsPermission = false
+            status = "屏幕录制已授权"
+        }
+    }
+
+    func requestScreenPermission() {
+        if CGPreflightScreenCaptureAccess() {
+            needsPermission = false
+            status = "屏幕录制已授权"
+            return
+        }
+        if requestedScreenAccess {
+            openScreenSettings()
+        } else {
+            requestedScreenAccess = true
+            let allowed = CGRequestScreenCaptureAccess()
+            needsPermission = !allowed
+            status = allowed ? "屏幕录制已授权" : "请在系统设置中允许当前安装的 XTools 录制屏幕。"
+        }
+    }
+
+    func openScreenSettings() {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
+    }
+
+    func capture() { capture(using: mode) }
+
+    /// Quick action for the workbench. Keep the user's preferred capture mode intact.
+    func captureArea() { capture(using: .area) }
+
+    private func capture(using captureMode: CaptureMode) {
         guard !busy else { return }
-        let options = CaptureOptions(mode: mode, format: format, delay: delay, sound: sound, shadow: shadow, cursor: cursor)
+        guard CGPreflightScreenCaptureAccess() else {
+            status = "需要屏幕录制权限才能截图。"
+            needsPermission = true
+            onNeedsAttention?()
+            return
+        }
+        let options = CaptureOptions(mode: captureMode, format: format, delay: delay, sound: sound, shadow: shadow, cursor: cursor)
         let toBoard = clipboard
         let folder = directory
+        let previousApp = NSWorkspace.shared.frontmostApplication
         let hidden = NSApp.windows.filter { $0.isVisible && $0.canBecomeMain && $0.styleMask.contains(.titled) }
         needsPermission = false
         busy = true
         status = options.delay == 0 ? "准备截屏…" : "\(options.delay) 秒后截屏…"
         hidden.forEach { $0.orderOut(nil) }
-        work = Task {
+        work = Task { [self] in
+            var returnToPreviousApp = true
             let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("xtools-" + UUID().uuidString, isDirectory: true)
             defer {
                 try? FileManager.default.removeItem(at: temporary)
                 busy = false
                 process = nil
+                areaEditor = nil
                 work = nil
                 for window in hidden.reversed() { window.orderFront(nil) }
+                if returnToPreviousApp, previousApp?.processIdentifier != ProcessInfo.processInfo.processIdentifier, NSApp.isActive {
+                    previousApp?.activate()
+                }
             }
             do {
                 try await Task.sleep(nanoseconds: UInt64(options.delay) * 1_000_000_000 + 220_000_000)
+                if options.mode == .area {
+                    let editor = AreaCaptureEditor { [weak self] image, _, destination in
+                        let board: NSPasteboard? = destination == .clipboard ? .general : nil
+                        if let file = try CaptureOutput.deliverEdited(image, format: options.format, folder: folder, board: board) {
+                            self?.lastFile = file
+                            self?.status = "已保存 " + file.lastPathComponent
+                        } else { self?.status = "标注截图已复制，可直接粘贴" }
+                        if options.sound {
+                            let url = URL(fileURLWithPath: "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system/Screen Capture.aif")
+                            NSSound(contentsOf: url, byReference: true)?.play()
+                        }
+                    }
+                    areaEditor = editor
+                    try await editor.run()
+                    return
+                }
                 try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
                 let file = temporary.appendingPathComponent("capture." + options.format)
                 let tool = Process()
@@ -152,7 +245,15 @@ enum CaptureOutput {
                 try Task.checkCancellation()
                 guard FileManager.default.fileExists(atPath: file.path) else {
                     needsPermission = !CGPreflightScreenCaptureAccess()
-                    status = needsPermission ? "没有生成截图。请检查屏幕录制权限。" : (options.mode == .display ? "未能截取主屏幕" : "已取消截图")
+                    if needsPermission {
+                        status = "系统未提供截图，当前屏幕录制权限未通过。"
+                    } else {
+                        status = options.mode == .display ? "系统未能截取主屏幕。" : "没有生成窗口截图；可能已取消，或窗口不支持截取。"
+                    }
+                    if hidden.isEmpty && (needsPermission || options.mode == .display) {
+                        returnToPreviousApp = false
+                        onNeedsAttention?()
+                    }
                     return
                 }
                 guard exitCode == 0 else { status = "系统未能完成截图"; return }
@@ -161,7 +262,14 @@ enum CaptureOutput {
                     status = "已保存 " + saved.lastPathComponent
                 } else { status = "截图已复制" }
             } catch is CancellationError { status = "已取消截图" }
-            catch { status = error.localizedDescription }
+            catch {
+                needsPermission = !CGPreflightScreenCaptureAccess()
+                status = needsPermission ? "请在系统设置中允许当前安装的 XTools 录制屏幕。" : error.localizedDescription
+                if hidden.isEmpty {
+                    returnToPreviousApp = false
+                    onNeedsAttention?()
+                }
+            }
         }
     }
 }
@@ -177,11 +285,15 @@ struct ScreenshotSettingsView: View {
             Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 15) {
                 GridRow {
                     Text("输出").foregroundStyle(.secondary)
-                    Picker("输出", selection: $tool.clipboard) {
-                        Text("保存文件").tag(false); Text("复制到剪贴板").tag(true)
-                    }.labelsHidden().pickerStyle(.segmented)
+                    if tool.mode == .area {
+                        Text("框选后标注，再复制或保存文件。")
+                    } else {
+                        Picker("输出", selection: $tool.clipboard) {
+                            Text("保存文件").tag(false); Text("复制到剪贴板").tag(true)
+                        }.labelsHidden().pickerStyle(.segmented)
+                    }
                 }
-                if !tool.clipboard {
+                if tool.mode == .area || !tool.clipboard {
                     GridRow {
                         Text("保存位置").foregroundStyle(.secondary)
                         HStack {
@@ -229,8 +341,9 @@ struct ScreenshotSettingsView: View {
             }
             if !tool.status.isEmpty { Text(tool.status).font(.callout).foregroundStyle(.secondary) }
             if tool.needsPermission {
-                Button("打开屏幕录制设置") {
-                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
+                HStack {
+                    Button("申请屏幕录制权限", action: tool.requestScreenPermission)
+                    Button("系统设置", action: tool.openScreenSettings)
                 }
             }
         }

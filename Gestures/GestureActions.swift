@@ -37,8 +37,13 @@ final class GestureActions {
         let front = NSWorkspace.shared.frontmostApplication
         let bundle = front?.bundleIdentifier ?? ""
         let trigger = gesture == .firstFourTap ? TrackpadGesture.fourDoubleTap : gesture
-        guard let binding = GestureBindingStore.shared.rule(for: trigger, bundle: bundle),
-              let shortcut = binding.action.shortcut(for: bundle) else { return }
+        guard let binding = GestureBindingStore.shared.rule(for: trigger, bundle: bundle) else { return }
+        let destination = front?.localizedName ?? bundle
+        if binding.action == .ignore {
+            if gesture != .firstFourTap { report("\(destination) · 命中应用排除，已忽略\(trigger.label)") }
+            return
+        }
+        guard let shortcut = binding.action.shortcut(for: bundle) else { return }
         guard AXIsProcessTrusted() else {
             invalidate()
             if gesture != .firstFourTap { report("需要辅助功能授权") }
@@ -50,7 +55,7 @@ final class GestureActions {
             if gesture != .firstFourTap { report("前台没有可操作的目标") }
             return
         }
-        let receipt = "已发送 " + shortcut.displayName
+        let receipt = "\(destination) · \(binding.scope.label)规则 · 已发送 \(shortcut.displayName)"
         let pid = front.processIdentifier
         guard let token = reserve() else { report("动作队列繁忙，本次已取消"); return }
 

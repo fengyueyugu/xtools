@@ -24,9 +24,9 @@ enum SelectionAction: Int, CaseIterable, Identifiable {
 struct SelectionStyle: Equatable {
     let compact: Bool
     let actions: [SelectionAction]
-    init(_ prefs: UserDefaults = .standard) {
+    init(_ prefs: UserDefaults = .standard, verification: Bool = false) {
         compact = prefs.bool(forKey: "selection.iconsOnly")
-        actions = SelectionAction.allCases.filter { $0 == .copy || prefs.bool(forKey: "selection.action.\($0.rawValue)") }
+        actions = verification ? [.copy] : SelectionAction.allCases.filter { $0 == .copy || prefs.bool(forKey: "selection.action.\($0.rawValue)") }
     }
 }
 
@@ -65,6 +65,8 @@ struct SelectionSettingsView: View {
             Toggle("用系统词典查询", isOn: $dictionary)
             Toggle("复制为大写", isOn: $uppercase)
             Toggle("复制为小写", isOn: $lowercase)
+            Divider()
+            SelectionCompatibilityView()
         }
     }
 }

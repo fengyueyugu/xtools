@@ -70,7 +70,7 @@ struct GestureBindingsView: View {
     }
 }
 
-private struct BindingDraft: Identifiable {
+struct BindingDraft: Identifiable {
     var id = UUID()
     var trigger: TrackpadGesture
     var scope = GestureScope.allApps
@@ -79,7 +79,7 @@ private struct BindingDraft: Identifiable {
     var enabled = true
     var existing = false
 
-    enum ActionChoice: Hashable { case keys, previous, next }
+    enum ActionChoice: Hashable { case keys, previous, next, ignore }
 
     init(trigger: TrackpadGesture) { self.trigger = trigger }
     init(rule: GestureBinding) {
@@ -89,6 +89,7 @@ private struct BindingDraft: Identifiable {
         enabled = rule.enabled
         existing = true
         switch rule.action {
+        case .ignore: action = .ignore
         case .chord(let value): shortcut = value
         case .previousTab: action = .previous
         case .nextTab: action = .next
@@ -98,6 +99,7 @@ private struct BindingDraft: Identifiable {
     var binding: GestureBinding? {
         let operation: GestureBindingAction
         switch action {
+        case .ignore: operation = .ignore
         case .keys:
             guard let shortcut else { return nil }
             operation = .chord(shortcut)
@@ -108,7 +110,7 @@ private struct BindingDraft: Identifiable {
     }
 }
 
-private struct GestureBindingEditor: View {
+struct GestureBindingEditor: View {
     @State private var draft: BindingDraft
     @State private var error: String?
     @ObservedObject var store: GestureBindingStore
@@ -141,12 +143,13 @@ private struct GestureBindingEditor: View {
                     }
                 }
                 Picker("触发动作", selection: $draft.action) {
+                    Text("在此应用忽略手势").tag(BindingDraft.ActionChoice.ignore)
                     Text("发送快捷键").tag(BindingDraft.ActionChoice.keys)
                     Text("上一个浏览器标签页").tag(BindingDraft.ActionChoice.previous)
                     Text("下一个浏览器标签页").tag(BindingDraft.ActionChoice.next)
                 }
                 .onChange(of: draft.action) { _, choice in
-                    if choice != .keys && draft.scope != .browsers && !GestureScope.browserIDs.contains(draft.scope.identifier) {
+                    if (choice == .previous || choice == .next) && draft.scope != .browsers && !GestureScope.browserIDs.contains(draft.scope.identifier) {
                         draft.scope = .browsers
                     }
                 }
@@ -156,6 +159,10 @@ private struct GestureBindingEditor: View {
                             .frame(minWidth: 156, minHeight: 27)
                     }
                 }
+            }
+            if draft.action == .ignore {
+                Text("在指定应用内阻止本手势的通用绑定。关闭这条排除规则后将恢复继承。")
+                    .font(.callout).foregroundStyle(.secondary)
             }
             if draft.trigger.mask != 0 {
                 Text("macOS 启用同一手势时，系统原有操作也可能触发。")
