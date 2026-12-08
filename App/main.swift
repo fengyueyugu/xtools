@@ -1,0 +1,160 @@
+import AppKit
+import SwiftUI
+
+@MainActor private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
+    private let model = ToolModel()
+    private var statusItem: NSStatusItem?
+    private var window: NSWindow?
+    private var launched = false
+    private var activationObserver: NSObjectProtocol?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        installApplicationMenu()
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.image = Brand.mark(size: 17, template: true)
+        item.button?.toolTip = "XTools"
+        item.button?.setAccessibilityLabel("XTools")
+        let menu = NSMenu(title: "XTools")
+        menu.delegate = self
+        item.menu = menu
+        statusItem = item
+
+        FinderIntegration.shared.start()
+        activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let model = self?.model, model.wantsGestures || model.wantsSelection else { return }
+                model.refreshAccess()
+            }
+        }
+        model.refresh()
+        launched = true
+        if !UserDefaults.standard.bool(forKey: "hasOpenedPanel") {
+            showPanel()
+            UserDefaults.standard.set(true, forKey: "hasOpenedPanel")
+        }
+    }
+
+    private func installApplicationMenu() {
+        let main = NSMenu()
+        let appItem = NSMenuItem()
+        main.addItem(appItem)
+        let commands = NSMenu(title: "XTools")
+        appItem.submenu = commands
+        commands.addItem(withTitle: "打开 XTools 工具面板", action: #selector(showPanel), keyEquivalent: ",").target = self
+        commands.addItem(withTitle: "测试手势…", action: #selector(showTest), keyEquivalent: "").target = self
+        commands.addItem(.separator())
+        commands.addItem(withTitle: "隐藏 XTools", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        commands.addItem(withTitle: "退出 XTools", action: #selector(quit), keyEquivalent: "q").target = self
+        let windowItem = NSMenuItem()
+        main.addItem(windowItem)
+        let windows = NSMenu(title: "窗口")
+        windowItem.submenu = windows
+        windows.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windows.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        NSApp.windowsMenu = windows
+        NSApp.mainMenu = main
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        model.refresh()
+        menu.removeAllItems()
+        func add(_ title: String, _ selector: Selector, _ key: String = "") -> NSMenuItem {
+            let item = menu.addItem(withTitle: title, action: selector, keyEquivalent: key)
+            item.target = self
+            return item
+        }
+        _ = add("打开 XTools 工具面板", #selector(showPanel))
+        menu.addItem(.separator())
+        add(model.wantsGestures && !model.trusted ? "触控板手势（等待授权）" : "触控板手势", #selector(toggleGestures)).state = model.wantsGestures ? .on : .off
+        _ = add("测试手势…", #selector(showTest))
+        add(model.wantsSelection && !model.trusted ? "划词复制（等待授权）" : "划词复制", #selector(toggleSelection)).state = model.wantsSelection ? .on : .off
+        _ = add("Finder 扩展…", #selector(showFinder))
+        if !model.trusted && (model.wantsGestures || model.wantsSelection) {
+            _ = add("打开辅助功能设置…", #selector(openPermissions))
+        }
+        menu.addItem(.separator())
+        _ = add("退出 XTools", #selector(quit), "q")
+    }
+
+    @objc private func showPanel() {
+        if window == nil {
+            let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 782, height: 498),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+            panel.title = "XTools"
+            panel.titlebarSeparatorStyle = .none
+            panel.isReleasedWhenClosed = false
+            panel.contentView = NSHostingView(rootView: ControlCenter(model: model))
+            panel.contentMinSize = NSSize(width: 680, height: 400)
+            panel.center()
+            panel.setFrameAutosaveName("XToolsControlCenter")
+            panel.delegate = self
+            window = panel
+        }
+        model.refresh()
+        NSApp.activate()
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        FinderIntegration.shared.handle(urls: urls)
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        restoreWindow()
+        return true
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.launched, NSApp.isActive, NSApp.modalWindow == nil else { return }
+            self.restoreWindow()
+        }
+    }
+
+    private func restoreWindow() {
+        let documents = NSApp.orderedWindows.filter { $0.styleMask.contains(.titled) && $0.canBecomeMain }
+        if let visible = documents.first(where: { $0.isVisible && !$0.isMiniaturized }) {
+            visible.makeKeyAndOrderFront(nil)
+        } else if let minimized = NSApp.windows.first(where: { $0.isMiniaturized && $0.canBecomeMain }) {
+            minimized.deminiaturize(nil)
+            minimized.makeKeyAndOrderFront(nil)
+        } else {
+            showPanel()
+        }
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        model.refresh()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        window = nil
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        FinderIntegration.shared.shouldTerminate()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
+        model.stop()
+    }
+
+    @objc private func toggleGestures() { model.enable(.gestures, !model.wantsGestures) }
+    @objc private func toggleSelection() { model.enable(.selection, !model.wantsSelection) }
+    @objc private func showTest() { model.showTest() }
+    @objc private func openPermissions() { model.openAccessibilitySettings() }
+    @objc private func showFinder() { model.page = .finder; showPanel() }
+    @objc private func quit() { NSApp.terminate(nil) }
+}
+
+MainActor.assumeIsolated {
+    let app = NSApplication.shared
+    let delegate = AppDelegate()
+    app.setActivationPolicy(.regular)
+    app.delegate = delegate
+    withExtendedLifetime(delegate) { app.run() }
+}

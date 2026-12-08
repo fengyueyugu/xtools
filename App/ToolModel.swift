@@ -1,0 +1,138 @@
+import AppKit
+import ApplicationServices
+import Combine
+import FinderSync
+import ServiceManagement
+
+enum ToolPage: String, CaseIterable, Identifiable {
+    case overview, gestures, finder, selection
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .overview: "工具概览"
+        case .gestures: "触控板手势"
+        case .finder: "Finder 扩展"
+        case .selection: "划词复制"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .overview: "square.grid.2x2"
+        case .gestures: "hand.tap"
+        case .finder: "folder"
+        case .selection: "selection.pin.in.out"
+        }
+    }
+}
+
+@MainActor final class ToolModel: ObservableObject {
+    @Published var page: ToolPage = .overview
+    @Published private(set) var wantsGestures: Bool
+    @Published private(set) var wantsSelection: Bool
+    @Published private(set) var trusted = false
+    @Published private(set) var finderEnabled = false
+    @Published private(set) var gestureDetail = ""
+    @Published private(set) var lastGestureAction: String?
+    @Published private(set) var loginStatus = SMAppService.Status.notRegistered
+    @Published var feedback: String?
+
+    private let gestureController = GestureController()
+    private let selectionController = SelectionCopyController()
+    private let settings = UserDefaults.standard
+    private var gesturesRunning = false
+    private var selectionRunning = false
+
+    init() {
+        wantsGestures = settings.bool(forKey: "gestures.enabled")
+        wantsSelection = settings.bool(forKey: "selection.enabled")
+        gestureController.onActionOutcome = { [weak self] message in
+            self?.lastGestureAction = message
+        }
+        gestureController.onStatusChange = { [weak self] message in
+            self?.gestureDetail = message
+        }
+    }
+
+    func refresh() {
+        refreshAccess()
+        let finder = FIFinderSyncController.isExtensionEnabled
+        if finderEnabled != finder { finderEnabled = finder }
+        let login = SMAppService.mainApp.status
+        if loginStatus != login { loginStatus = login }
+    }
+
+    func refreshAccess() {
+        let access = AXIsProcessTrusted()
+        if trusted != access { trusted = access }
+        let allowGestures = wantsGestures && access
+        if gesturesRunning != allowGestures {
+            gesturesRunning = allowGestures
+            gestureController.setEnabled(allowGestures)
+        }
+        let allowSelection = wantsSelection && access
+        if selectionRunning != allowSelection {
+            selectionRunning = allowSelection
+            selectionController.setEnabled(allowSelection)
+        }
+    }
+
+    func enable(_ tool: ToolPage, _ enabled: Bool) {
+        switch tool {
+        case .gestures:
+            wantsGestures = enabled
+            settings.set(enabled, forKey: "gestures.enabled")
+        case .selection:
+            wantsSelection = enabled
+            settings.set(enabled, forKey: "selection.enabled")
+        default: return
+        }
+        refresh()
+        if enabled && !trusted { requestAccessibility() }
+    }
+
+    func status(for tool: ToolPage) -> String {
+        switch tool {
+        case .overview: return ""
+        case .finder: return finderEnabled ? "已启用扩展" : "Finder 服务可用"
+        case .selection:
+            return wantsSelection ? (trusted ? "已开启" : "等待授权") : "已关闭"
+        case .gestures:
+            guard wantsGestures else { return "已关闭" }
+            guard trusted else { return "等待授权" }
+            return gestureDetail.isEmpty ? "已开启" : gestureDetail
+        }
+    }
+
+    func showTest() { gestureController.showTestWindow() }
+
+    func requestAccessibility() {
+        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+    }
+
+    func openAccessibilitySettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    func openFinderSettings() { FIFinderSyncController.showExtensionManagementInterface() }
+
+    func changeLogin(_ enable: Bool) {
+        do {
+            if enable { try SMAppService.mainApp.register() }
+            else { try SMAppService.mainApp.unregister() }
+            if SMAppService.mainApp.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+        } catch {
+            feedback = "登录项设置失败。\(error.localizedDescription)"
+        }
+        refresh()
+    }
+
+    func stop() {
+        gestureController.stop()
+        selectionController.setEnabled(false)
+    }
+}

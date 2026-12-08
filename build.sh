@@ -1,0 +1,28 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+source Scripts/rust-env.sh
+export MACOSX_DEPLOYMENT_TARGET=14.0
+mkdir -p build
+stage=$(mktemp -d "$PWD/build/.stage.XXXXXX")
+trap 'rm -rf "$stage"' EXIT
+app="$stage/XTools.app"
+mkdir -p "$app/Contents/"{MacOS,Helpers,Resources}
+cp App/Info.plist "$app/Contents/Info.plist"
+xcrun swiftc -O App/Brand.swift Scripts/MakeIcon.swift -o "$stage/MakeIcon"
+"$stage/MakeIcon" "$stage/AppIcon.iconset"
+iconutil -c icns "$stage/AppIcon.iconset" -o "$app/Contents/Resources/AppIcon.icns"
+bash Gestures/build.sh "$app/Contents/Helpers"
+codesign --force --sign "${CODE_SIGN_IDENTITY:--}" "$app/Contents/Helpers/XToolsTouch"
+bash Finder/build.sh "$app"
+xcrun swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos14.0" \
+    App/*.swift Gestures/*.swift Finder/Shared/*.swift Finder/Host/*.swift Selection/*.swift \
+    -o "$app/Contents/MacOS/XTools"
+codesign --force --sign "${CODE_SIGN_IDENTITY:--}" "$app"
+codesign --verify --deep --strict "$app"
+if [[ -d build/XTools.app ]]; then mv build/XTools.app "$stage/old.app"; fi
+if ! mv "$app" build/XTools.app; then
+    if [[ -d "$stage/old.app" ]]; then mv "$stage/old.app" build/XTools.app; fi
+    exit 1
+fi
+printf '已构建 %s/build/XTools.app\n' "$PWD"
