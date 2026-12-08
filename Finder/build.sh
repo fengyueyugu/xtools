@@ -1,0 +1,24 @@
+#!/bin/bash
+set -euo pipefail
+finder_dir=$(cd "$(dirname "$0")" && pwd)
+app_dir=${1:?Supply the containing .app path}
+plugin="$app_dir/Contents/PlugIns/XToolsFinder.appex"
+mkdir -p "$plugin/Contents/MacOS"
+cp "$finder_dir/Extension/Info.plist" "$plugin/Contents/Info.plist"
+xcrun swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos14.0" \
+  -parse-as-library -module-name XToolsFinder -Xlinker -e -Xlinker _NSExtensionMain \
+  "$finder_dir"/Shared/*.swift "$finder_dir"/Extension/*.swift \
+  -o "$plugin/Contents/MacOS/XToolsFinder"
+codesign --force --sign "${CODE_SIGN_IDENTITY:--}" --entitlements "$finder_dir/Extension/Entitlements.plist" "$plugin"
+python3 - "$finder_dir/Host/Info.fragment.plist" "$app_dir/Contents/Info.plist" <<'PY'
+import plistlib, sys
+from pathlib import Path
+fragment, app = map(Path, sys.argv[1:])
+fields = plistlib.loads(app.read_bytes())
+for key, rows in plistlib.loads(fragment.read_bytes()).items():
+    target = fields.setdefault(key, [])
+    for row in rows:
+        if row not in target:
+            target.append(row)
+app.write_bytes(plistlib.dumps(fields, sort_keys=False))
+PY

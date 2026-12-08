@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>XTools · 复制路径</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>finderService</string>
+			<key>NSPortName</key>
+			<string>XTools</string>
+			<key>NSUserData</key>
+			<string>copyPaths</string>
+			<key>NSSendTypes</key>
+			<array>
+				<string>public.file-url</string>
+				<string>NSFilenamesPboardType</string>
+			</array>
+			<key>NSRequiredContext</key>
+			<dict>
+				<key>NSApplicationIdentifier</key>
+				<string>com.apple.finder</string>
+			</dict>
+		</dict>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>XTools · 剪切</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>finderService</string>
+			<key>NSPortName</key>
+			<string>XTools</string>
+			<key>NSUserData</key>
+			<string>cut</string>
+			<key>NSSendTypes</key>
+			<array>
+				<string>public.file-url</string>
+				<string>NSFilenamesPboardType</string>
+			</array>
+			<key>NSRequiredContext</key>
+			<dict>
+				<key>NSApplicationIdentifier</key>
+				<string>com.apple.finder</string>
+			</dict>
+		</dict>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>XTools · 在此打开 iTerm</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>finderService</string>
+			<key>NSPortName</key>
+			<string>XTools</string>
+			<key>NSUserData</key>
+			<string>terminal</string>
+			<key>NSSendTypes</key>
+			<array>
+				<string>public.file-url</string>
+				<string>NSFilenamesPboardType</string>
+			</array>
+			<key>NSRequiredContext</key>
+			<dict>
+				<key>NSApplicationIdentifier</key>
+				<string>com.apple.finder</string>
+			</dict>
+		</dict>
+	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>XTools Finder</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>xtools-finder</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>
