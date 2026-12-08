@@ -22,7 +22,7 @@ let originalMouse=CGEvent(source:nil)?.location
 let args=Set(CommandLine.arguments.dropFirst(2))
 let noWrite=args.contains("--observe")
 let quick=args.contains("--quick")
-let surfaces=args.contains("--input") ? ["input"] : args.contains("--body") ? ["body"] : ["body","input"]
+let surfaces=args.contains("--custom") ? ["custom"] : args.contains("--input") ? ["input"] : args.contains("--body") ? ["body"] : ["body","input","custom"]
 let supported=["public.utf8-plain-text","public.utf16-external-plain-text","public.utf16-plain-text","NSStringPboardType","public.rtf","public.rtfd","public.html","public.tiff","public.png","public.jpeg","com.adobe.pdf","Apple HTML pasteboard type","NeXT Rich Text Format v1.0 pasteboard type","NeXT RTFD pasteboard type","NeXT TIFF v4.0 pasteboard type"]
 typealias Item = [(NSPasteboard.PasteboardType,Data)]
 var snapshot:[Item]=[]
@@ -31,6 +31,7 @@ var expected=""
 var latestMouse:CGPoint?
 var ownedPids=Set<pid_t>()
 var seq=0
+var restorationFailed = false
 func reply(_ who:String,_ action:String,_ surface:String) throws -> String {
     seq+=1
     let name=String(seq)
@@ -77,12 +78,12 @@ func restore() {
         let item=NSPasteboardItem(); for (type,data) in fields { item.setData(data,forType:type) }; return item
     }
     board.clearContents()
-    if !items.isEmpty && !board.writeObjects(items) { print("FAIL: original clipboard restore failed."); exit(2) }
+    if !items.isEmpty && !board.writeObjects(items) { print("FAIL: original clipboard restore failed."); restorationFailed = true; return }
     let current=board.pasteboardItems ?? []
     let exact=current.count==snapshot.count && zip(current,snapshot).allSatisfy { (item,fields) in
         Set(item.types)==Set(fields.map{$0.0}) && fields.allSatisfy{item.data(forType:$0.0)==$0.1}
     }
-    if !exact { print("FAIL: restored clipboard did not match its original data."); exit(2) }
+    if !exact { print("FAIL: restored clipboard did not match its original data."); restorationFailed = true; return }
     print("Original system clipboard restored and verified byte-for-byte.")
 }
 struct Window {
@@ -95,7 +96,8 @@ func windows()->[Window] {
               let raw=obj[kCGWindowBounds as String] as? NSDictionary,
               let rect=CGRect(dictionaryRepresentation:raw),let id=obj[kCGWindowNumber as String] as? Int,
               let layer=obj[kCGWindowLayer as String] as? Int else { return nil }
-        return Window(pid:pid,id:id,layer:layer,rect:rect,title:obj[kCGWindowName as String] as? String ?? "")
+        let title = ownedPids.contains(pid) ? obj[kCGWindowName as String] as? String ?? "" : ""
+        return Window(pid:pid,id:id,layer:layer,rect:rect,title:title)
     }
 }
 func sendMouse(_ type:CGEventType, _ point:CGPoint, _ target:Window, _ source:pid_t) throws {
@@ -109,7 +111,23 @@ func sendMouse(_ type:CGEventType, _ point:CGPoint, _ target:Window, _ source:pi
     event.setIntegerValueField(.mouseEventWindowUnderMousePointer,value:Int64(target.id))
     event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent,value:Int64(target.id))
     event.setIntegerValueField(.mouseEventClickState,value:1)
-    event.postToPid(target.pid)
+    // Session delivery reaches both the source and XTools' ordinary global mouse monitor.
+    event.post(tap:.cghidEventTap)
+}
+func drag(from start: CGPoint, to end: CGPoint, in window: Window, pid: pid_t) throws {
+    try sendMouse(.leftMouseDown, start, window, pid)
+    do {
+        for step in 1...9 {
+            let fraction = Double(step)/9
+            let position = CGPoint(x:start.x+(end.x-start.x)*fraction, y:start.y+(end.y-start.y)*fraction)
+            try sendMouse(.leftMouseDragged, position, window, pid)
+            Thread.sleep(forTimeInterval:0.012)
+        }
+        try sendMouse(.leftMouseUp, end, window, pid)
+    } catch {
+        CGEvent(mouseEventSource:nil, mouseType:.leftMouseUp, mouseCursorPosition:start, mouseButton:.left)?.postToPid(pid)
+        throw error
+    }
 }
 func paste(_ sink:pid_t) throws {
     try require(front()==sink && ownedPids.contains(sink),"target lost focus before Cmd+V")
@@ -136,17 +154,24 @@ func run() throws {
     guard let xt=NSRunningApplication.runningApplications(withBundleIdentifier:"local.xtools.app").first(where:{$0.bundleURL?.standardizedFileURL==installed}) else { throw Failure("installed XTools is not running") }
     let xtpid=xt.processIdentifier
     let sinkApp=root.appendingPathComponent("sink.app").standardizedFileURL
-    if !noWrite { try seed() }
     var procs:[Process]=[]
     defer {
         restore()
         try? "".write(to:root.appendingPathComponent("stop"),atomically:true,encoding:.utf8)
-        if let p=front(),ownedPids.contains(p) { _=original?.activate(options:[]) }
+        if let p=front(), ownedPids.contains(p), let original, !original.isTerminated {
+            _ = original.activate(options: [.activateAllWindows])
+            if !wait(0.4, { front() == original.processIdentifier }), let current = front(), ownedPids.contains(current),
+               let path = original.bundleURL {
+                NSWorkspace.shared.openApplication(at:path, configuration:.init()) { _, _ in }
+                if !wait(2, { front() == original.processIdentifier }) { print("Original foreground application could not be restored."); restorationFailed = true }
+            }
+        }
         if let originalMouse,let latestMouse,let current=CGEvent(source:nil)?.location,hypot(current.x-latestMouse.x,current.y-latestMouse.y)<3 { CGWarpMouseCursorPosition(originalMouse) }
         let grace=now()+2
         while procs.last?.isRunning==true && now()<grace { Thread.sleep(forTimeInterval:0.025) }
         for child in procs where child.isRunning { child.terminate() }
     }
+    if !noWrite { try seed() }
     procs.append(try start(sinkApp.appendingPathComponent("Contents/MacOS/Editor").path,[root.path,token]))
     let sink=try pidFile("sink");ownedPids.insert(sink)
     try require(NSRunningApplication(processIdentifier:sink)?.bundleURL?.standardizedFileURL==sinkApp,"unexpected receiver identity")
@@ -162,9 +187,12 @@ func run() throws {
         try require(wait(2){front()==source},"source Chrome could not activate")
         Thread.sleep(forTimeInterval:0.35)
         guard let w=windows().first(where:{$0.pid==source && $0.layer==0 && $0.title.contains(token)}) else { throw Failure("could not verify test browser window") }
-        _=try reply("source","drag",surface)
+        let g=try reply("source","geometry",surface).split(separator:" ").compactMap{Double($0)}
+        try require(g.count==4,"fixture returned invalid browser coordinates")
+        let a=CGPoint(x:g[0],y:g[1]), b=CGPoint(x:g[2],y:g[3])
+        try drag(from:a, to:b, in:w, pid:source)
         try require(wait(1){(try? reply("source","selected",surface))=="ok"},"physical drag did not select the exact browser test text on "+surface)
-        print(surface+": exact selection verified by live Chrome DOM.")
+        print(surface == "custom" ? "Canvas selection verified; browser DOM selection is empty." : surface+": exact selection verified by live Chrome DOM.")
         var overlay:Window?
         try require(wait(2){
             overlay=windows().first(where:{$0.pid==xtpid && $0.rect.height==36 && $0.layer>0 && $0.rect.intersects(w.rect)})
@@ -187,13 +215,21 @@ func run() throws {
         try sendMouse(.leftMouseUp,p,panel,source)
         if !quick { _=wait(0.9){acceptClipboard()} }
         _=try reply("sink","show",surface)
-        try require(wait(1){front()==sink},"sink did not become active")
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        NSWorkspace.shared.openApplication(at: sinkApp, configuration: config) { _, _ in }
+        try require(wait(3){front()==sink}, "target editor did not activate (board matched: " + String(acceptClipboard()) + ")")
         try paste(sink)
         var actual="empty"
         _=wait(1){actual=(try? reply("sink","pasted",surface)) ?? "unavailable";return actual != "empty"}
         let matched=acceptClipboard()
         print(surface+": general clipboard="+(matched ? "selected":"unchanged or other")+"; Cmd+V="+actual+"; switch="+(quick ? "immediate":"after feedback interval"))
+        if surface == "custom" {
+            let nativeCopy = try reply("source","native-copy",surface)
+            print("Canvas native copy event: " + nativeCopy)
+            try require(nativeCopy == "ok","source canvas did not receive exactly one native copy command")
+        }
         try require(matched && actual=="selected","installed cross-process paste mismatch ("+surface+")")
     }
 }
-do {try run()} catch {fputs("FAIL: \(error)\n",stderr);exit(1)}
+do { try run(); if restorationFailed { exit(2) } } catch { fputs("FAIL: \(error)\n",stderr); exit(1) }

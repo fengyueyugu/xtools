@@ -12,7 +12,37 @@ page_file.write_text(f"""<!doctype html><meta charset="utf-8"><title>{token}</ti
 <style>body{{margin:32px;font:20px/28px Menlo,monospace}}
 p{{margin:0 0 24px;white-space:pre}}textarea{{resize:none;margin:0;padding:0;
 width:425px;height:28px;border:0;font:inherit}}</style>
-<p><span id="body">{token}-body</span></p><textarea id="input">{token}-input</textarea>""")
+<p><span id="body">{token}-body</span></p><textarea id="input">{token}-input</textarea>
+<div id="custom" role="group" tabindex="0" aria-label="绘图编辑区" style="width:390px;height:38px;user-select:none">
+<canvas aria-hidden="true" width="390" height="38"></canvas></div>""" + """
+<script>
+const editor = document.querySelector('#custom');
+const drawing = editor.querySelector('canvas').getContext('2d');
+const word = document.title + '-custom';
+let began = null, highlighted = false, copies = 0;
+function paint() {
+  drawing.clearRect(0, 0, 390, 38);
+  if (highlighted) { drawing.fillStyle = '#aecbfa'; drawing.fillRect(0, 2, 389, 32); }
+  drawing.fillStyle = 'black'; drawing.font = '20px Menlo'; drawing.fillText(word, 1, 25);
+}
+paint();
+editor.onpointerdown = event => {
+  event.preventDefault(); editor.focus(); began = event.clientX; highlighted = false;
+  editor.setPointerCapture(event.pointerId); paint();
+};
+editor.onpointerup = event => {
+  highlighted = began !== null && event.clientX - began > 40; began = null; paint();
+};
+document.addEventListener('copy', event => {
+  if (!highlighted || document.activeElement !== editor) return;
+  event.preventDefault(); event.clipboardData.setData('text/plain', word); copies++;
+});
+editor.onkeydown = event => {
+  if (highlighted && event.metaKey && event.key.toLowerCase() === 'c') {
+    event.preventDefault(); document.execCommand('copy');
+  }
+};
+</script>""")
 with sync_playwright() as playwright:
     profile = root / "profile"
     profile.mkdir(mode=0o700)
@@ -40,30 +70,23 @@ with sync_playwright() as playwright:
             if command and command!=seq:
                 seq=command
                 i, action, surface=seq.split()
-                assert surface in ("body","input")
+                assert surface in ("body","input","custom")
                 if action=="show":
                     page.bring_to_front()
                     result="ok"
                 elif action=="geometry":
                     values=page.locator("#"+surface).evaluate("""n => {
                       const r=n.getBoundingClientRect(),c=document.createElement('canvas').getContext('2d');
-                      c.font=getComputedStyle(n).font;const w=n.id==='input'?c.measureText(n.value).width:r.width;
+                      c.font=getComputedStyle(n).font;const w=n.id==='custom'?250:n.id==='input'?c.measureText(n.value).width:r.width;
                       const x=screenX+(outerWidth-innerWidth)/2,y=screenY+outerHeight-innerHeight;
                       return [x+r.x+.5,y+r.y+r.height/2,x+r.x+w+1,y+r.y+r.height/2]}""")
                     result=" ".join(str(v) for v in values)
-                elif action=="drag":
-                    bounds=page.locator("#"+surface).evaluate("""n => {
-                      const r=n.getBoundingClientRect(),c=document.createElement('canvas').getContext('2d');
-                      c.font='20px Menlo';return [r.left,r.top+r.height/2,n.id==='input'?c.measureText(n.value).width:r.width]}""")
-                    x,y,width=bounds
-                    page.mouse.move(x+.2,y)
-                    page.mouse.down()
-                    page.mouse.move(x+width+1,y,steps=9)
-                    page.mouse.up()
-                    result="ok"
+                elif action=="native-copy":
+                    result="ok" if page.evaluate("copies === 1") else "mismatch"
                 elif action=="selected":
                     match=page.locator("#"+surface).evaluate("""n => n.id==='input'
                       ? document.activeElement===n && n.selectionStart===0 && n.selectionEnd===n.value.length
+                      : n.id==='custom' ? document.activeElement===n && highlighted && getSelection().toString()===''
                       : getSelection().toString()===n.textContent""")
                     result="ok" if match else "mismatch"
                 (root/("source."+i)).write_text(result)
