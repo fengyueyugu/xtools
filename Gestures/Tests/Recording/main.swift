@@ -99,8 +99,17 @@ expect(!privacy.routeQuartz(.keyUp, event: pair.up, ownerPID: eventOwner) { true
 let otherTarget = ShortcutCaptureSession()
 pair.down.setIntegerValueField(.eventTargetUnixProcessID, value: Int64(eventOwner)+1)
 expect(!otherTarget.routeQuartz(.keyDown, event: pair.down, ownerPID: eventOwner) { true }.consumes, "specifically targeted background event passes")
-let disable = ShortcutCaptureSession()
-expect(disable.routeQuartz(.tapDisabledByTimeout, event: pair.down, ownerPID: eventOwner) { fatalError() }.ended, "system disable stops without reading key")
+// A true OS disable releases the Quartz filter, including a partially captured chord.
+// The user can continue in the same local recorder without accepting an unmatched key-up.
+for reason in [CGEventType.tapDisabledByTimeout, .tapDisabledByUserInput] {
+    let disable = ShortcutCaptureSession()
+    expect(disable.route(ctrlCmdA, isDown: true) == .consume, "button armed before tap loss")
+    let loss = disable.routeQuartz(reason, event: pair.down, ownerPID: eventOwner) { fatalError("no key read on disable") }
+    expect(!loss.ended && !loss.consumes, "system disable must end only the priority filter")
+    expect(disable.route(bareA, isDown: false) == .pass, "forget pending press when filter is dropped")
+    expect(disable.route(other, isDown: true) == .consume, "AppKit fallback accepts a fresh press")
+    expect(disable.route(other, isDown: false) == .recorded(other), "AppKit fallback completes normally")
+}
 let flagSession = ShortcutCaptureSession()
 expect(flagSession.routeQuartz(.flagsChanged, event: pair.down, ownerPID: eventOwner) { fatalError() } == .pass, "modifier events never intercepted")
 if !AXIsProcessTrusted() {

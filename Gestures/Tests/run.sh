@@ -44,3 +44,5 @@ build/check-gesture-bindings
 xcrun swiftc -swift-version 5 -warnings-as-errors Gestures/ShortcutChord.swift Gestures/ShortcutCaptureSession.swift \
   Screenshots/CaptureHotKey.swift Gestures/Tests/Recording/main.swift -o build/check-priority-recorder
 build/check-priority-recorder
+
+bash Gestures/Tests/ClickLifecycle/run.sh

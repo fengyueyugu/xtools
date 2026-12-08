@@ -7,16 +7,17 @@ import Carbon.HIToolbox
 final class ShortcutCaptureSession: @unchecked Sendable {
     enum Result: Equatable {
         case pass, consume, recorded(ShortcutChord), cancelled, interrupted(String)
+        case priorityUnavailable(String)
 
         var consumes: Bool {
             switch self {
             case .consume, .recorded, .cancelled: true
-            case .pass, .interrupted: false
+            case .pass, .interrupted, .priorityUnavailable: false
             }
         }
         var ended: Bool {
             switch self {
-            case .consume, .pass: false
+            case .consume, .pass, .priorityUnavailable: false
             case .recorded, .cancelled, .interrupted: true
             }
         }
@@ -45,10 +46,21 @@ final class ShortcutCaptureSession: @unchecked Sendable {
         }
     }
 
+    func losePriority(_ reason: String) -> Result {
+        lock.withLock {
+            guard !closed else { return .pass }
+            held = nil
+            return .priorityUnavailable(reason)
+        }
+    }
+
     func routeQuartz(_ type: CGEventType, event: CGEvent, ownerPID: pid_t,
                      eligible: () -> Bool) -> Result {
-        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            return interrupt("系统已中止优先录入，请重新录入或手动组合。")
+        if type == .tapDisabledByTimeout {
+            return losePriority("优先录入响应超时。可继续录入本地按键，或手动选择组合键。")
+        }
+        if type == .tapDisabledByUserInput {
+            return losePriority("系统已停用优先录入。可继续录入本地按键，或手动选择组合键。")
         }
         guard type == .keyDown || type == .keyUp else { return .pass }
         // Check privacy and the actual foreground application before looking at key data.
@@ -166,7 +178,11 @@ final class ShortcutCaptureTap: @unchecked Sendable {
         Thread.current.name = "XTools shortcut recorder"
         defer {
             // A failed/timed-out setup leaves the AppKit and Carbon fallback session intact.
-            if startup.close() { complete(session.interrupt("录入已结束，可重新录入或手动组合。")) }
+            if startup.close() {
+                let expired = ProcessInfo.processInfo.systemUptime >= session.deadline
+                complete(expired ? session.interrupt("录入已超时，可重新录入或手动组合。") :
+                    session.losePriority("优先录入已结束，可继续录入本地按键。"))
+            }
         }
         guard startup.isPreparing, !IsSecureEventInputEnabled(), AXIsProcessTrusted() else { return }
         let mask = (CGEventMask(1) << CGEventType.keyDown.rawValue) | (CGEventMask(1) << CGEventType.keyUp.rawValue)
@@ -186,16 +202,21 @@ final class ShortcutCaptureTap: @unchecked Sendable {
         }
     }
 
+    // A freshly created Quartz tap is already enabled. Explicitly disabling it queues a
+    // tapDisabledByUserInput event that can arrive after the readiness handoff.
+    static func attachNewPort(_ port: CFMachPort, to worker: CFRunLoop) -> CFRunLoopSource? {
+        guard let source = CFMachPortCreateRunLoopSource(nil, port, 0) else { return nil }
+        CFRunLoopAddSource(worker, source, .defaultMode)
+        return source
+    }
+
     private func run(_ port: CFMachPort) {
-        CGEvent.tapEnable(tap: port, enable: false)
         defer {
-            CGEvent.tapEnable(tap: port, enable: false)
             CFMachPortInvalidate(port)
             lock.withLock { loop = nil }
         }
-        guard startup.isPreparing, let source = CFMachPortCreateRunLoopSource(nil, port, 0) else { return }
         let worker = CFRunLoopGetCurrent()!
-        CFRunLoopAddSource(worker, source, .defaultMode)
+        guard startup.isPreparing, let source = Self.attachNewPort(port, to: worker) else { return }
         defer { CFRunLoopRemoveSource(worker, source, .defaultMode) }
         lock.withLock { loop = worker }
         CFRunLoopPerformBlock(worker, CFRunLoopMode.defaultMode.rawValue) { [self] in
@@ -203,9 +224,7 @@ final class ShortcutCaptureTap: @unchecked Sendable {
                   !IsSecureEventInputEnabled(), NSWorkspace.shared.frontmostApplication?.processIdentifier == ownerPID else {
                 CFRunLoopStop(CFRunLoopGetCurrent()); return
             }
-            CGEvent.tapEnable(tap: port, enable: true)
             if !CGEvent.tapIsEnabled(tap: port) || !startup.publishReady() {
-                CGEvent.tapEnable(tap: port, enable: false)
                 CFRunLoopStop(CFRunLoopGetCurrent())
             }
         }
@@ -226,7 +245,10 @@ final class ShortcutCaptureTap: @unchecked Sendable {
     }
 
     private func complete(_ decision: ShortcutCaptureSession.Result) {
-        guard decision.ended else { return }
+        switch decision {
+        case .priorityUnavailable: break
+        default: guard decision.ended else { return }
+        }
         stop()
         DispatchQueue.main.async { [finish] in finish(decision) }
     }

@@ -231,31 +231,79 @@ final class ChordRecorderButton: NSButton {
     private var session: ShortcutCaptureSession?
     private var priorityActive = false
     private var tap: ShortcutCaptureTap?
+    private var activationTask: Task<Void, Never>?
+    private var activationMonitor: Any?
     private var symbolicMode: UnsafeMutableRawPointer?
 
     override var acceptsFirstResponder: Bool { true }
-    override func resignFirstResponder() -> Bool { endRecording(); return super.resignFirstResponder() }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func resignFirstResponder() -> Bool {
+        if session != nil { endRecording() }
+        return super.resignFirstResponder()
+    }
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         if newWindow !== window { endRecording() }
         super.viewWillMove(toWindow: newWindow)
     }
 
-    private var hasFocus: Bool {
-        NSApp.isActive && window?.isKeyWindow == true && window?.firstResponder === self &&
+    private var windowIsForeground: Bool {
+        NSApp.isActive && window?.isKeyWindow == true &&
         NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier
     }
 
+    private var hasFocus: Bool { windowIsForeground && window?.firstResponder === self }
+
     @objc func startRecording() {
-        if session != nil { endRecording(); return }
-        guard let window, window.makeFirstResponder(self), hasFocus else {
-            onRecordingChange?(true)
+        if session != nil || activationTask != nil { endRecording(); return }
+        guard let window else { return }
+        if windowIsForeground { begin(in: window); return }
+
+        // The action of an activating mouse click can precede AppKit and Workspace
+        // agreeing on the foreground window. No keyboard tap is installed while waiting.
+        onRecordingChange?(true)
+        onHint?("正在等待录入窗口激活…")
+        activationMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] event in
+            self?.endRecording()
+            return event
+        }
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.4
+        activationTask = Task { @MainActor [weak self, weak window] in
+            guard let self, let window else { return }
+            while !Task.isCancelled && self.window === window && window.isVisible {
+                if self.windowIsForeground {
+                    self.clearActivationWait()
+                    self.begin(in: window, announced: true)
+                    return
+                }
+                if ProcessInfo.processInfo.systemUptime >= deadline { break }
+                do { try await Task.sleep(nanoseconds: 20_000_000) } catch { return }
+            }
+            guard !Task.isCancelled else { return }
+            self.endRecording()
+            self.onHint?("请先激活此窗口，再点击录入组合键。")
+        }
+        updateTitle()
+    }
+
+    private func clearActivationWait() {
+        activationTask?.cancel()
+        activationTask = nil
+        if let activationMonitor { NSEvent.removeMonitor(activationMonitor) }
+        activationMonitor = nil
+    }
+
+    private func begin(in window: NSWindow, announced: Bool = false) {
+        guard windowIsForeground, window.makeFirstResponder(self), hasFocus else {
+            if !announced { onRecordingChange?(true) }
             onRecordingChange?(false)
+            updateTitle()
             onHint?("请先激活此窗口，再点击录入组合键。")
             return
         }
         guard !IsSecureEventInputEnabled() else {
-            onRecordingChange?(true)
+            if !announced { onRecordingChange?(true) }
             onRecordingChange?(false)
+            updateTitle()
             onHint?("安全输入已启用，可手动选择组合键。"); return
         }
 
@@ -263,7 +311,7 @@ final class ChordRecorderButton: NSButton {
         Self.activeRecorder = self
         let capture = ShortcutCaptureSession()
         session = capture
-        onRecordingChange?(true)
+        if !announced { onRecordingChange?(true) }
         let priority = ShortcutCaptureTap(session: capture) { [weak self, weak capture] decision in
             guard let capture else { return }
             self?.apply(decision, from: capture)
@@ -337,7 +385,15 @@ final class ChordRecorderButton: NSButton {
     }
 
     private func apply(_ decision: ShortcutCaptureSession.Result, from capture: ShortcutCaptureSession) {
-        guard session === capture, decision.ended else { return }
+        guard session === capture else { return }
+        if case .priorityUnavailable(let message) = decision {
+            guard hasFocus, !IsSecureEventInputEnabled() else { endRecording(); return }
+            releasePriority()
+            updateTitle()
+            onHint?(message)
+            return
+        }
+        guard decision.ended else { return }
         if case .recorded(let chord) = decision, hasFocus && !IsSecureEventInputEnabled() {
             value = chord
             onRecord?(chord)
@@ -346,16 +402,26 @@ final class ChordRecorderButton: NSButton {
         if case .interrupted(let message) = decision { onHint?(message) }
     }
 
-    func endRecording() {
-        guard let session else { return }
-        session.stop()
-        self.session = nil
+    private func releasePriority() {
         if let symbolicMode { PopSymbolicHotKeyMode(symbolicMode) }
         symbolicMode = nil
-        if Self.activeRecorder === self { Self.activeRecorder = nil }
         tap?.stop()
         tap = nil
         priorityActive = false
+    }
+
+    func endRecording() {
+        if activationTask != nil {
+            clearActivationWait()
+            updateTitle()
+            onHint?(nil)
+            onRecordingChange?(false)
+        }
+        guard let session else { return }
+        session.stop()
+        self.session = nil
+        releasePriority()
+        if Self.activeRecorder === self { Self.activeRecorder = nil }
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
@@ -368,7 +434,13 @@ final class ChordRecorderButton: NSButton {
     }
 
     func updateTitle() {
-        title = session == nil ? (value?.displayName ?? "录入组合键") : (priorityActive ? "优先录入中…" : "本地录入中…")
+        let label: String
+        if activationTask != nil { label = "正在激活…" }
+        else if session != nil { label = priorityActive ? "优先录入中…" : "本地录入中…" }
+        else { label = value?.displayName ?? "录入组合键" }
+        if title != label { title = label }
+        bezelColor = session == nil ? nil : .controlAccentColor
+        setAccessibilityValue(label)
         toolTip = session == nil ? "点击后按下并松开快捷键" : "按 Esc 取消，12 秒后自动结束"
     }
 }
