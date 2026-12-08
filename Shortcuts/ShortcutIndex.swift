@@ -2,7 +2,7 @@ import AppKit
 import Carbon
 
 enum ShortcutScope: String, CaseIterable {
-    case system = "系统全局", globalPreference = "应用全局配置", app = "前台应用", text = "文本编辑", gestureOutput = "手势输出"
+    case system = "系统全局", globalPreference = "应用全局配置", app = "前台应用", services = "服务与快速操作", vendorDefault = "产品与历史参考", declaration = "应用内置声明", text = "文本编辑", gestureOutput = "手势输出"
     var global: Bool { self == .system || self == .globalPreference }
 }
 
@@ -21,6 +21,11 @@ struct ShortcutReport {
     var appNames: [String: String] = [:]
     var sources: [String: Set<String>] = [:]
     var unavailable: [String: String] = [:]
+    var referenceSources: [String:Set<String>] = [:]
+    var appKinds: [String:String] = [:]
+    var duplicateCopies = 0
+    var excludedBundles = 0
+    var deep = false
     var runningIDs: Set<String> = []
     var trusted = false
     var staticCount = 0
@@ -116,7 +121,10 @@ enum ShortcutResource {
     static func preference(_ key: String, domain: String) -> Any? {
         CFPreferencesCopyValue(key as CFString, domain as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
     }
-    private static let common = ["Close":"关闭","Close All":"全部关闭","Close Other Tabs":"关闭其他标签页",
+    private static let common = ["Line Start":"移到行首","Line End":"移到行尾",
+            "Move Cursor to Logical Line Start":"移到逻辑行首","Move Cursor to Logical Line End":"移到逻辑行尾",
+            "markdown.editor.cursorLogicalLineStart":"移到 Markdown 逻辑行首","markdown.editor.cursorLogicalLineEnd":"移到 Markdown 逻辑行尾",
+            "Close":"关闭","Close All":"全部关闭","Close Other Tabs":"关闭其他标签页",
             "File":"文件","Edit":"编辑","View":"显示","Window":"窗口","Tab":"标签页","Format":"格式",
             "Tools":"工具","Bookmarks":"书签","History":"历史记录","Go":"前往","Find Next":"查找下一个",
             "Find Previous":"查找上一个","New":"新建","Open…":"打开…","Save As…":"另存为…",

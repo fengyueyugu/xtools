@@ -41,6 +41,38 @@ struct ShortcutChord: Hashable, Codable {
         return (down, up)
     }
 
+    /// Parses common written and symbolic combinations in the current key layout.
+    static func parse(_ input: String) -> ShortcutChord? {
+        var words = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        for (symbol, token) in [("⌃","control"),("⌥","option"),("⇧","shift"),("⌘","command")] {
+            words = words.replacingOccurrences(of: symbol, with: " " + token + " ")
+        }
+        let parts = words.lowercased().split { $0 == "+" || $0.isWhitespace }.map(String.init)
+        guard let last = parts.last else { return nil }
+        var flags: NSEvent.ModifierFlags = []
+        for word in parts.dropLast() {
+            let flag: NSEvent.ModifierFlags
+            switch word {
+            case "cmd", "command": flag = .command
+            case "ctrl", "control": flag = .control
+            case "opt", "option", "alt": flag = .option
+            case "shift": flag = .shift
+            default: return nil
+            }
+            guard !flags.contains(flag) else { return nil }
+            flags.insert(flag)
+        }
+        let special: [String: UInt16] = ["return":36,"enter":36,"tab":48,"space":49,"spacebar":49,
+            "delete":51,"backspace":51,"esc":53,"escape":53,"forwarddelete":117,
+            "pageup":116,"pagedown":121,"left":123,"right":124,"down":125,"up":126]
+        if let code = special[last] { return ShortcutChord(keyCode: code, modifiers: flags) }
+        for code in UInt16(0)...126 {
+            let candidate = ShortcutChord(keyCode: code, modifiers: flags)
+            if candidate.isUsable && candidate.keyName.lowercased() == last { return candidate }
+        }
+        return nil
+    }
+
     fileprivate var keyName: String {
         let named: [UInt16: String] = [
             36:"↩", 48:"⇥", 49:"空格", 51:"⌫", 53:"Esc", 64:"F17", 65:"数字键盘 .", 67:"数字键盘 *",
@@ -69,20 +101,39 @@ struct ShortcutChord: Hashable, Codable {
 
 struct ShortcutRecorder: View {
     @Binding var chord: ShortcutChord?
+    var onRecordingChange: (Bool) -> Void = { _ in }
+    @State private var manualSeed: ShortcutChord?
     @State private var composing = false
+    @State private var recordingHint: String?
+
+    /// The Carbon handler runs on the application event target's main thread.
+    nonisolated static func handleRegisteredHotKey(_ chord: ShortcutChord, isDown: Bool, timestamp: TimeInterval) -> Bool {
+        guard Thread.isMainThread else { return false }
+        return MainActor.assumeIsolated {
+            ChordRecorderButton.activeRecorder?.handleRegistered(chord, isDown: isDown, timestamp: timestamp) ?? false
+        }
+    }
 
     var body: some View {
-        HStack(spacing: 5) {
-            ShortcutInput(chord: $chord).frame(minWidth: 100, idealWidth: 145, maxHeight: 28)
-            Button { composing.toggle() } label: { Image(systemName: "slider.horizontal.3") }
-                .accessibilityLabel("手动选择组合键")
-                .help("手动选择组合键，包括由系统保留的快捷键")
-                .popover(isPresented: $composing) {
-                    ChordComposer(initial: chord) { value in
-                        chord = value
-                        composing = false
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
+                ShortcutInput(chord: $chord, hint: $recordingHint, onRecordingChange: onRecordingChange).frame(minWidth: 100, idealWidth: 145, maxHeight: 28)
+                Button {
+                    recordingHint = nil
+                    if !composing { manualSeed = chord; onRecordingChange(true) }
+                    composing.toggle()
+                } label: { Image(systemName: "slider.horizontal.3") }
+                    .accessibilityLabel("手动选择组合键")
+                    .help("手动选择组合键，包括由系统保留的快捷键")
+                    .popover(isPresented: $composing) {
+                        ChordComposer(initial: manualSeed) { value in
+                            chord = value
+                            composing = false
+                        }
                     }
-                }
+                    .onChange(of: composing) { _, open in if !open { onRecordingChange(false) } }
+            }
+            if let recordingHint { Text(recordingHint).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
         }
     }
 }
@@ -90,6 +141,7 @@ struct ShortcutRecorder: View {
 private struct ChordComposer: View {
     @State private var key: UInt16
     @State private var modifiers: NSEvent.ModifierFlags
+    @State private var text = ""
     let save: (ShortcutChord) -> Void
 
     init(initial: ShortcutChord?, save: @escaping (ShortcutChord) -> Void) {
@@ -110,27 +162,37 @@ private struct ChordComposer: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("选择组合键").font(.headline)
-            ForEach(Self.modifiersList, id: \.0) { name, flag in
-                Toggle(name, isOn: Binding(get: { modifiers.contains(flag) }, set: { enabled in
-                    if enabled { modifiers.insert(flag) } else { modifiers.remove(flag) }
-                }))
-            }
-            Picker("按键", selection: $key) {
-                ForEach(Self.choices, id: \.self) { code in
-                    Text(ShortcutChord(keyCode: code, modifiers: []).keyName).tag(code)
+            TextField("例如 Ctrl+Cmd+A", text: $text).textFieldStyle(.roundedBorder)
+            if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let parsed = ShortcutChord.parse(text)
+                Button(parsed.map { "使用 " + $0.displayName } ?? "请输入一个有效组合键") {
+                    if let parsed { save(parsed) }
+                }.disabled(parsed == nil).keyboardShortcut(.defaultAction)
+            } else {
+                ForEach(Self.modifiersList, id: \.0) { name, flag in
+                    Toggle(name, isOn: Binding(get: { modifiers.contains(flag) }, set: { enabled in
+                        if enabled { modifiers.insert(flag) } else { modifiers.remove(flag) }
+                    }))
                 }
+                Picker("按键", selection: $key) {
+                    ForEach(Self.choices, id: \.self) { code in
+                        Text(ShortcutChord(keyCode: code, modifiers: []).keyName).tag(code)
+                    }
+                }
+                Button("使用 " + ShortcutChord(keyCode: key, modifiers: modifiers).displayName) {
+                    save(ShortcutChord(keyCode: key, modifiers: modifiers))
+                }
+                .keyboardShortcut(.defaultAction)
             }
-            Button("使用 " + ShortcutChord(keyCode: key, modifiers: modifiers).displayName) {
-                save(ShortcutChord(keyCode: key, modifiers: modifiers))
-            }
-            .keyboardShortcut(.defaultAction)
-        }.padding(16).frame(width: 210)
+        }.padding(16).frame(width: 235)
     }
 }
 
 /// A local monitor is present only while this control is actively recording in its key window.
 private struct ShortcutInput: NSViewRepresentable {
     @Binding var chord: ShortcutChord?
+    @Binding var hint: String?
+    let onRecordingChange: (Bool) -> Void
 
     func makeNSView(context: Context) -> ChordRecorderButton {
         let button = ChordRecorderButton(frame: .zero)
@@ -145,17 +207,31 @@ private struct ShortcutInput: NSViewRepresentable {
     func updateNSView(_ button: ChordRecorderButton, context: Context) {
         button.value = chord
         button.onRecord = { chord = $0 }
+        button.onRecordingChange = onRecordingChange
+        button.onHint = { hint = $0 }
         button.updateTitle()
     }
 
-    static func dismantleNSView(_ button: ChordRecorderButton, coordinator: Void) { button.endRecording() }
+    static func dismantleNSView(_ button: ChordRecorderButton, coordinator: Void) {
+        button.onHint = nil
+        button.onRecordingChange = nil
+        button.endRecording()
+    }
 }
 
 final class ChordRecorderButton: NSButton {
+    fileprivate static weak var activeRecorder: ChordRecorderButton?
     var value: ShortcutChord?
+    var onRecordingChange: ((Bool) -> Void)?
     var onRecord: ((ShortcutChord) -> Void)?
+    var onHint: ((String?) -> Void)?
     private var monitor: Any?
-    private var resignObserver: NSObjectProtocol?
+    private var observers: [NSObjectProtocol] = []
+    private var timeout: DispatchWorkItem?
+    private var session: ShortcutCaptureSession?
+    private var priorityActive = false
+    private var tap: ShortcutCaptureTap?
+    private var symbolicMode: UnsafeMutableRawPointer?
 
     override var acceptsFirstResponder: Bool { true }
     override func resignFirstResponder() -> Bool { endRecording(); return super.resignFirstResponder() }
@@ -164,60 +240,135 @@ final class ChordRecorderButton: NSButton {
         super.viewWillMove(toWindow: newWindow)
     }
 
+    private var hasFocus: Bool {
+        NSApp.isActive && window?.isKeyWindow == true && window?.firstResponder === self &&
+        NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier
+    }
+
     @objc func startRecording() {
-        if monitor != nil { endRecording(); return }
-        guard let window, window.makeFirstResponder(self) else { return }
-        resignObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification,
-            object: window, queue: .main) { [weak self] _ in self?.endRecording() }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown]) { [weak self] event in
+        if session != nil { endRecording(); return }
+        guard let window, window.makeFirstResponder(self), hasFocus else {
+            onRecordingChange?(true)
+            onRecordingChange?(false)
+            onHint?("请先激活此窗口，再点击录入组合键。")
+            return
+        }
+        guard !IsSecureEventInputEnabled() else {
+            onRecordingChange?(true)
+            onRecordingChange?(false)
+            onHint?("安全输入已启用，可手动选择组合键。"); return
+        }
+
+        Self.activeRecorder?.endRecording()
+        Self.activeRecorder = self
+        let capture = ShortcutCaptureSession()
+        session = capture
+        onRecordingChange?(true)
+        let priority = ShortcutCaptureTap(session: capture) { [weak self, weak capture] decision in
+            guard let capture else { return }
+            self?.apply(decision, from: capture)
+        }
+        tap = priority
+        priorityActive = priority.start()
+        if priorityActive && AXIsProcessTrusted() && hasFocus && !IsSecureEventInputEnabled() {
+            // This stack affects system symbolic shortcuts only, while our app is frontmost.
+            // A token alone does not establish that the system granted the request.
+            symbolicMode = PushSymbolicHotKeyMode(OptionBits(kHIHotKeyModeAllDisabledExceptUniversalAccess))
+        }
+        let center = NotificationCenter.default
+        for (notification, sender) in [
+            (NSWindow.didResignKeyNotification, window as AnyObject),
+            (NSWindow.willCloseNotification, window as AnyObject),
+            (NSApplication.didResignActiveNotification, NSApp as AnyObject)
+        ] {
+            observers.append(center.addObserver(forName: notification, object: sender, queue: .main) { [weak self] _ in self?.endRecording() })
+        }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .leftMouseDown, .rightMouseDown]) { [weak self] event in
             guard let self else { return event }
-            guard let window = self.window, window.isKeyWindow, window.firstResponder === self else {
-                self.endRecording(); return event
-            }
-            if event.type != .keyDown {
-                if event.window !== window || !self.bounds.contains(self.convert(event.locationInWindow, from: nil)) {
+            if event.type == .leftMouseDown || event.type == .rightMouseDown {
+                if event.window !== self.window || !self.bounds.contains(self.convert(event.locationInWindow, from: nil)) {
                     self.endRecording()
                 }
                 return event
             }
             return self.capture(event) ? nil : event
         }
+        let expiration = DispatchWorkItem { [weak self, weak capture] in
+            guard let self, let capture, self.session === capture else { return }
+            self.endRecording()
+            self.onHint?("录入已超时，可重新录入或手动组合。")
+        }
+        timeout = expiration
+        DispatchQueue.main.asyncAfter(deadline: .now() + ShortcutCaptureSession.duration, execute: expiration)
         updateTitle()
+        onHint?(priorityActive ? "按下并松开组合键。系统优先处理的按键可手动输入。" :
+            "优先录入未获授权或不可用。其他应用的全局热键可能执行，请用右侧手动输入。")
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         capture(event) || super.performKeyEquivalent(with: event)
     }
-
     override func keyDown(with event: NSEvent) {
         if !capture(event) { super.keyDown(with: event) }
     }
+    override func keyUp(with event: NSEvent) {
+        if !capture(event) { super.keyUp(with: event) }
+    }
 
-    private func capture(_ event: NSEvent) -> Bool {
-        guard monitor != nil, event.type == .keyDown, let window, window.isKeyWindow,
-              window.firstResponder === self else { return false }
-        if event.isARepeat { return true }
-        let input = ShortcutChord(keyCode: event.keyCode, modifiers: event.modifierFlags)
-        if input.keyCode == 53 && input.modifiers.isEmpty { endRecording(); return true }
-        if input.isUsable {
-            endRecording()
-            value = input
-            updateTitle()
-            onRecord?(input)
-        }
+    fileprivate func handleRegistered(_ chord: ShortcutChord, isDown: Bool, timestamp: TimeInterval) -> Bool {
+        guard let session, eligible() else { return false }
+        let decision = session.route(chord, isDown: isDown, inputTime: timestamp)
+        apply(decision, from: session)
+        return decision.consumes
+    }
+
+    private func eligible() -> Bool {
+        guard hasFocus, !IsSecureEventInputEnabled() else { endRecording(); return false }
         return true
     }
 
+    private func capture(_ event: NSEvent) -> Bool {
+        guard let session, event.type == .keyDown || event.type == .keyUp, eligible() else { return false }
+        let chord = ShortcutChord(keyCode: event.keyCode, modifiers: event.modifierFlags)
+        let down = event.type == .keyDown
+        let decision = session.route(chord, isDown: down, repeating: down && event.isARepeat, inputTime: event.timestamp)
+        apply(decision, from: session)
+        return decision.consumes
+    }
+
+    private func apply(_ decision: ShortcutCaptureSession.Result, from capture: ShortcutCaptureSession) {
+        guard session === capture, decision.ended else { return }
+        if case .recorded(let chord) = decision, hasFocus && !IsSecureEventInputEnabled() {
+            value = chord
+            onRecord?(chord)
+        }
+        endRecording()
+        if case .interrupted(let message) = decision { onHint?(message) }
+    }
+
     func endRecording() {
+        guard let session else { return }
+        session.stop()
+        self.session = nil
+        if let symbolicMode { PopSymbolicHotKeyMode(symbolicMode) }
+        symbolicMode = nil
+        if Self.activeRecorder === self { Self.activeRecorder = nil }
+        tap?.stop()
+        tap = nil
+        priorityActive = false
         if let monitor { NSEvent.removeMonitor(monitor) }
-        if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
         monitor = nil
-        resignObserver = nil
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        observers.removeAll()
+        timeout?.cancel()
+        timeout = nil
         updateTitle()
+        onHint?(nil)
+        onRecordingChange?(false)
     }
 
     func updateTitle() {
-        title = monitor == nil ? (value?.displayName ?? "录入组合键") : "请按组合键…"
-        toolTip = monitor == nil ? "点击后按下快捷键" : "按 Esc 取消录入"
+        title = session == nil ? (value?.displayName ?? "录入组合键") : (priorityActive ? "优先录入中…" : "本地录入中…")
+        toolTip = session == nil ? "点击后按下并松开快捷键" : "按 Esc 取消，12 秒后自动结束"
     }
 }

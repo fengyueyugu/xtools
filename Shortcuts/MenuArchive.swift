@@ -44,8 +44,45 @@ enum MenuArchive {
     private struct Object { let cls: Int; let range: Range<Int> }
 
     static func read(_ data: Data, chinese: [String: String]) -> [ArchivedMenuShortcut]? {
-        guard data.count <= 8_388_608, data.starts(with: "NIBArchive".utf8) else { return nil }
-        return try? decode(data, chinese: chinese)
+        guard data.count <= 8_388_608 else { return nil }
+        if data.starts(with: "NIBArchive".utf8) { return try? decode(data, chinese: chinese) }
+        if data.starts(with: "bplist00".utf8) { return readKeyedPropertyList(data, chinese: chinese) }
+        return nil
+    }
+
+    // Convert the property-list representation of UID references without unarchiving any classes.
+    private static func readKeyedPropertyList(_ data: Data, chinese: [String:String]) -> [ArchivedMenuShortcut]? {
+        guard let root = try? PropertyListSerialization.propertyList(from:data,options:[],format:nil) as? [String:Any],
+              root["$archiver"] as? String == "NSKeyedArchiver", let list = root["$objects"] as? [Any],
+              list.count < 100_000,
+              let xml = try? PropertyListSerialization.data(fromPropertyList:list,format:.xml,options:0),
+              xml.count <= 24_000_000 else { return nil }
+        // Foundation reconstitutes CF$UID dictionaries as opaque UID objects even from XML.
+        let refs = String(decoding:xml,as:UTF8.self).replacingOccurrences(of:"<key>CF$UID</key>",with:"<key>XToolsArchiveRef</key>")
+        guard let objects = try? PropertyListSerialization.propertyList(from:Data(refs.utf8),options:[],format:nil) as? [Any] else { return nil }
+        func ref(_ object: Any?) -> Any? {
+            guard let id = (object as? [String:Any])?["XToolsArchiveRef"] as? Int, objects.indices.contains(id) else { return nil }
+            return objects[id]
+        }
+        func text(_ value: Any?) -> String? {
+            if let value = ref(value) as? String, value != "$null" { return value }
+            if let dict = ref(value) as? [String:Any] {
+                if let key = ref(dict["NSKey"]) as? String, let label = chinese[key] { return label }
+                return (dict["NSString"] ?? ref(dict["NSDev"])) as? String
+            }
+            return nil
+        }
+        var result: [ArchivedMenuShortcut] = []
+        for case let item as [String:Any] in objects {
+            guard let cls = ref(item["$class"]) as? [String:Any],
+                  let hierarchy = cls["$classes"] as? [String],
+                  hierarchy.contains("NSMenuItem") || hierarchy.contains("NSClassSwapper"),
+                  let key = text(item["NSKeyEquiv"]), key.count == 1,
+                  let title = text(item["NSTitle"]), !title.isEmpty else { continue }
+            let parent = (ref(item["NSMenu"]) as? [String:Any]).flatMap { text($0["NSTitle"]) }
+            result.append(.init(title:title,originalTitle:title,parentTitle:parent,key:key,flags:(item["NSKeyEquivModMask"] as? NSNumber)?.uintValue ?? 0))
+        }
+        return result
     }
 
     private static func decode(_ data: Data, chinese: [String: String]) throws -> [ArchivedMenuShortcut] {

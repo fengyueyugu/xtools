@@ -13,7 +13,7 @@ xcrun swiftc -swift-version 5 -warnings-as-errors Finder/Shared/*.swift Finder/T
 build/check-finder
 bash Gestures/Tests/run.sh
 bash Selection/Tests/run.sh
-xcrun swiftc -swift-version 5 -warnings-as-errors Gestures/ShortcutChord.swift Screenshots/*.swift Screenshots/Tests/main.swift -o build/check-capture
+xcrun swiftc -swift-version 5 -warnings-as-errors Gestures/ShortcutChord.swift Gestures/ShortcutCaptureSession.swift Screenshots/*.swift Screenshots/Tests/main.swift -o build/check-capture
 build/check-capture
 bash Scripts/test-version.sh
 bash Shortcuts/Tests/run.sh

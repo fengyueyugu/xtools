@@ -139,7 +139,7 @@ struct ControlCenter: View {
                 VStack(alignment: .leading, spacing: 6) {
                     keyButton(["⌃", "A"], 0, .control)
                     keyButton(["⌘", "W"], 13, .command)
-                    keyButton(["⇧", "⌘", "4"], 21, [.shift,.command])
+                    keyButton(["⌃", "⌘", "A"], 0, [.control,.command])
                 }
             }.padding(21).foregroundStyle(.white)
                 .background(Color(red: 0.105, green: 0.169, blue: 0.18), in: RoundedRectangle(cornerRadius: 15))
@@ -194,7 +194,7 @@ struct ControlCenter: View {
                 LabeledContent(item.0, value: item.1)
             }
         case .selection: SelectionSettingsView(); permission
-        case .screenshots: ScreenshotSettingsView(tool: model.screenshots)
+        case .screenshots: ScreenshotSettingsView(tool: model.screenshots, inspect: model.query)
         case .fans: FanControlView()
         case .shortcuts: EmptyView()
         }

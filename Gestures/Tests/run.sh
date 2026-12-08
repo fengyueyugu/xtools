@@ -37,6 +37,10 @@ PY
 xcrun swiftc -swift-version 5 -warnings-as-errors Gestures/GestureContext.swift Gestures/Tests/Focus/main.swift -o build/check-gesture-focus
 build/check-gesture-focus
 
-xcrun swiftc -swift-version 5 -warnings-as-errors Gestures/ShortcutChord.swift Gestures/GestureBindings.swift \
+xcrun swiftc -swift-version 5 -warnings-as-errors Gestures/ShortcutChord.swift Gestures/ShortcutCaptureSession.swift Gestures/GestureBindings.swift \
   Gestures/Tests/Bindings/main.swift -o build/check-gesture-bindings
 build/check-gesture-bindings
+
+xcrun swiftc -swift-version 5 -warnings-as-errors Gestures/ShortcutChord.swift Gestures/ShortcutCaptureSession.swift \
+  Screenshots/CaptureHotKey.swift Gestures/Tests/Recording/main.swift -o build/check-priority-recorder
+build/check-priority-recorder

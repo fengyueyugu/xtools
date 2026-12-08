@@ -63,6 +63,7 @@ enum CaptureOutput {
 
     @Published private(set) var hotKey: ShortcutChord?
     @Published private(set) var hotKeyError = ""
+    @Published private(set) var rejectedShortcut: ShortcutChord?
     @Published private(set) var hotKeyIsActive = false
     private let hotKeyRegistration = CaptureHotKey()
     private let prefs: UserDefaults
@@ -90,15 +91,16 @@ enum CaptureOutput {
     }
 
     func setHotKey(_ chord: ShortcutChord?) {
-        if let chord, chord == hotKey && hotKeyIsActive { hotKeyError = ""; return }
+        if let chord, chord == hotKey && hotKeyIsActive { hotKeyError = ""; rejectedShortcut = nil; return }
         do {
             try hotKeyRegistration.replace(with: chord)
             hotKey = chord
             hotKeyIsActive = chord != nil
             hotKeyError = ""
+            rejectedShortcut = nil
             if let chord { prefs.set(try JSONEncoder().encode(chord), forKey: "capture.shortcut") }
             else { prefs.removeObject(forKey: "capture.shortcut") }
-        } catch { hotKeyError = error.localizedDescription }
+        } catch { hotKeyError = error.localizedDescription; rejectedShortcut = chord }
     }
 
     func chooseFolder() {
@@ -166,6 +168,7 @@ enum CaptureOutput {
 
 struct ScreenshotSettingsView: View {
     @ObservedObject var tool: ScreenshotTool
+    var inspect: ((ShortcutChord?) -> Void)? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             Picker("截取范围", selection: $tool.mode) {
@@ -208,7 +211,14 @@ struct ScreenshotSettingsView: View {
                 if let chord = tool.hotKey, !tool.hotKeyIsActive { Button("重试") { tool.setHotKey(chord) } }
                 if tool.hotKey != nil { Button("清除") { tool.setHotKey(nil) } }
             }
-            if !tool.hotKeyError.isEmpty { Text(tool.hotKeyError).font(.callout).foregroundStyle(.secondary) }
+            if !tool.hotKeyError.isEmpty {
+                HStack {
+                    Text(tool.hotKeyError).font(.callout).foregroundStyle(.secondary)
+                    if let rejected = tool.rejectedShortcut, let inspect {
+                        Button("查询 " + rejected.displayName) { inspect(rejected) }
+                    }
+                }
+            }
             Toggle("播放截图声音", isOn: $tool.sound)
             if tool.mode == .window { Toggle("保留窗口阴影", isOn: $tool.shadow) }
             if tool.mode == .display { Toggle("包含鼠标指针", isOn: $tool.cursor) }

@@ -7,19 +7,29 @@ final class CaptureHotKey {
     private var sequence: UInt32 = 0
     private var registration: EventHotKeyRef?
     private var handler: EventHandlerRef?
+    private var registeredChord: ShortcutChord?
+    private let routeRecording: (ShortcutChord, Bool, TimeInterval) -> Bool
     var pressed: (() -> Void)?
 
+    init(routeRecording: @escaping (ShortcutChord, Bool, TimeInterval) -> Bool = { ShortcutRecorder.handleRegisteredHotKey($0, isDown: $1, timestamp: $2) }) {
+        self.routeRecording = routeRecording
+    }
+
     func replace(with chord: ShortcutChord?) throws {
+        if chord == registeredChord { return }
         guard let chord else {
             if let registration { UnregisterEventHotKey(registration) }
             registration = nil
+            registeredChord = nil
             return
         }
         guard chord.isUsable, !chord.modifiers.intersection([.control, .option, .command]).isEmpty else {
             throw NSError(domain: "XTools.Capture", code: 1, userInfo: [NSLocalizedDescriptionKey: "全局截图键需要包含 Control、Option 或 Command。"])
         }
         if handler == nil {
-            var type = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+            var types = [UInt32(kEventHotKeyPressed), UInt32(kEventHotKeyReleased)].map {
+                EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: $0)
+            }
             let status = InstallEventHandler(GetApplicationEventTarget(), { _, event, context in
                 guard let context, let event else { return OSStatus(eventNotHandledErr) }
                 let listener = Unmanaged<CaptureHotKey>.fromOpaque(context).takeUnretainedValue()
@@ -28,9 +38,12 @@ final class CaptureHotKey {
                                               nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
                 guard error == noErr, listener.registration != nil, id.signature == listener.signature,
                       id.id == listener.sequence else { return OSStatus(eventNotHandledErr) }
-                listener.pressed?()
+                guard let active = listener.registeredChord else { return OSStatus(eventNotHandledErr) }
+                let down = GetEventKind(event) == UInt32(kEventHotKeyPressed)
+                let consumed = listener.routeRecording(active, down, GetEventTime(event))
+                if down && !consumed { listener.pressed?() }
                 return noErr
-            }, 1, &type, Unmanaged.passUnretained(self).toOpaque(), &handler)
+            }, types.count, &types, Unmanaged.passUnretained(self).toOpaque(), &handler)
             guard status == noErr else { throw registrationError(status) }
         }
         var flags: UInt32 = 0
@@ -45,6 +58,7 @@ final class CaptureHotKey {
         if let registration { UnregisterEventHotKey(registration) }
         sequence = next
         registration = key
+        registeredChord = chord
     }
 
     private func registrationError(_ status: OSStatus) -> NSError {

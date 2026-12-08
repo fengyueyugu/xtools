@@ -17,7 +17,7 @@ struct ShortcutInstalledApp {
 }
 
 enum AppShortcutScan {
-    static func inventory(running: [ShortcutRunningApp]) -> [ShortcutInstalledApp] {
+    static func inventory(running: [ShortcutRunningApp], report: inout ShortcutReport) -> [ShortcutInstalledApp] {
         let fm = FileManager.default
         let roots = ["/Applications", "/System/Applications", NSHomeDirectory() + "/Applications",
                      "/System/Library/CoreServices/Applications"]
@@ -30,6 +30,7 @@ enum AppShortcutScan {
                 if url.pathExtension.lowercased() == "app" { candidates.append(url); files.skipDescendants() }
             }
         }
+        candidates += ShortcutScanLocations.additionalApps()
         // Include applications installed outside standard roots if the volume is indexed by Spotlight.
         if !Task.isCancelled, let query = MDQueryCreate(nil, "kMDItemContentType == 'com.apple.application-bundle'" as CFString, nil, nil),
            MDQueryExecute(query, CFOptionFlags(kMDQuerySynchronous.rawValue)) {
@@ -42,12 +43,30 @@ enum AppShortcutScan {
                 }
             }
         }
-        var seen = Set<String>(), apps: [ShortcutInstalledApp] = []
+        let runningIDs = Set(running.map(\.id))
+        var seen = Set<String>(), seenPath = Set<String>(), apps: [ShortcutInstalledApp] = []
         for url in candidates {
             if Task.isCancelled { break }
-            guard let info = ShortcutResource.plist(url.appendingPathComponent("Contents/Info.plist")) as? [String:Any],
+            let resolved = url.resolvingSymlinksInPath().standardizedFileURL
+            guard seenPath.insert(resolved.path).inserted else { continue }
+            guard !resolved.path.contains("/Contents/"), !resolved.path.contains("/.Trash/"),
+                  let info = ShortcutResource.plist(url.appendingPathComponent("Contents/Info.plist")) as? [String:Any],
                   let bundleID = info["CFBundleIdentifier"] as? String, !bundleID.isEmpty,
-                  info["LSBackgroundOnly"] as? Bool != true, seen.insert(bundleID).inserted else { continue }
+                  info["LSBackgroundOnly"] as? Bool != true,
+                  (info["CFBundlePackageType"] as? String == "APPL" || info["CFBundlePackageType"] == nil ||
+                   roots.contains(where: { resolved.path.hasPrefix($0+"/") }) || runningIDs.contains(bundleID) || bundleID == "com.apple.finder"),
+                  let exe = info["CFBundleExecutable"] as? String, exe == (exe as NSString).lastPathComponent,
+                  fm.isExecutableFile(atPath:url.appendingPathComponent("Contents/MacOS/"+exe).path) else {
+                report.excludedBundles += 1; continue
+            }
+            guard seen.insert(bundleID).inserted else { report.duplicateCopies += 1; continue }
+            if roots.contains(where: { resolved.path.hasPrefix($0+"/") }) {
+                report.appKinds[bundleID] = "应用目录"
+            } else if resolved.path.hasPrefix("/System/Library/") { report.appKinds[bundleID] = "系统组件" }
+            else if resolved.path.hasPrefix("/Library/Developer/") || resolved.path.contains("/DerivedData/") ||
+                        resolved.path.contains("/build/") || resolved.path.contains("/Build/") {
+                report.appKinds[bundleID] = "开发或构建目录"
+            } else { report.appKinds[bundleID] = "其他位置" }
             let name = fm.displayName(atPath: url.path)
             let display = name.hasSuffix(".app") ? String(name.dropLast(4)) : name
             apps.append(ShortcutInstalledApp(id:bundleID,name:display,url:url,info:info))
@@ -56,47 +75,65 @@ enum AppShortcutScan {
     }
 
     static func archivedMenus(for app: ShortcutInstalledApp) -> [ArchivedMenuShortcut] {
-        let base = app.url.appendingPathComponent("Contents/Resources")
-        var stems: [String] = [], roots = [base]
-        for key in ["NSMainNibFile","NSMainStoryboardFile"] {
-            if let stem = app.info[key] as? String, !stem.isEmpty,
-               !stem.contains("/"), stem != ".." { stems.append((stem as NSString).deletingPathExtension) }
-        }
-        for loc in ["Base", "zh-Hans", "zh_CN", "en", "English"] {
-            roots.append(base.appendingPathComponent(loc + ".lproj"))
-        }
-        let names = Set(stems + ["MainMenu"])
-        var files: [URL] = []
-        for stem in names {
-            for root in roots {
-                let menu = root.appendingPathComponent(stem + ".nib")
-                if FileManager.default.fileExists(atPath: menu.path) {
-                    files.append(menu)
-                    break
+        let primary = app.url.appendingPathComponent("Contents/Resources")
+        let fm = FileManager.default
+        let executable = app.info["CFBundleExecutable"] as? String ?? ""
+        let frameworks = app.url.appendingPathComponent("Contents/Frameworks")
+        let brandedRoots = ((try? fm.contentsOfDirectory(at:frameworks,includingPropertiesForKeys:nil)) ?? [])
+            .filter { !executable.isEmpty && $0.pathExtension == "framework" &&
+                $0.deletingPathExtension().lastPathComponent.lowercased().hasPrefix(executable.lowercased()) }
+            .map { $0.appendingPathComponent("Resources") }
+        var all: [ArchivedMenuShortcut] = []
+        for base in [primary] + brandedRoots {
+            if Task.isCancelled { break }
+            let localeRoots = ["zh-Hans","zh_CN","zh-Hans-CN","Chinese","zh_TW","Base","en","English"]
+                .map { base.appendingPathComponent($0 + ".lproj") } + [base]
+            var menus: [String:URL] = [:]
+            let declared = app.info["NSMainNibFile"] as? String ?? ""
+            let stem = (declared as NSString).deletingPathExtension
+            for root in localeRoots {
+                let files = (try? fm.contentsOfDirectory(at:root,includingPropertiesForKeys:nil,options:.skipsHiddenFiles)) ?? []
+                for file in files where file.pathExtension == "nib" {
+                    let name = file.deletingPathExtension().lastPathComponent
+                    let lower = name.lowercased()
+                    guard name == stem || lower.contains("mainmenu") || lower == "applicationmenu" ||
+                            lower == (executable.lowercased() + "menu") else { continue }
+                    if menus[name] == nil { menus[name] = file }
+                }
+                for board in files where board.pathExtension == "storyboardc" {
+                    let metadata = ShortcutResource.plist(board.appendingPathComponent("Info.plist")) as? [String:Any]
+                    let declared = metadata?["NSStoryboardMainMenu"] as? String ?? "MainMenu"
+                    let nib = (metadata?["NSViewControllerIdentifiersToNibNames"] as? [String:String])?[declared] ?? declared
+                    guard nib == (nib as NSString).lastPathComponent, !nib.isEmpty else { continue }
+                    let id = board.lastPathComponent + "/" + nib
+                    if menus[id] == nil {
+                        let file = board.appendingPathComponent(nib + ".nib")
+                        if fm.fileExists(atPath:file.path) { menus[id] = file }
+                    }
                 }
             }
-        }
-        if let storyboard = app.info["NSMainStoryboardFile"] as? String, !storyboard.contains("/") {
-            for root in roots {
-                let directory = root.appendingPathComponent((storyboard as NSString).deletingPathExtension + ".storyboardc")
-                let nibs = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
-                files += nibs.filter { $0.lastPathComponent.localizedCaseInsensitiveContains("menu") && $0.pathExtension == "nib" }
+            for file in menus.values {
+                let name = file.deletingPathExtension().lastPathComponent
+                let bytes = ShortcutResource.data(file) ?? ShortcutResource.data(file.appendingPathComponent("keyedobjects.nib"))
+                guard let bytes else { continue }
+                var translations = ShortcutResource.localizedTable(base,base:name)
+                if file.deletingLastPathComponent().pathExtension == "storyboardc" {
+                    let board = file.deletingLastPathComponent().deletingPathExtension().lastPathComponent
+                    translations.merge(ShortcutResource.localizedTable(base,base:board)) { existing,_ in existing }
+                }
+                if let entries = MenuArchive.read(bytes,chinese:translations) { all += entries }
             }
         }
-        var rows: [ArchivedMenuShortcut] = []
-        for file in Set(files) {
-            let name = file.deletingPathExtension().lastPathComponent
-            let bytes = ShortcutResource.data(file) ?? ShortcutResource.data(file.appendingPathComponent("keyedobjects.nib"))
-            if let bytes, let found = MenuArchive.read(bytes, chinese: ShortcutResource.localizedTable(base, base:name)) {
-                rows += found
-            }
-        }
-        return rows
+        return all
     }
 
     static func scan(app: ShortcutInstalledApp, layout: ShortcutKeyMap, common: [String:String],
                      report: inout ShortcutReport) {
         report.appNames[app.id] = app.name
+        ExternalHotkeyScan.scan(app:app,layout:layout,report:&report)
+        EditorShortcutScan.scan(app:app,layout:layout,report:&report)
+        ElectronMenuScan.scan(app:app,layout:layout,report:&report)
+        IDEShortcuts.scan(app:app,layout:layout,report:&report)
         let overrides = ShortcutResource.preference("NSUserKeyEquivalents", domain:app.id) as? [String:String] ?? [:]
         let known = common.merging(overrides) { _, local in local }
         let menus = archivedMenus(for: app)
@@ -140,17 +177,21 @@ enum LiveShortcutMenus {
         var value: CFTypeRef?
         return AXUIElementCopyAttributeValue(item, key as CFString, &value) == .success ? value : nil
     }
-    static func scan(_ app: ShortcutRunningApp, map: ShortcutKeyMap, report: inout ShortcutReport) {
+    static func scan(_ app: ShortcutRunningApp, map: ShortcutKeyMap, seconds: Double, nodeLimit: Int, report: inout ShortcutReport) {
         let root = AXUIElementCreateApplication(app.pid)
         AXUIElementSetMessagingTimeout(root, 0.10)
-        guard let value = attr(root,kAXMenuBarAttribute), CFGetTypeID(value) == AXUIElementGetTypeID() else { return }
-        let menu = value as! AXUIElement
-        var stack: [(AXUIElement,String)] = [(menu, "")], count = 0
+        var stack: [(AXUIElement,String)] = []
+        for name in [kAXExtrasMenuBarAttribute, kAXMenuBarAttribute] {
+            guard let value = attr(root,name), CFGetTypeID(value) == AXUIElementGetTypeID() else { continue }
+            stack.append((value as! AXUIElement, name == kAXExtrasMenuBarAttribute ? "菜单栏附加项" : ""))
+        }
+        guard !stack.isEmpty else { return }
+        var count = 0
         let keys = [kAXRoleAttribute, kAXTitleAttribute, kAXMenuItemCmdCharAttribute,
                     kAXMenuItemCmdVirtualKeyAttribute, kAXMenuItemCmdModifiersAttribute, kAXChildrenAttribute] as CFArray
-        let deadline = ProcessInfo.processInfo.systemUptime + 1
+        let deadline = ProcessInfo.processInfo.systemUptime + seconds
         var inspected = false
-        while !stack.isEmpty, count < 1600, ProcessInfo.processInfo.systemUptime < deadline, !Task.isCancelled {
+        while !stack.isEmpty, count < nodeLimit, ProcessInfo.processInfo.systemUptime < deadline, !Task.isCancelled {
             let (node, path) = stack.removeLast()
             count += 1
             AXUIElementSetMessagingTimeout(node, 0.10)
@@ -176,10 +217,10 @@ enum LiveShortcutMenus {
                         action:ShortcutResource.label(title),source:"运行中菜单",path:path))
                 }
             }
-            if role == kAXMenuItemRole || role == kAXMenuBarItemRole { inspected = true }
+            if role == kAXMenuItemRole { inspected = true }
             if let kids = values[5] as? [AXUIElement] {
                 let childPath = title.isEmpty || role == kAXMenuRole ? path : [path,ShortcutResource.label(title)].filter { !$0.isEmpty }.joined(separator:" › ")
-                stack += kids.prefix(1600 - min(1600,stack.count)).reversed().map { ($0,childPath) }
+                stack += kids.prefix(nodeLimit - min(nodeLimit,stack.count)).reversed().map { ($0,childPath) }
             }
         }
         if inspected {
