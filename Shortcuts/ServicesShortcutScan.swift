@@ -24,9 +24,16 @@ enum ServicesShortcutScan {
         let title: String
     }
 
-    static func scan(apps: [ShortcutInstalledApp], layout: ShortcutKeyMap, report: inout ShortcutReport) {
+    static func scan(apps: [ShortcutInstalledApp], layout: ShortcutKeyMap, report: inout ShortcutReport,
+                     registeredProvidersOnly: Bool = false) {
         let registry = ShortcutResource.preference("NSServices", domain: "com.apple.ServicesMenu.Services") as? Row
         let preferences = ShortcutResource.preference("NSServicesStatus", domain: "pbs") as? [String: Row] ?? [:]
+        scan(apps: apps, layout: layout, report: &report, registeredProvidersOnly: registeredProvidersOnly,
+             registered: registry?["CFVendedServices"] as? [Row] ?? [], preferences: preferences)
+    }
+
+    static func scan(apps: [ShortcutInstalledApp], layout: ShortcutKeyMap, report: inout ShortcutReport,
+                     registeredProvidersOnly: Bool, registered: [Row], preferences: [String: Row]) {
         let byID = Dictionary(apps.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
         var visited = Set<ServiceID>()
 
@@ -55,8 +62,11 @@ enum ServicesShortcutScan {
             if let bundle, byID[bundle] != nil { report.note(bundle, "服务菜单快捷键") }
         }
 
-        for row in registry?["CFVendedServices"] as? [Row] ?? [] {
+        for row in registered {
             guard !Task.isCancelled else { return }
+            if registeredProvidersOnly {
+                guard let provider = row["NSBundleIdentifier"] as? String, byID[provider] != nil else { continue }
+            }
             let fallback = (row["NSBundlePath"] as? String).map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent } ?? "系统服务"
             read(row, bundle: row["NSBundleIdentifier"] as? String, fallbackName: fallback, registered: true)
         }

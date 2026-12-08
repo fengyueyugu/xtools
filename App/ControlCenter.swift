@@ -17,7 +17,7 @@ private extension ToolPage {
         switch self {
         case .overview: ""
         case .gestures: "编辑触控板手势、适用应用和快捷键。"
-        case .shortcuts: "按下组合键，查看它在系统和应用中的用途。"
+        case .shortcuts: "默认查看运行中的程序，系统快捷键单独列出。"
         case .finder: "把文件操作放进 Finder 的上下文菜单。"
         case .selection: "选择划词方向、工具栏外观和文本操作。"
         case .screenshots: "选择截取范围、输出位置与图像格式。"
@@ -125,7 +125,7 @@ struct ControlCenter: View {
             HStack(alignment: .center, spacing: 18) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("快捷键查询").font(.system(size: 21, weight: .semibold))
-                    Text("选择组合键，检查应用命令与系统占用。").font(.callout).foregroundStyle(.white.opacity(0.80))
+                    Text("选择组合键，查看运行中的应用命令与系统占用。").font(.callout).foregroundStyle(.white.opacity(0.80))
                     Button { model.query(nil) } label: {
                         HStack(spacing: 6) {
                             Text("查询其他组合键")

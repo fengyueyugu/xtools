@@ -2,11 +2,12 @@ import AppKit
 import ApplicationServices
 import CoreServices
 
-struct ShortcutRunningApp {
+struct ShortcutRunningApp: Hashable {
     let id: String
     let pid: pid_t
     let url: URL
     let name: String
+    var policy: NSApplication.ActivationPolicy = .regular
 }
 
 struct ShortcutInstalledApp {
@@ -17,16 +18,18 @@ struct ShortcutInstalledApp {
 }
 
 enum AppShortcutScan {
-    static func inventory(running: [ShortcutRunningApp], report: inout ShortcutReport) -> [ShortcutInstalledApp] {
-        let fm = FileManager.default
-        let roots = ["/Applications", "/System/Applications", NSHomeDirectory() + "/Applications",
-                     "/System/Library/CoreServices/Applications"]
-        var candidates = running.map(\.url)
+    private static let applicationRoots = ["/Applications", "/System/Applications", NSHomeDirectory() + "/Applications",
+                                           "/System/Library/CoreServices/Applications"]
+
+    private static func discoverInstalledApps() -> [URL] {
+        let fm = FileManager.default, roots = applicationRoots
+        var candidates: [URL] = []
         candidates.append(URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app"))
         for path in roots {
             guard let files = fm.enumerator(at: URL(fileURLWithPath: path), includingPropertiesForKeys: [.isDirectoryKey],
                 options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { continue }
             for case let url as URL in files {
+                if Task.isCancelled { return [] }
                 if url.pathExtension.lowercased() == "app" { candidates.append(url); files.skipDescendants() }
             }
         }
@@ -35,6 +38,7 @@ enum AppShortcutScan {
         if !Task.isCancelled, let query = MDQueryCreate(nil, "kMDItemContentType == 'com.apple.application-bundle'" as CFString, nil, nil),
            MDQueryExecute(query, CFOptionFlags(kMDQuerySynchronous.rawValue)) {
             for i in 0..<MDQueryGetResultCount(query) {
+                if Task.isCancelled { return [] }
                 guard let result = MDQueryGetResultAtIndex(query, i) else { continue }
                 let item = Unmanaged<MDItem>.fromOpaque(result).takeUnretainedValue()
                 if let path = MDItemCopyAttribute(item, kMDItemPath) as? String,
@@ -43,7 +47,16 @@ enum AppShortcutScan {
                 }
             }
         }
-        let runningIDs = Set(running.map(\.id))
+        return candidates
+    }
+
+    static func inventory(running: [ShortcutRunningApp], scope: ShortcutSearchScope, report: inout ShortcutReport,
+                          discoverInstalled: (() -> [URL])? = nil) -> [ShortcutInstalledApp] {
+        let fm = FileManager.default, roots = applicationRoots
+        let processes = Dictionary(running.map { ($0.id,$0) }, uniquingKeysWith: { first,_ in first })
+        let runningIDs = Set(processes.keys)
+        var candidates = running.map(\.url)
+        if scope == .all { candidates += (discoverInstalled ?? discoverInstalledApps)() }
         var seen = Set<String>(), seenPath = Set<String>(), apps: [ShortcutInstalledApp] = []
         for url in candidates {
             if Task.isCancelled { break }
@@ -52,7 +65,8 @@ enum AppShortcutScan {
             guard !resolved.path.contains("/Contents/"), !resolved.path.contains("/.Trash/"),
                   let info = ShortcutResource.plist(url.appendingPathComponent("Contents/Info.plist")) as? [String:Any],
                   let bundleID = info["CFBundleIdentifier"] as? String, !bundleID.isEmpty,
-                  info["LSBackgroundOnly"] as? Bool != true,
+                  (runningIDs.contains(bundleID) || info["LSBackgroundOnly"] as? Bool != true),
+                  (scope == .all || processes[bundleID] != nil),
                   (info["CFBundlePackageType"] as? String == "APPL" || info["CFBundlePackageType"] == nil ||
                    roots.contains(where: { resolved.path.hasPrefix($0+"/") }) || runningIDs.contains(bundleID) || bundleID == "com.apple.finder"),
                   let exe = info["CFBundleExecutable"] as? String, exe == (exe as NSString).lastPathComponent,
@@ -60,7 +74,13 @@ enum AppShortcutScan {
                 report.excludedBundles += 1; continue
             }
             guard seen.insert(bundleID).inserted else { report.duplicateCopies += 1; continue }
-            if roots.contains(where: { resolved.path.hasPrefix($0+"/") }) {
+            if scope == .running {
+                switch processes[bundleID]?.policy {
+                case .regular: report.appKinds[bundleID] = "运行中应用"
+                case .accessory: report.appKinds[bundleID] = "菜单栏或辅助应用"
+                default: report.appKinds[bundleID] = "独立后台应用"
+                }
+            } else if roots.contains(where: { resolved.path.hasPrefix($0+"/") }) {
                 report.appKinds[bundleID] = "应用目录"
             } else if resolved.path.hasPrefix("/System/Library/") { report.appKinds[bundleID] = "系统组件" }
             else if resolved.path.hasPrefix("/Library/Developer/") || resolved.path.contains("/DerivedData/") ||
@@ -147,7 +167,7 @@ enum AppShortcutScan {
                 action:ShortcutResource.label(row.title),source:source,path:row.parentTitle.map(ShortcutResource.label) ?? ""))
             report.note(app.id, source)
         }
-        if !menus.isEmpty { report.staticCount += 1 }
+        if !menus.isEmpty { report.staticApps.insert(app.id) }
         for (title,spec) in overrides {
             if let chord = layout.equivalent(spec) {
                 report.note(app.id, "用户设置")
@@ -224,9 +244,9 @@ enum LiveShortcutMenus {
             }
         }
         if inspected {
-            report.liveCount += 1
+            report.liveApps.insert(app.id)
             report.note(app.id, stack.isEmpty ? "运行中菜单" : "部分运行中菜单")
         }
-        if !stack.isEmpty { report.bound = true }
+        if !stack.isEmpty { report.incompleteApps.insert(app.id) }
     }
 }

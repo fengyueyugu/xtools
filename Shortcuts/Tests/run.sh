@@ -8,3 +8,4 @@ xcrun swiftc -O -swift-version 5 -warnings-as-errors Gestures/ShortcutChord.swif
 build/check-extra-shortcuts
 bash Shortcuts/Tests/Electron/run.sh
 bash Shortcuts/Tests/Global/run.sh
+bash Shortcuts/Tests/Scope/run.sh

@@ -1,6 +1,11 @@
 import AppKit
 import Carbon
 
+enum ShortcutSearchScope: String, CaseIterable, Hashable {
+    case running = "运行中"
+    case all = "全部应用"
+}
+
 enum ShortcutScope: String, CaseIterable {
     case system = "系统全局", globalPreference = "应用全局配置", app = "前台应用", services = "服务与快速操作", vendorDefault = "产品与历史参考", declaration = "应用内置声明", text = "文本编辑", gestureOutput = "手势输出"
     var global: Bool { self == .system || self == .globalPreference }
@@ -28,10 +33,13 @@ struct ShortcutReport {
     var deep = false
     var runningIDs: Set<String> = []
     var trusted = false
-    var staticCount = 0
-    var liveCount = 0
+    var staticApps: Set<String> = []
+    var liveApps: Set<String> = []
+    var incompleteApps: Set<String> = []
+    var staticCount: Int { staticApps.count }
+    var liveCount: Int { liveApps.count }
     var symbolicCount = 0
-    var bound = false
+    var bound: Bool { !incompleteApps.isEmpty }
 
     mutating func note(_ appID: String, _ source: String) { sources[appID, default: []].insert(source) }
 }
