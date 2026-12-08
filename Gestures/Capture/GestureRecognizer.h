@@ -18,6 +18,11 @@ typedef enum : uint32_t {
     PadGestureTipRight = 2,
     PadGestureFourDoubleTap = 3,
     PadGestureFirstFourTap = 4,
+    PadGestureThreeTap = 5, PadGestureFiveTap = 6,
+    PadGestureThreeLeft = 7, PadGestureThreeRight, PadGestureThreeUp, PadGestureThreeDown,
+    PadGestureFourLeft, PadGestureFourRight, PadGestureFourUp, PadGestureFourDown,
+    PadGestureFiveLeft, PadGestureFiveRight, PadGestureFiveUp, PadGestureFiveDown,
+    PadGestureTwoTap, PadGestureTwoLeft, PadGestureTwoRight, PadGestureTwoUp, PadGestureTwoDown,
 } PadGesture;
 
 PadRecognizer * _Nonnull pad_recognizer_create(void);
@@ -29,3 +34,5 @@ PadGesture pad_recognizer_observe(PadRecognizer * _Nonnull recognizer,
 
 uint32_t pad_four_progress(const PadRecognizer * _Nonnull recognizer);
 void pad_set_double_tap_interval(PadRecognizer * _Nonnull recognizer, double interval);
+
+void pad_set_multifinger_mask(PadRecognizer * _Nonnull recognizer, uint32_t mask);

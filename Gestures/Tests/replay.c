@@ -5,8 +5,17 @@
 #undef main
 
 int main(int argc, char **argv) {
-    preview = argc == 1;
-    if (!preview && (argc != 2 || strcmp(argv[1],"--actions"))) return 64;
+    preview = true;
+    uint32_t mask = 0;
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--actions") == 0) preview = false;
+        else if (strcmp(argv[i], "--patterns") == 0 && i + 1 < argc) {
+            char *end = NULL;
+            unsigned long bits = strtoul(argv[++i], &end, 10);
+            if (!end || *end || bits > UINT32_MAX) return 64;
+            mask = (uint32_t)bits;
+        } else return 64;
+    }
     char line[4096];
     while (fgets(line,sizeof(line),stdin)) {
         if (line[0] != 'R') continue;
@@ -25,6 +34,7 @@ int main(int argc, char **argv) {
         Device *d = &devices[index];
         if (!d->recognizer) {
             d->recognizer = pad_recognizer_create();
+            pad_set_multifinger_mask(d->recognizer, mask);
             d->requireFreshStart = !preview;
             d->device = d;
             if ((size_t)index+1 > deviceCount) deviceCount = (size_t)index+1;

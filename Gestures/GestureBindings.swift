@@ -1,0 +1,210 @@
+import AppKit
+import Combine
+
+enum TrackpadGesture: Int, CaseIterable, Codable, Identifiable {
+    case none = 0, leftTap, rightTap, fourDoubleTap, firstFourTap
+    case threeTap, fiveTap
+    case threeLeft, threeRight, threeUp, threeDown
+    case fourLeft, fourRight, fourUp, fourDown
+    case fiveLeft, fiveRight, fiveUp, fiveDown
+    case twoTap, twoLeft, twoRight, twoUp, twoDown
+
+    var id: Self { self }
+    static let selectable: [Self] = [.leftTap, .rightTap, .fourDoubleTap,
+        .twoTap, .threeTap, .fiveTap,
+        .twoLeft, .twoRight, .twoUp, .twoDown,
+        .threeLeft, .threeRight, .threeUp, .threeDown,
+        .fourLeft, .fourRight, .fourUp, .fourDown,
+        .fiveLeft, .fiveRight, .fiveUp, .fiveDown]
+
+    var mask: UInt32 { rawValue >= 5 ? UInt32(1) << rawValue : 0 }
+    static let previewMask = selectable.reduce(UInt32(0)) { $0 | $1.mask }
+
+    var label: String {
+        switch self {
+        case .none: "等待手势"
+        case .firstFourTap: "四指轻点 · 第一下"
+        case .leftTap: "双指 · 左侧轻点"
+        case .rightTap: "双指 · 右侧轻点"
+        case .fourDoubleTap: "四指轻点双击"
+        case .twoTap: "双指轻点"
+        case .threeTap: "三指轻点"
+        case .fiveTap: "五指轻点"
+        case .twoLeft: "双指左扫"
+        case .twoRight: "双指右扫"
+        case .twoUp: "双指上扫"
+        case .twoDown: "双指下扫"
+        case .threeLeft: "三指左扫"
+        case .threeRight: "三指右扫"
+        case .threeUp: "三指上扫"
+        case .threeDown: "三指下扫"
+        case .fourLeft: "四指左扫"
+        case .fourRight: "四指右扫"
+        case .fourUp: "四指上扫"
+        case .fourDown: "四指下扫"
+        case .fiveLeft: "五指左扫"
+        case .fiveRight: "五指右扫"
+        case .fiveUp: "五指上扫"
+        case .fiveDown: "五指下扫"
+        }
+    }
+}
+
+enum GestureScope: Hashable, Codable {
+    case allApps
+    case browsers
+    case application(id: String, name: String)
+
+    static let browserIDs: Set<String> = [
+        "com.apple.Safari", "com.apple.SafariTechnologyPreview", "com.google.Chrome", "com.google.Chrome.beta",
+        "com.google.Chrome.canary", "org.chromium.Chromium", "com.microsoft.edgemac", "org.mozilla.firefox",
+        "org.mozilla.firefoxdeveloperedition", "com.brave.Browser", "com.vivaldi.Vivaldi", "company.thebrowser.Browser"
+    ]
+
+    var label: String {
+        switch self {
+        case .allApps: "所有应用"
+        case .browsers: "常用浏览器"
+        case .application(_, let name): name
+        }
+    }
+
+    var identifier: String {
+        switch self {
+        case .allApps: "*"
+        case .browsers: "browser:*"
+        case .application(let id, _): id
+        }
+    }
+
+    func priority(for bundle: String) -> Int? {
+        switch self {
+        case .allApps: 0
+        case .browsers: Self.browserIDs.contains(bundle) ? 1 : nil
+        case .application(let id, _): id == bundle ? 2 : nil
+        }
+    }
+}
+
+enum GestureBindingAction: Hashable, Codable {
+    case chord(ShortcutChord)
+    case previousTab
+    case nextTab
+
+    var label: String {
+        switch self {
+        case .chord(let value): value.displayName
+        case .previousTab: "上一个标签页"
+        case .nextTab: "下一个标签页"
+        }
+    }
+
+    func shortcut(for bundle: String) -> ShortcutChord? {
+        switch self {
+        case .chord(let shortcut):
+            return shortcut.isUsable ? shortcut : nil
+        case .previousTab, .nextTab:
+            guard GestureScope.browserIDs.contains(bundle) else { return nil }
+            let next = self == .nextTab
+            if bundle.hasPrefix("com.apple.Safari") {
+                return ShortcutChord(keyCode: 48, modifiers: next ? [.control] : [.control, .shift])
+            }
+            return ShortcutChord(keyCode: next ? 124 : 123, modifiers: [.command, .option])
+        }
+    }
+}
+
+struct GestureBinding: Codable, Identifiable, Hashable {
+    let id: UUID
+    var trigger: TrackpadGesture
+    var scope: GestureScope
+    var action: GestureBindingAction
+    var enabled: Bool
+
+    init(id: UUID = UUID(), trigger: TrackpadGesture, scope: GestureScope, action: GestureBindingAction, enabled: Bool = true) {
+        self.id = id
+        self.trigger = trigger
+        self.scope = scope
+        self.action = action
+        self.enabled = enabled
+    }
+
+    var isValid: Bool {
+        guard trigger != .none, trigger != .firstFourTap else { return false }
+        if case .application(let id, let name) = scope, id.isEmpty || name.isEmpty { return false }
+        if case .chord(let value) = action { return value.isUsable }
+        return scope == .browsers || GestureScope.browserIDs.contains(scope.identifier)
+    }
+}
+
+/// Rules are read and edited on the main thread. GestureActions receives an immutable resolved rule.
+final class GestureBindingStore: ObservableObject {
+    static let shared = GestureBindingStore()
+    static let preferenceKey = "gestures.bindings.v1"
+    @Published private(set) var bindings: [GestureBinding]
+    @Published private(set) var loadIssue: String?
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        if let data = defaults.data(forKey: Self.preferenceKey) {
+            if let list = try? JSONDecoder().decode([GestureBinding].self, from: data),
+               list.allSatisfy(\.isValid), Set(list.map(\.id)).count == list.count,
+               Set(list.map { "\($0.trigger.rawValue):\($0.scope.identifier)" }).count == list.count {
+                bindings = list
+            } else {
+                bindings = []
+                loadIssue = "规则数据无法读取。保存新规则时会备份原配置。"
+            }
+        } else {
+            bindings = [
+                GestureBinding(trigger: .leftTap, scope: .browsers, action: .previousTab),
+                GestureBinding(trigger: .rightTap, scope: .browsers, action: .nextTab),
+                GestureBinding(trigger: .fourDoubleTap, scope: .allApps, action: .chord(ShortcutChord(keyCode: 13, modifiers: [.command])))
+            ]
+        }
+    }
+
+    var extraMask: UInt32 { bindings.filter(\.enabled).reduce(UInt32(0)) { $0 | $1.trigger.mask } }
+
+    func rule(for trigger: TrackpadGesture, bundle: String) -> GestureBinding? {
+        var best: GestureBinding?
+        var bestPriority = -1
+        for binding in bindings where binding.enabled && binding.trigger == trigger {
+            if let priority = binding.scope.priority(for: bundle), priority > bestPriority {
+                best = binding
+                bestPriority = priority
+            }
+        }
+        return best
+    }
+
+    func issue(for candidate: GestureBinding) -> String? {
+        if !candidate.isValid { return "请选择有效的手势、应用和快捷键。" }
+        if bindings.contains(where: { $0.id != candidate.id && $0.trigger == candidate.trigger && $0.scope.identifier == candidate.scope.identifier }) {
+            return "此范围已有相同手势，可直接编辑已有规则。"
+        }
+        return nil
+    }
+
+    @discardableResult func save(_ binding: GestureBinding) -> Bool {
+        guard issue(for: binding) == nil else { return false }
+        var next = bindings
+        if let index = next.firstIndex(where: { $0.id == binding.id }) { next[index] = binding }
+        else { next.append(binding) }
+        return persist(next)
+    }
+
+    func remove(_ id: UUID) { _ = persist(bindings.filter { $0.id != id }) }
+
+    private func persist(_ next: [GestureBinding]) -> Bool {
+        guard let data = try? JSONEncoder().encode(next) else { return false }
+        if loadIssue != nil, let original = defaults.data(forKey: Self.preferenceKey) {
+            defaults.set(original, forKey: Self.preferenceKey + ".recovery")
+            loadIssue = nil
+        }
+        defaults.set(data, forKey: Self.preferenceKey)
+        bindings = next
+        return true
+    }
+}

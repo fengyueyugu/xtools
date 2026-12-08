@@ -2,7 +2,7 @@ import AppKit
 import Darwin
 
 enum FinderCommand: String, Codable {
-    case copyPaths, cut, paste, terminal
+    case copyPaths, cut, paste, terminal, newText, newMarkdown, newRTF, copyTo, moveTo, favorite, appleTerminal
 
     var title: String {
         switch self {
@@ -10,6 +10,13 @@ enum FinderCommand: String, Codable {
         case .cut: return "剪切"
         case .paste: return "粘贴并移动到此处"
         case .terminal: return "在此打开 iTerm"
+        case .appleTerminal: return "在此打开终端"
+        case .newText: return "文本文档 (.txt)"
+        case .newMarkdown: return "Markdown (.md)"
+        case .newRTF: return "富文本文档 (.rtf)"
+        case .copyTo: return "复制到…"
+        case .moveTo: return "移动到…"
+        case .favorite: return "打开常用目录"
         }
     }
 }
@@ -108,6 +115,39 @@ enum FinderActions {
                 }
             }
         }
+    }
+
+    static func createDocument(_ kind: FinderCommand, in folder: URL) throws -> URL {
+        let ext: String, contents: Data
+        switch kind {
+        case .newText: ext = "txt"; contents = Data()
+        case .newMarkdown: ext = "md"; contents = Data()
+        case .newRTF: ext = "rtf"; contents = Data(#"{\rtf1\ansi }"#.utf8)
+        default: throw FinderError("不支持此文档类型。")
+        }
+        for number in 1...10000 {
+            let name = number == 1 ? "未命名" : "未命名 " + String(number)
+            let file = folder.appendingPathComponent(name).appendingPathExtension(ext)
+            do {
+                try contents.write(to: file, options: .withoutOverwriting)
+                return file
+            } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileWriteFileExistsError {
+                continue
+            }
+        }
+        throw FinderError("目录中的未命名文件过多，请调整文件名。")
+    }
+
+    static func copy(_ source: CutFile, to folder: URL) throws {
+        try source.validate()
+        let fm = FileManager.default
+        let staging = folder.appendingPathComponent(".xtools-copy-" + UUID().uuidString)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? fm.removeItem(at: staging) }
+        let complete = staging.appendingPathComponent(source.url.lastPathComponent)
+        try fm.copyItem(at: source.url, to: complete)
+        try source.validate()
+        try move(CutFile(complete), to: folder)
     }
 
     static func move(_ source: CutFile, to folder: URL) throws {

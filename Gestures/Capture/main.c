@@ -185,10 +185,16 @@ static void topologyChanged(void *context, io_iterator_t iterator) {
 
 int main(int argc, const char *argv[]) {
     double interval = 0.5;
+    uint32_t mask = 0;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--preview") == 0) preview = true;
         else if (strcmp(argv[i], "--interval") == 0 && i + 1 < argc) interval = strtod(argv[++i], NULL);
-        else return 64;
+        else if (strcmp(argv[i], "--patterns") == 0 && i + 1 < argc) {
+            char *end = NULL;
+            unsigned long bits = strtoul(argv[++i], &end, 10);
+            if (!end || *end || bits > UINT32_MAX) return 64;
+            mask = (uint32_t)bits;
+        } else return 64;
     }
     signal(SIGPIPE, SIG_IGN);
     fcntl(STDOUT_FILENO, F_SETFL, fcntl(STDOUT_FILENO, F_GETFL) | O_NONBLOCK);
@@ -224,6 +230,7 @@ int main(int argc, const char *argv[]) {
         if (device && isTrackpad(serviceFor(device))) {
             PadRecognizer *r = pad_recognizer_create();
             pad_set_double_tap_interval(r, interval);
+            pad_set_multifinger_mask(r, mask);
             devices[deviceCount++] = (Device){ .device = device, .recognizer = r, .requireFreshStart = !preview };
         }
     }

@@ -5,12 +5,15 @@ import FinderSync
 import ServiceManagement
 
 enum ToolPage: String, CaseIterable, Identifiable {
-    case overview, gestures, finder, selection
+    case overview, gestures, shortcuts, finder, selection, screenshots, fans
     var id: Self { self }
 
     var title: String {
         switch self {
         case .overview: "工具概览"
+        case .shortcuts: "快捷键查询"
+        case .screenshots: "截图设置"
+        case .fans: "风扇控制"
         case .gestures: "触控板手势"
         case .finder: "Finder 扩展"
         case .selection: "划词复制"
@@ -20,15 +23,26 @@ enum ToolPage: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .overview: "square.grid.2x2"
+        case .shortcuts: "keyboard"
+        case .screenshots: "viewfinder"
+        case .fans: "fanblades"
         case .gestures: "hand.tap"
         case .finder: "folder"
-        case .selection: "selection.pin.in.out"
+        case .selection: "text.cursor"
         }
     }
 }
 
 @MainActor final class ToolModel: ObservableObject {
     @Published var page: ToolPage = .overview
+    @Published var querySeed: ShortcutChord?
+    let screenshots = ScreenshotTool()
+    var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.1" }
+
+    func query(_ seed: ShortcutChord?) {
+        querySeed = seed
+        page = .shortcuts
+    }
     @Published private(set) var wantsGestures: Bool
     @Published private(set) var wantsSelection: Bool
     @Published private(set) var trusted = false
@@ -94,7 +108,7 @@ enum ToolPage: String, CaseIterable, Identifiable {
 
     func status(for tool: ToolPage) -> String {
         switch tool {
-        case .overview: return ""
+        case .overview, .shortcuts, .screenshots, .fans: return ""
         case .finder: return finderEnabled ? "已启用扩展" : "Finder 服务可用"
         case .selection:
             return wantsSelection ? (trusted ? "已开启" : "等待授权") : "已关闭"
@@ -132,6 +146,7 @@ enum ToolPage: String, CaseIterable, Identifiable {
     }
 
     func stop() {
+        screenshots.cancel()
         gestureController.stop()
         selectionController.setEnabled(false)
     }

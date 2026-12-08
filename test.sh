@@ -8,8 +8,13 @@ mkdir -p build
 "${CARGO:-cargo}" test --locked --manifest-path Gestures/Core/Cargo.toml
 "${CARGO:-cargo}" clippy --all-targets --locked --manifest-path Gestures/Core/Cargo.toml -- -D warnings
 xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macos14.0" -warnings-as-errors -typecheck \
-    App/*.swift Gestures/*.swift Finder/Shared/*.swift Finder/Host/*.swift Selection/*.swift
+    App/*.swift Gestures/*.swift Finder/Shared/*.swift Finder/Host/*.swift Selection/*.swift Shortcuts/*.swift Fans/*.swift Screenshots/*.swift
 xcrun swiftc -swift-version 5 -warnings-as-errors Finder/Shared/*.swift Finder/Tests/main.swift -o build/check-finder
 build/check-finder
 bash Gestures/Tests/run.sh
 bash Selection/Tests/run.sh
+xcrun swiftc -swift-version 5 -warnings-as-errors Gestures/ShortcutChord.swift Screenshots/*.swift Screenshots/Tests/main.swift -o build/check-capture
+build/check-capture
+bash Scripts/test-version.sh
+bash Shortcuts/Tests/run.sh
+bash Fans/Tests/run.sh

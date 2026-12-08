@@ -52,11 +52,39 @@ private func testSelection() {
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
     SelectionReader.testSelectionGuards()
+    let pointOnSource = CGPoint(x: 212, y: 390)
+    let sourceControl = AXUIElementCreateApplication(getpid())
+    let firstHit = SelectionHit.resolve(at: pointOnSource, previous: nil) { _ in .found(sourceControl) }.captured
+    precondition(firstHit != nil)
+    var recheckPoint: CGPoint?
+    let recheck = SelectionHit.resolve(at: nil, previous: firstHit) { point in
+        recheckPoint = point
+        return .found(sourceControl)
+    }
+    guard recheckPoint == pointOnSource, recheck.captured != nil else {
+        print("FAIL: clicking a hit-only selection did not recheck its original point")
+        exit(1)
+    }
+    let anotherControl = AXUIElementCreateSystemWide()
+    for changed in [SelectionOrigin.absent, .failed, .found(anotherControl)] {
+        let recheck = SelectionHit.resolve(at: nil, previous: firstHit) { _ in changed }
+        guard case .failed = recheck.origin, recheck.captured == nil else {
+            fatalError("Changed, inaccessible or missing hit target must cancel the action")
+        }
+    }
+    let focusOnly = SelectionHit.resolve(at: nil, previous: nil) { _ in fatalError("No point for keyboard selection") }
+    guard case .absent = focusOnly.origin else { fatalError("Unexpected pointer origin") }
     let fixture = SelectionClickFixture()
     let board = fixture.board
     defer { board.releaseGlobally() }
     board.setString("原文", forType: .string)
 
+    let mixedCase = fixture.sample(text: "XTools")
+    mixedCase.copyIfUnchanged(since: mixedCase, to: board, action: .uppercase)
+    precondition(board.string(forType: .string) == "XTOOLS")
+    mixedCase.copyIfUnchanged(since: mixedCase, to: board, action: .lowercase)
+    precondition(board.string(forType: .string) == "xtools")
+    board.setString("原文", forType: .string)
     let original = fixture.sample()
     let changed = [fixture.sample(text: "其他文字"), fixture.sample(start: 9),
                    fixture.sample(focus: AXUIElementCreateSystemWide())]

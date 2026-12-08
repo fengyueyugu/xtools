@@ -209,3 +209,46 @@ fn a_slow_natural_double_tap_and_staggered_release_can_match() {
     r.observe(&FOUR[..1], 0.71);
     assert_eq!(r.observe(&[], 0.76), FourDoubleTap);
 }
+
+#[test]
+fn configurable_swipe_matches_only_the_requested_direction_and_count() {
+    let mut recognizer = Recognizer::default();
+    recognizer.extra.mask = 1 << 8;
+    let start = [
+        contact(1, 0.2, 0.4),
+        contact(2, 0.4, 0.5),
+        contact(3, 0.6, 0.4),
+    ];
+    for (time, dx, dy, expected) in [
+        (1.0, 0.18, 0.02, 8),
+        (2.0, -0.18, 0.0, 0),
+        (3.0, 0.16, 0.15, 0),
+    ] {
+        recognizer.observe(&start, time);
+        let end = start.map(|finger| Contact {
+            x: finger.x + dx,
+            y: finger.y + dy,
+            ..finger
+        });
+        recognizer.observe(&end, time + 0.18);
+        assert_eq!(recognizer.observe(&[], time + 0.21) as u32, expected);
+    }
+}
+
+#[test]
+fn configured_three_finger_tap_rejects_rollovers_and_coexists_with_tip_taps() {
+    let mut recognizer = Recognizer::default();
+    recognizer.extra.mask = (1 << 5) | (1 << 19);
+    let three = [ANCHOR, LEFT, RIGHT];
+    recognizer.observe(&three[..2], 1.0);
+    recognizer.observe(&three, 1.02);
+    recognizer.observe(&three[1..], 1.09);
+    assert_eq!(recognizer.observe(&[], 1.10) as u32, 5);
+    recognizer.observe(&[ANCHOR], 2.0);
+    recognizer.observe(&[ANCHOR, LEFT], 2.08);
+    assert_eq!(recognizer.observe(&[ANCHOR], 2.15), TipLeft);
+    assert_eq!(recognizer.observe(&[], 2.17), None);
+    recognizer.observe(&three[..2], 3.0);
+    recognizer.observe(&three[1..], 3.03);
+    assert_eq!(recognizer.observe(&[], 3.09), None);
+}

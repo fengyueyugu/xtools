@@ -15,6 +15,7 @@ final class SelectionCopyController: NSObject {
     private var pending: Request?
     private var busy = false
     private var displayed: SelectionSnapshot?
+    private var panelStyle: SelectionStyle?
     private var panel: SelectionPanel?
     private var expiry: DispatchWorkItem?
 
@@ -25,6 +26,7 @@ final class SelectionCopyController: NSObject {
         let mouse: CGPoint?
         let desktopTop: CGFloat
         let copy: SelectionSnapshot?
+        let action: SelectionAction
     }
 
     func setEnabled(_ newValue: Bool) {
@@ -104,7 +106,7 @@ final class SelectionCopyController: NSObject {
 
     private func received(_ element: AXUIElement, _ name: String) {
         if name == kAXSelectedTextChangedNotification {
-            guard mouseDown == nil, NSEvent.pressedMouseButtons & 1 == 0 else { return }
+            guard (UserDefaults.standard.string(forKey: "selection.direction") ?? "any") == "any", mouseDown == nil, NSEvent.pressedMouseButtons & 1 == 0 else { return }
             schedule(hint: element, mouse: nil)
         } else {
             invalidate()
@@ -121,6 +123,10 @@ final class SelectionCopyController: NSObject {
             mouseDown = nil
             let end = NSEvent.mouseLocation
             let dragged = start.map { hypot(end.x - $0.x, end.y - $0.y) >= 3 } ?? false
+            let direction = UserDefaults.standard.string(forKey: "selection.direction") ?? "any"
+            if direction != "any" {
+                guard dragged, let start, (direction == "right" ? end.x - start.x >= 3 : start.x - end.x >= 3) else { return }
+            }
             if dragged || event.clickCount >= 2 || event.modifierFlags.contains(.shift) {
                 schedule(hint: nil, mouse: end)
             }
@@ -142,11 +148,11 @@ final class SelectionCopyController: NSObject {
         panel?.orderOut(nil)
     }
 
-    private func schedule(hint: AXUIElement?, mouse: CGPoint?, copy: SelectionSnapshot? = nil) {
+    private func schedule(hint: AXUIElement?, mouse: CGPoint?, copy: SelectionSnapshot? = nil, action: SelectionAction = .copy) {
         invalidate()
         guard enabled, pid > 0, let desktop = NSScreen.screens.first else { return }
         let request = Request(version: version, pid: pid, hint: hint, mouse: mouse,
-                              desktopTop: desktop.frame.maxY, copy: copy)
+                              desktopTop: desktop.frame.maxY, copy: copy, action: action)
         if copy != nil {
             pending = request
             beginNext()
@@ -178,7 +184,7 @@ final class SelectionCopyController: NSObject {
                    NSWorkspace.shared.frontmostApplication?.processIdentifier == request.pid,
                    AXIsProcessTrusted(), !IsSecureEventInputEnabled() {
                     if let original = request.copy {
-                        selection.copyIfUnchanged(since: original, to: .general)
+                        selection.copyIfUnchanged(since: original, to: .general, action: request.action)
                     } else {
                         self.present(selection, mouse: request.mouse, desktopTop: request.desktopTop)
                     }
@@ -197,21 +203,24 @@ final class SelectionCopyController: NSObject {
             point = NSEvent.mouseLocation
         }
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else { return }
-        let panel = self.panel ?? SelectionPanel(target: self, action: #selector(copySelection))
+        let style = SelectionStyle()
+        if panelStyle != style { panel?.orderOut(nil); panel = nil; panelStyle = style }
+        let panel = self.panel ?? SelectionPanel(target: self, action: #selector(copySelection(_:)), style: style)
         self.panel = panel
         displayed = selection
         panel.present(near: point, within: screen.visibleFrame)
         let work = DispatchWorkItem { [weak self] in self?.invalidate() }
         expiry = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: work)
+        let duration = UserDefaults.standard.object(forKey: "selection.duration") as? Int ?? 8
+        DispatchQueue.main.asyncAfter(deadline: .now() + Double(min(12, max(3, duration))), execute: work)
     }
 
-    @objc private func copySelection() {
+    @objc private func copySelection(_ button: NSButton) {
         guard let displayed, NSWorkspace.shared.frontmostApplication?.processIdentifier == displayed.pid else {
             invalidate()
             return
         }
-        schedule(hint: displayed.element, mouse: nil, copy: displayed)
+        schedule(hint: displayed.element, mouse: nil, copy: displayed, action: SelectionAction(rawValue: button.tag) ?? .copy)
     }
 }
 
@@ -223,11 +232,25 @@ private struct SelectionSnapshot {
     let range: CFRange?
     let marker: CFTypeRef?
     let bounds: CGRect?
+    var sourceHit: SelectionHit? = nil
 
-    func copyIfUnchanged(since original: Self, to board: NSPasteboard) {
+    func copyIfUnchanged(since original: Self, to board: NSPasteboard, action: SelectionAction = .copy) {
         guard matches(original) else { return }
+        let output: String
+        switch action {
+        case .copy: output = text
+        case .uppercase: output = text.uppercased()
+        case .lowercase: output = text.lowercased()
+        case .dictionary:
+            var link = URLComponents()
+            link.scheme = "dict"
+            link.host = ""
+            link.path = "/" + text
+            if let url = link.url { NSWorkspace.shared.open(url) }
+            return
+        }
         board.clearContents()
-        board.setString(text, forType: .string)
+        board.setString(output, forType: .string)
     }
 
     private func matches(_ other: Self) -> Bool {
@@ -273,6 +296,25 @@ private enum SelectionOrigin {
     }
 }
 
+private struct SelectionHit {
+    let point: CGPoint
+    let element: AXUIElement
+
+    static func resolve(at point: CGPoint?, previous: Self?,
+                        lookup: (CGPoint) -> SelectionOrigin) -> (origin: SelectionOrigin, captured: Self?) {
+        // Clicking our floating panel moves the pointer away from the source.
+        // Re-hit-test its original AX screen coordinate before reading the selection again.
+        guard let point = previous?.point ?? point else { return (.absent, nil) }
+        let origin = lookup(point)
+        if let previous {
+            guard case .found(let current) = origin, CFEqual(previous.element, current) else {
+                return (.failed, nil)
+            }
+        }
+        return (origin, origin.element.map { SelectionHit(point: point, element: $0) })
+    }
+}
+
 private enum SelectionReader {
     static func read(pid: pid_t, hint: AXUIElement?, hit: CGPoint?,
                      previous: SelectionSnapshot?) -> SelectionSnapshot? {
@@ -282,15 +324,14 @@ private enum SelectionReader {
         var focusedValue: CFTypeRef?
         let focusStatus = AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &focusedValue)
         let focus = SelectionOrigin(status: focusStatus, value: focusedValue)
-        var hitOrigin = SelectionOrigin.absent
-        if let hit {
+        let resolvedHit = SelectionHit.resolve(at: hit, previous: previous?.sourceHit) { point in
             var hitElement: AXUIElement?
-            let hitStatus = AXUIElementCopyElementAtPosition(app, Float(hit.x), Float(hit.y), &hitElement)
-            hitOrigin = SelectionOrigin(status: hitStatus, value: hitElement)
+            let status = AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hitElement)
+            return SelectionOrigin(status: status, value: hitElement)
         }
         // Bound work on deep AX trees and slow clients. The controller coalesces later input.
         let deadline = ProcessInfo.processInfo.systemUptime + 0.8
-        guard let verified = verifiedSources(focus: focus, hit: hitOrigin, hint: hint, pid: pid, deadline: deadline)
+        guard let verified = verifiedSources(focus: focus, hit: resolvedHit.origin, hint: hint, pid: pid, deadline: deadline)
         else { return nil }
         let candidates = previous.map { [$0.element] } ?? verified
 
@@ -318,7 +359,7 @@ private enum SelectionReader {
                 bounds = rectangle(parameter(kAXBoundsForRangeParameterizedAttribute, of: item, value: rangeObject))
             }
             return SelectionSnapshot(pid: pid, element: item, focus: focus.element, text: text,
-                                     range: range, marker: marker, bounds: bounds)
+                                     range: range, marker: marker, bounds: bounds, sourceHit: resolvedHit.captured)
         }
         return nil
     }
@@ -436,8 +477,12 @@ private final class SelectionPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
-    init(target: AnyObject, action: Selector) {
-        let size = NSSize(width: 83, height: 36)
+    init(target: AnyObject, action: Selector, style: SelectionStyle = SelectionStyle()) {
+        let widths: [CGFloat] = style.actions.map { item in
+            if style.compact { return 36 }
+            return CGFloat(item.title.count * 14 + 38)
+        }
+        let size = NSSize(width: widths.reduce(8, +), height: 36)
         super.init(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel],
                    backing: .buffered, defer: false)
         isFloatingPanel = true
@@ -457,17 +502,23 @@ private final class SelectionPanel: NSPanel {
         material.layer?.masksToBounds = true
         contentView = material
 
-        let button = SelectionButton(title: "复制", target: target, action: action)
-        button.setButtonType(.momentaryChange)
-        button.isBordered = false
-        button.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil)
-        button.imagePosition = .imageLeading
-        button.imageHugsTitle = true
-        button.font = .systemFont(ofSize: 13, weight: .medium)
-        button.refusesFirstResponder = true
-        button.frame = material.bounds
-        button.autoresizingMask = [.width, .height]
-        material.addSubview(button)
+        var left: CGFloat = 4
+        for (item, width) in zip(style.actions, widths) {
+            let button = SelectionButton(title: style.compact ? "" : item.title, target: target, action: action)
+            button.setButtonType(.momentaryChange)
+            button.isBordered = false
+            button.tag = item.rawValue
+            button.image = NSImage(systemSymbolName: item.symbol, accessibilityDescription: nil)
+            button.imagePosition = style.compact ? .imageOnly : .imageLeading
+            button.imageHugsTitle = true
+            button.toolTip = item.title
+            button.setAccessibilityLabel(item.title)
+            button.font = .systemFont(ofSize: 13, weight: .medium)
+            button.refusesFirstResponder = true
+            button.frame = NSRect(x: left, y: 0, width: width, height: size.height)
+            material.addSubview(button)
+            left += width
+        }
     }
 
     func present(near point: NSPoint, within screen: NSRect) {

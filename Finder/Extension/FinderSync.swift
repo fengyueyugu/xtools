@@ -32,17 +32,44 @@ final class XToolsFinderSync: FIFinderSync {
             item.isEnabled = enabled
             submenu.addItem(item)
         }
+        let create = NSMenuItem(title: "新建文件", action: nil, keyEquivalent: "")
+        let templates = NSMenu()
+        for (command, selector) in [(FinderCommand.newText, background ? #selector(createTextHere(_:)) : #selector(createText(_:))), (.newMarkdown, background ? #selector(createMarkdownHere(_:)) : #selector(createMarkdown(_:))), (.newRTF, background ? #selector(createRTFHere(_:)) : #selector(createRTF(_:)))] {
+            let item = NSMenuItem(title: command.title, action: selector, keyEquivalent: "")
+            item.target = self
+            templates.addItem(item)
+        }
+        create.submenu = templates
+        submenu.addItem(create)
+        submenu.addItem(.separator())
         add(.copyPaths, background ? #selector(copyContainer(_:)) : #selector(copyItems(_:)))
-        if !background { add(.cut, #selector(cutItems(_:))) }
+        if !background {
+            add(.cut, #selector(cutItems(_:)))
+            add(.copyTo, #selector(copyToFolder(_:)))
+            add(.moveTo, #selector(moveToFolder(_:)))
+        }
         add(.paste, background ? #selector(pasteInContainer(_:)) : #selector(pasteInItem(_:)),
             enabled: NSPasteboard.general.availableType(from: [.init("local.xtools.cut")]) != nil)
         submenu.addItem(.separator())
         add(.terminal, background ? #selector(terminalInContainer(_:)) : #selector(terminalInItem(_:)))
+        add(.appleTerminal, background ? #selector(systemTerminalInContainer(_:)) : #selector(systemTerminalInItem(_:)))
+        add(.favorite, #selector(openFavorite(_:)))
         group.submenu = submenu
         menu.addItem(group)
         return menu
     }
 
+    @objc private func createText(_ sender: Any?) { run(.newText) }
+    @objc private func createMarkdown(_ sender: Any?) { run(.newMarkdown) }
+    @objc private func createRTF(_ sender: Any?) { run(.newRTF) }
+    @objc private func createTextHere(_ sender: Any?) { run(.newText, container: true) }
+    @objc private func createMarkdownHere(_ sender: Any?) { run(.newMarkdown, container: true) }
+    @objc private func createRTFHere(_ sender: Any?) { run(.newRTF, container: true) }
+    @objc private func copyToFolder(_ sender: Any?) { run(.copyTo) }
+    @objc private func moveToFolder(_ sender: Any?) { run(.moveTo) }
+    @objc private func systemTerminalInContainer(_ sender: Any?) { run(.appleTerminal, container: true) }
+    @objc private func systemTerminalInItem(_ sender: Any?) { run(.appleTerminal) }
+    @objc private func openFavorite(_ sender: Any?) { run(.favorite, container: true) }
     @objc private func copyItems(_ sender: Any?) { run(.copyPaths) }
     @objc private func copyContainer(_ sender: Any?) { run(.copyPaths, container: true) }
     @objc private func cutItems(_ sender: Any?) { run(.cut) }

@@ -9,14 +9,20 @@ trap 'rm -rf "$stage"' EXIT
 app="$stage/XTools.app"
 mkdir -p "$app/Contents/"{MacOS,Helpers,Resources}
 cp App/Info.plist "$app/Contents/Info.plist"
+XTOOLS_VERSION=$(Scripts/version.sh)
+XTOOLS_BUILD_NUMBER=$(Scripts/version.sh --build)
+export XTOOLS_VERSION XTOOLS_BUILD_NUMBER
+/usr/bin/plutil -replace CFBundleShortVersionString -string "$XTOOLS_VERSION" "$app/Contents/Info.plist"
+/usr/bin/plutil -replace CFBundleVersion -string "$XTOOLS_BUILD_NUMBER" "$app/Contents/Info.plist"
 xcrun swiftc -O App/Brand.swift Scripts/MakeIcon.swift -o "$stage/MakeIcon"
 "$stage/MakeIcon" "$stage/AppIcon.iconset"
 iconutil -c icns "$stage/AppIcon.iconset" -o "$app/Contents/Resources/AppIcon.icns"
 bash Gestures/build.sh "$app/Contents/Helpers"
 codesign --force --sign "${CODE_SIGN_IDENTITY:--}" "$app/Contents/Helpers/XToolsTouch"
 bash Finder/build.sh "$app"
+bash Fans/build.sh "$app"
 xcrun swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos14.0" \
-    App/*.swift Gestures/*.swift Finder/Shared/*.swift Finder/Host/*.swift Selection/*.swift \
+    App/*.swift Gestures/*.swift Finder/Shared/*.swift Finder/Host/*.swift Selection/*.swift Shortcuts/*.swift Fans/*.swift Screenshots/*.swift \
     -o "$app/Contents/MacOS/XTools"
 codesign --force --sign "${CODE_SIGN_IDENTITY:--}" "$app"
 codesign --verify --deep --strict "$app"

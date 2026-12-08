@@ -53,6 +53,13 @@ final class GesturePreview: ObservableObject {
 
 struct GestureTestView: View {
     @ObservedObject var model: GesturePreview
+    @ObservedObject private var rules = GestureBindingStore.shared
+    private var matchingActions: String {
+        guard model.last != .none else { return "" }
+        let matches = rules.bindings.filter { $0.trigger == model.last && $0.enabled }
+        if matches.isEmpty { return "未绑定动作" }
+        return matches.map { $0.scope.label + " · " + $0.action.label }.joined(separator: " / ")
+    }
     private let ink = Color(red: 0.02, green: 0.54, blue: 0.46)
 
     var body: some View {
@@ -99,9 +106,9 @@ struct GestureTestView: View {
             HStack {
                 Text(model.last.label).font(.headline)
                 Spacer()
-                Text(model.last.action).foregroundStyle(.secondary)
+                Text(matchingActions).foregroundStyle(.secondary)
             }
-            Text("一指固定，另一指在它的左侧或右侧轻点。四指连续轻点两次可预览关窗。")
+            Text("轻点或向同一方向滑动后抬起手指，即可查看已绑定的操作。")
                 .font(.callout).foregroundStyle(.secondary)
         }
         .padding(26)

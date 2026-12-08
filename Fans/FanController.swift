@@ -1,0 +1,219 @@
+import AppKit
+import Foundation
+
+struct FanReading: Decodable, Identifiable {
+    let id: Int
+    let rpm, minimum, maximum, target, mode: Int
+    let writable: Bool
+
+    var modeLabel: String {
+        switch mode {
+        case 0: return "系统自动"
+        case 3: return "固件接管（模式 3）"
+        case 1: return "手动控制"
+        default: return "模式未知"
+        }
+    }
+}
+
+struct FanSnapshot: Decodable {
+    let custom: Bool
+    let fans: [FanReading]
+}
+
+@MainActor final class FanController: ObservableObject {
+    static let shared = FanController()
+
+    @Published private(set) var snapshot: FanSnapshot?
+    @Published private(set) var readError: String?
+    @Published private(set) var message = ""
+    @Published private(set) var busy = false
+    @Published private(set) var mayStop = false
+    @Published private(set) var targetConfirmed = false
+    private var observation: Process?
+    private var observationInput: FileHandle?
+    private var observerVersion = 0
+    private var keeper: Process?
+    private var keeperInput: FileHandle?
+    private var authorization: Process?
+    private var desired: [Int: Int] = [:]
+    private let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/XToolsFan")
+
+    func observe() {
+        guard observation == nil else { return }
+        observerVersion &+= 1
+        let version = observerVersion
+        let task = Process(), input = Pipe(), output = Pipe(), errors = Pipe()
+        task.executableURL = helper
+        task.arguments = ["monitor"]
+        task.standardInput = input
+        task.standardOutput = output
+        task.standardError = errors
+        do { try task.run() } catch {
+            readError = "无法启动风扇读数。\(error.localizedDescription)"
+            return
+        }
+        observation = task
+        observationInput = input.fileHandleForWriting
+        readError = nil
+        // A blocking pipe reader sleeps between samples and exists only while this page is visible.
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            var pending = Data()
+            let handle = output.fileHandleForReading
+            while true {
+                let bytes = handle.availableData
+                if bytes.isEmpty { break }
+                pending.append(bytes)
+                while let newline = pending.firstIndex(of: 10) {
+                    let line = pending[..<newline]
+                    if let sample = try? JSONDecoder().decode(FanSnapshot.self, from: line) {
+                        DispatchQueue.main.async { [weak self] in self?.accept(sample, version: version) }
+                    }
+                    pending.removeSubrange(...newline)
+                }
+            }
+            let detail = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.observerVersion == version else { return }
+                self.observation = nil
+                self.observationInput = nil
+                self.readError = detail.isEmpty ? "读数已中断，请重试。" : detail
+            }
+        }
+    }
+
+    private func accept(_ sample: FanSnapshot, version: Int) {
+        guard version == observerVersion else { return }
+        snapshot = sample
+        readError = nil
+        if mayStop, !desired.isEmpty {
+            targetConfirmed = desired.allSatisfy { id, target in
+                sample.fans.contains { $0.id == id && $0.mode == 1 && abs($0.target - target) <= 80 }
+            }
+        }
+    }
+
+    func stopObserving() {
+        observerVersion &+= 1
+        try? observationInput?.close()
+        observationInput = nil
+        observation = nil
+        snapshot = nil
+    }
+
+    func boost(index: Int, rpm: Int, minutes: Int) {
+        guard !busy, let sample = snapshot, [1, 5, 10, 30].contains(minutes) else { return }
+        let chosen = sample.fans.filter { index == -1 || $0.id == index }
+        guard !chosen.isEmpty, chosen.allSatisfy({ $0.writable && $0.mode == 0 && $0.maximum > $0.minimum }) else {
+            message = "请先确认所选风扇支持控制并处于系统自动模式。"; return
+        }
+        guard rpm == 0 || (sample.custom && index >= 0 &&
+                chosen.allSatisfy { rpm >= max($0.minimum, $0.target, $0.rpm) && rpm <= $0.maximum }) else {
+            message = "自定义目标需要位于硬件范围内，并高于当前系统需求。"; return
+        }
+        let child = Process(), pipe = Pipe()
+        child.executableURL = helper
+        child.arguments = ["keeper"]
+        child.standardInput = pipe
+        child.standardOutput = FileHandle.nullDevice
+        do { try child.run() } catch { message = error.localizedDescription; return }
+        keeper = child
+        keeperInput = pipe.fileHandleForWriting
+        desired = Dictionary(uniqueKeysWithValues: chosen.map { ($0.id, rpm == 0 ? $0.maximum : rpm) })
+        mayStop = true
+        authorize(["boost", String(index), String(rpm), String(minutes * 60), String(child.processIdentifier)])
+    }
+
+    func automatic(index: Int) {
+        if mayStop {
+            stopLease()
+            message = "正在交还系统控制…"
+        } else if !busy {
+            authorize(["auto", String(index)])
+        }
+    }
+
+    private func stopLease() {
+        try? keeperInput?.close()
+        keeperInput = nil
+        keeper = nil
+        mayStop = false
+        targetConfirmed = false
+        desired.removeAll()
+    }
+
+    // The authorization dialog is scoped to this invocation. The root shell copies the
+    // nested signed executable to a root-only directory and checks its build fingerprint
+    // before running it. No user-writable executable path is launched as root.
+    private static let launcher = #"""
+    set -eu
+    umask 077
+    base=/private/var/run/local.xtools.fan-snapshots
+    /bin/mkdir -p "$base"
+    [ -d "$base" ] && [ ! -L "$base" ] && [ "$(/usr/bin/stat -f '%u:%Lp' "$base")" = 0:700 ] || exit 1
+    now=$(/bin/date +%s)
+    for old in "$base"/lease.????????; do
+        [ -d "$old" ] && [ ! -L "$old" ] || continue
+        modified=$(/usr/bin/stat -f %m "$old") || continue
+        if [ "$((now - modified))" -gt 3600 ]; then
+            /bin/rm -f "$old/fan"
+            /bin/rmdir "$old" 2>/dev/null || :
+        fi
+    done
+    stage=$(/usr/bin/mktemp -d "$base/lease.XXXXXXXX")
+    trap '/bin/rm -f "$stage/fan"; /bin/rmdir "$stage" 2>/dev/null || :' EXIT
+    /bin/cp "$1" "$stage/fan"
+    /bin/chmod 700 "$stage/fan"
+    digest=$(/usr/bin/shasum -a 256 "$stage/fan" | /usr/bin/cut -d ' ' -f 1)
+    [ "$digest" = "$2" ] || { echo '风扇组件校验失败，请重新安装 XTools' >&2; exit 1; }
+    shift 2
+    "$stage/fan" "$@"
+    """#
+
+    private static let administratorRequest = """
+    on run inputs
+      set cmd to "/usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/sh -c " & quoted form of (item 1 of inputs) & " xtools-fan"
+      repeat with i from 2 to count of inputs
+        set cmd to cmd & " " & quoted form of (item i of inputs)
+      end repeat
+      with timeout of 2100 seconds
+        return do shell script cmd with administrator privileges with prompt "XTools 需要授权以调整风扇，结束时将恢复系统自动控制。"
+      end timeout
+    end run
+    """
+
+    private func authorize(_ args: [String]) {
+        guard let digest = Bundle.main.object(forInfoDictionaryKey: "XToolsFanSHA256") as? String,
+              digest.count == 64, digest.allSatisfy(\.isHexDigit) else {
+            message = "风扇组件缺少构建签名信息。"; stopLease(); return
+        }
+        let task = Process(), out = Pipe(), err = Pipe()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        task.arguments = ["-e", Self.administratorRequest, Self.launcher, helper.path, digest] + args
+        task.standardOutput = out
+        task.standardError = err
+        task.terminationHandler = { [weak self] completed in
+            let data = (completed.terminationStatus == 0 ? out : err).fileHandleForReading.readDataToEndOfFile()
+            let detail = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.stopLease()
+                self.busy = false
+                self.authorization = nil
+                if detail.contains("(-128)") { self.message = "已取消管理员授权。" }
+                else if detail.isEmpty { self.message = "操作已结束，请核对当前模式。" }
+                else { self.message = detail }
+            }
+        }
+        do {
+            try task.run()
+            authorization = task
+            busy = true
+            message = "等待管理员授权和硬件确认…"
+        } catch {
+            message = error.localizedDescription
+            stopLease()
+        }
+    }
+}

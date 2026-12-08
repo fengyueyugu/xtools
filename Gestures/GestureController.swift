@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Combine
 import SwiftUI
 
 /// All public methods are called on the app's main thread.
@@ -26,6 +27,8 @@ final class GestureController: NSObject, NSWindowDelegate {
     private var tapInterval = 0.5
 
     private let actions = GestureActions()
+    private var activeMask: UInt32 = 0
+    private var rulesToken: AnyCancellable?
     private var preview: GesturePreview?
     private var window: NSWindow?
     private var observers: [NSObjectProtocol] = []
@@ -34,6 +37,11 @@ final class GestureController: NSObject, NSWindowDelegate {
 
     override init() {
         super.init()
+        rulesToken = GestureBindingStore.shared.$bindings.dropFirst().sink { [weak self] _ in
+            self?.activeSince = ProcessInfo.processInfo.systemUptime
+            self?.actions.invalidate()
+            DispatchQueue.main.async { self?.configure() }
+        }
         actions.onOutcome = { [weak self] in self?.onActionOutcome?($0) }
         observe(NSWorkspace.willSleepNotification) { $0.sleeping = true; $0.configure() }
         observe(NSWorkspace.didWakeNotification) { $0.sleeping = false; $0.configure() }
@@ -151,7 +159,9 @@ final class GestureController: NSObject, NSWindowDelegate {
     private func configure() {
         let desired = context.mode(enabled: enabled, suspended: sleeping || inactiveSession,
                                    testPaused: preview?.paused == true)
-        if let desired, mode == desired, process?.isRunning == true { return }
+        let mask = desired == .preview ? TrackpadGesture.previewMask : GestureBindingStore.shared.extraMask
+        if let desired, mode == desired, activeMask == mask, process?.isRunning == true { return }
+        activeMask = mask
         shutdownCapture()
         guard let desired else {
             if sleeping || inactiveSession { status = "会话已暂停" }
@@ -168,7 +178,7 @@ final class GestureController: NSObject, NSWindowDelegate {
         let task = Process()
         task.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/XToolsTouch")
         tapInterval = min(1.2, max(0.2, NSEvent.doubleClickInterval))
-        task.arguments = (desired == .preview ? ["--preview"] : []) + ["--interval", String(tapInterval)]
+        task.arguments = (desired == .preview ? ["--preview"] : []) + ["--interval", String(tapInterval), "--patterns", String(activeMask)]
         let input = Pipe(), output = Pipe()
         task.standardInput = input
         task.standardOutput = output

@@ -1,5 +1,7 @@
 mod four;
+mod multi;
 use four::{FourDoubleTap, Progress};
+use multi::MultiFinger;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -18,6 +20,25 @@ enum Gesture {
     TipRight = 2,
     FourDoubleTap = 3,
     FirstFourTap = 4,
+    ThreeTap = 5,
+    FiveTap = 6,
+    ThreeLeft = 7,
+    ThreeRight = 8,
+    ThreeUp = 9,
+    ThreeDown = 10,
+    FourLeft = 11,
+    FourRight = 12,
+    FourUp = 13,
+    FourDown = 14,
+    FiveLeft = 15,
+    FiveRight = 16,
+    FiveUp = 17,
+    FiveDown = 18,
+    TwoTap = 19,
+    TwoLeft = 20,
+    TwoRight = 21,
+    TwoUp = 22,
+    TwoDown = 23,
 }
 
 #[derive(Default)]
@@ -26,6 +47,7 @@ pub struct Recognizer {
     wait_for_release: bool,
     tip: TipState,
     four: FourDoubleTap,
+    extra: MultiFinger,
 }
 
 impl Recognizer {
@@ -62,20 +84,28 @@ impl Recognizer {
         let (next_tip, tip_gesture) = self.tip.advance(&frame);
         self.tip = next_tip;
         let four_gesture = self.four.observe(&frame);
-        if tip_gesture == Gesture::None {
+        let primary = if tip_gesture == Gesture::None {
             four_gesture
         } else {
             tip_gesture
+        };
+        let extra = self.extra.observe(&frame, primary);
+        if primary == Gesture::None {
+            extra
+        } else {
+            primary
         }
     }
 
     fn reject_input(&mut self, wait_for_release: bool) {
         let interval = self.four.interval;
+        let mask = self.extra.mask;
         *self = Self {
             wait_for_release,
             ..Self::default()
         };
         self.four.interval = interval;
+        self.extra.mask = mask;
         self.four.progress = Progress::BrokenStream;
     }
 }
@@ -275,5 +305,15 @@ pub unsafe extern "C" fn pad_set_double_tap_interval(recognizer: *mut Recognizer
     }
     if let Some(r) = unsafe { recognizer.as_mut() } {
         r.four.interval = interval.clamp(0.2, 1.2);
+    }
+}
+
+/// # Safety
+/// A non-null handle must be live and exclusively owned for the duration of this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pad_set_multifinger_mask(recognizer: *mut Recognizer, mask: u32) {
+    if let Some(recognizer) = unsafe { recognizer.as_mut() } {
+        recognizer.extra = MultiFinger::default();
+        recognizer.extra.mask = mask;
     }
 }
