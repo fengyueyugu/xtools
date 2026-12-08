@@ -47,6 +47,9 @@ enum ToolPage: String, CaseIterable, Identifiable {
     @Published private(set) var wantsSelection: Bool
     @Published private(set) var trusted = false
     @Published private(set) var finderEnabled = false
+    @Published private(set) var screenAllowed = false
+    @Published private(set) var accessPromptIssued = false
+    let identity = PermissionIdentity.current()
     @Published private(set) var gestureDetail = ""
     @Published private(set) var lastGestureAction: String?
     @Published private(set) var loginStatus = SMAppService.Status.notRegistered
@@ -71,6 +74,8 @@ enum ToolPage: String, CaseIterable, Identifiable {
 
     func refresh() {
         refreshAccess()
+        let screen = CGPreflightScreenCaptureAccess()
+        if screenAllowed != screen { screenAllowed = screen }
         let finder = FIFinderSyncController.isExtensionEnabled
         if finderEnabled != finder { finderEnabled = finder }
         let login = SMAppService.mainApp.status
@@ -79,7 +84,10 @@ enum ToolPage: String, CaseIterable, Identifiable {
 
     func refreshAccess() {
         let access = AXIsProcessTrusted()
-        if trusted != access { trusted = access }
+        if trusted != access {
+            trusted = access
+            if access { accessPromptIssued = false }
+        }
         let allowGestures = wantsGestures && access
         if gesturesRunning != allowGestures {
             gesturesRunning = allowGestures
@@ -103,7 +111,7 @@ enum ToolPage: String, CaseIterable, Identifiable {
         default: return
         }
         refresh()
-        if enabled && !trusted { requestAccessibility() }
+        // Enabling a tool records the user's intent. Only the permission button opens a system request.
     }
 
     func status(for tool: ToolPage) -> String {
@@ -122,6 +130,10 @@ enum ToolPage: String, CaseIterable, Identifiable {
     func showTest() { gestureController.showTestWindow() }
 
     func requestAccessibility() {
+        refreshAccess()
+        guard !trusted else { return }
+        if accessPromptIssued { openAccessibilitySettings(); return }
+        accessPromptIssued = true
         let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
         _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
     }

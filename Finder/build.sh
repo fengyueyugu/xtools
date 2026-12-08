@@ -11,7 +11,7 @@ xcrun swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos14.0" \
   -parse-as-library -module-name XToolsFinder -Xlinker -e -Xlinker _NSExtensionMain \
   "$finder_dir"/Shared/*.swift "$finder_dir"/Extension/*.swift \
   -o "$plugin/Contents/MacOS/XToolsFinder"
-codesign --force --sign "${CODE_SIGN_IDENTITY:--}" --entitlements "$finder_dir/Extension/Entitlements.plist" "$plugin"
+bash "$finder_dir/../Scripts/sign-code.sh" --entitlements "$finder_dir/Extension/Entitlements.plist" "$plugin"
 python3 - "$finder_dir/Host/Info.fragment.plist" "$app_dir/Contents/Info.plist" <<'PY'
 import plistlib, sys
 from pathlib import Path

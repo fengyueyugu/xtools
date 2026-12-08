@@ -10,6 +10,7 @@ mkdir -p "$install_root"
 if [[ -e "$destination" ]]; then
     installed_id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$destination/Contents/Info.plist")
     [[ "$installed_id" == local.xtools.app ]] || { echo "安装路径已由其他应用使用。" >&2; exit 1; }
+    python3 Scripts/signing-continuity.py --allow-adhoc-migration "$destination" "$app"
     bash Scripts/backup-update.sh "$destination" "$app" "$PWD/build/rollback"
     xcrun swift Scripts/StopForUpdate.swift "$destination"
 fi
