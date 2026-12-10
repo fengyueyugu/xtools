@@ -2,6 +2,7 @@ import SwiftUI
 
 struct MenuBarSettingsView: View {
     @ObservedObject var preferences: MenuBarPreferences
+    @Environment(\.colorScheme) private var scheme
     let trusted: Bool
     let authorize: () -> Void
     let preview: (MenuBarDisplay) -> Void
@@ -30,7 +31,7 @@ struct MenuBarSettingsView: View {
                     Image(systemName: display.rightOfNotch == nil ? "display" : "laptopcomputer")
                         .font(.system(size: 19, weight: .medium))
                     Spacer()
-                    if selected { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor) }
+                    if selected { Image(systemName: "checkmark.circle.fill").foregroundStyle(WorkbenchColors.accent(for: scheme)) }
                 }.accessibilityHidden(true)
                 Text(display.name).font(.callout.weight(.semibold)).lineLimit(1)
                 Text(display.sizeLabel).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -43,7 +44,7 @@ struct MenuBarSettingsView: View {
             .padding(12).frame(maxWidth: .infinity, alignment: .leading)
             .modifier(WorkbenchSurface(radius: 14))
             .overlay {
-                RoundedRectangle(cornerRadius: 14).strokeBorder(Color.accentColor.opacity(selected ? 0.52 : 0))
+                RoundedRectangle(cornerRadius: 14).strokeBorder(WorkbenchColors.accent(for: scheme).opacity(selected ? 0.52 : 0))
                     .allowsHitTesting(false)
             }
         }
@@ -70,14 +71,19 @@ struct MenuBarSettingsView: View {
                 .font(.caption).foregroundStyle(.secondary)
             if #available(macOS 27.0, *) {
                 Divider()
-                Toggle("点击系统双箭头时展开 XTools", isOn: Binding(
-                    get: { preferences.settings(for: display.id).followsSystemOverflow },
-                    set: { enabled in
-                        var profile = preferences.settings(for: display.id)
-                        profile.followsSystemOverflow = enabled
-                        preferences.update(profile, for: display.id)
-                    }))
-                    .toggleStyle(.switch)
+                let title = "点击系统双箭头时展开 XTools"
+                HStack {
+                    Text(title).accessibilityHidden(true)
+                    Spacer()
+                    Toggle(title, isOn: Binding(
+                        get: { preferences.settings(for: display.id).followsSystemOverflow },
+                        set: { enabled in
+                            var profile = preferences.settings(for: display.id)
+                            profile.followsSystemOverflow = enabled
+                            preferences.update(profile, for: display.id)
+                        }))
+                        .toggleStyle(.switch).labelsHidden().accessibilityLabel(title)
+                }
                 Text("系统显示溢出项时，XTools 面板也会在这块屏幕下方展开。")
                     .font(.caption).foregroundStyle(.secondary)
             }

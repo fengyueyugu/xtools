@@ -1,6 +1,16 @@
 import AppKit
 import SwiftUI
 
+enum WorkbenchColors {
+    static func accent(for scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 1.0, green: 0.69, blue: 0.51) : Color(red: 0.63, green: 0.22, blue: 0.12)
+    }
+
+    static func controlTint(for scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0.56, green: 0.25, blue: 0.16) : accent(for: scheme)
+    }
+}
+
 struct WorkbenchSurface: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.colorSchemeContrast) private var contrast
@@ -16,6 +26,7 @@ struct WorkbenchSurface: ViewModifier {
                 } else if #available(macOS 26.0, *) {
                     shape.fill(.clear).glassEffect(.regular.tint(tint), in: shape)
                         .accessibilityHidden(true)
+                        .allowsHitTesting(false)
                 } else {
                     shape.fill(.regularMaterial)
                 }

@@ -28,7 +28,7 @@ struct ControlCenter: View {
         ("文件与图像", [.finder, .screenshots]),
         ("设备", [.fans])
     ]
-    private var accent: Color { scheme == .dark ? Color(red: 1.0, green: 0.62, blue: 0.44) : Color(red: 0.63, green: 0.22, blue: 0.12) }
+    private var accent: Color { WorkbenchColors.accent(for: scheme) }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -40,7 +40,7 @@ struct ControlCenter: View {
         }
         .padding(.horizontal, 12).padding(.top, 5).padding(.bottom, 12)
         .background { WorkbenchBackdrop().ignoresSafeArea() }
-        .tint(accent)
+        .tint(WorkbenchColors.controlTint(for: scheme))
         .sheet(isPresented: $model.showingPermissions) { PermissionPanel(model: model) }
         .alert("XTools", isPresented: Binding(get: { model.feedback != nil }, set: { if !$0 { model.feedback = nil } })) {
             Button("好") { model.feedback = nil }

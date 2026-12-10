@@ -346,6 +346,7 @@ private struct MenuBarPanelEntry: Identifiable {
 
 private struct MenuBarExpansionView: View {
     @ObservedObject var state: MenuBarPanelState
+    @Environment(\.colorScheme) private var scheme
     let select: (MenuBarPanelEntry) -> Void
     let changeScope: (MenuBarScope) -> Void
     let settings: () -> Void
@@ -407,6 +408,7 @@ private struct MenuBarExpansionView: View {
             }
         }
         .font(.callout)
+        .tint(WorkbenchColors.controlTint(for: scheme))
         .modifier(WorkbenchSurface(radius: 20))
         .clipShape(RoundedRectangle(cornerRadius: 20))
     }
