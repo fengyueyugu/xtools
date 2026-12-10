@@ -9,6 +9,9 @@ mkdir -p build
 "${CARGO:-cargo}" clippy --all-targets --locked --manifest-path Gestures/Core/Cargo.toml -- -D warnings
 xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macos14.0" -warnings-as-errors -typecheck \
     App/*.swift Gestures/*.swift Finder/Shared/*.swift Finder/Host/*.swift Selection/*.swift Shortcuts/*.swift Fans/*.swift Screenshots/*.swift
+xcrun swiftc -swift-version 5 -warnings-as-errors App/MenuBarExpansion.swift App/MenuBarItems.swift \
+    App/Tests/MenuBarExpansion/main.swift -o build/check-menu-bar-expansion
+build/check-menu-bar-expansion
 xcrun swiftc -swift-version 5 -warnings-as-errors Finder/Shared/*.swift Finder/Tests/main.swift -o build/check-finder
 build/check-finder
 bash Finder/Tests/bridge-smoke.sh

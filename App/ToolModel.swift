@@ -37,6 +37,7 @@ enum ToolPage: String, CaseIterable, Identifiable {
     @Published var page: ToolPage = .overview
     @Published var pendingGestureAdoption: GestureAdoptionRequest?
     var showGestureBindings: (() -> Void)?
+    var toggleMenuBar: (() -> Void)?
     @Published var querySeed: ShortcutChord?
     let screenshots = ScreenshotTool()
     var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.1" }

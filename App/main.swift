@@ -3,7 +3,9 @@ import SwiftUI
 
 @MainActor private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
     private let model = ToolModel()
+    private let menuBarExpansion = MenuBarExpansion()
     private var statusItem: NSStatusItem?
+    private var statusMenu: NSMenu?
     private var window: NSWindow?
     private var launched = false
     private var activationObserver: NSObjectProtocol?
@@ -12,13 +14,19 @@ import SwiftUI
         installApplicationMenu()
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = Brand.mark(size: 17, template: true)
-        item.button?.toolTip = "XTools"
-        item.button?.setAccessibilityLabel("XTools")
+        item.button?.toolTip = "XTools · 点击展开菜单栏图标 · 右键打开工具菜单"
+        item.button?.setAccessibilityLabel("XTools · 展开菜单栏图标")
+        item.button?.target = self
+        item.button?.action = #selector(statusItemClicked(_:))
+        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         let menu = NSMenu(title: "XTools")
         menu.delegate = self
-        item.menu = menu
+        statusMenu = menu
         statusItem = item
 
+        model.toggleMenuBar = { [weak self] in self?.toggleMenuBar() }
+        menuBarExpansion.openWorkbench = { [weak self] in self?.showPanel() }
+        menuBarExpansion.requestAccessibility = { [weak self] in self?.model.requestAccessibility() }
         model.showGestureBindings = { [weak self] in self?.showPanel() }
         model.screenshots.onNeedsAttention = { [weak self] in
             guard let self else { return }
@@ -50,6 +58,7 @@ import SwiftUI
         let commands = NSMenu(title: "XTools")
         appItem.submenu = commands
         commands.addItem(withTitle: "打开 XTools 工具面板", action: #selector(showPanel), keyEquivalent: ",").target = self
+        commands.addItem(withTitle: "展开菜单栏图标", action: #selector(toggleMenuBar), keyEquivalent: "").target = self
         commands.addItem(withTitle: "测试手势…", action: #selector(showTest), keyEquivalent: "").target = self
         commands.addItem(.separator())
         commands.addItem(withTitle: "隐藏 XTools", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
@@ -82,6 +91,7 @@ import SwiftUI
             return item
         }
         _ = add("打开 XTools 工具面板", #selector(showPanel))
+        _ = add("展开菜单栏图标", #selector(toggleMenuBar))
         menu.addItem(.separator())
         add(model.wantsGestures && !model.trusted ? "触控板手势（等待授权）" : "触控板手势", #selector(toggleGestures)).state = model.wantsGestures ? .on : .off
         _ = add("测试手势…", #selector(showTest))
@@ -167,9 +177,25 @@ import SwiftUI
 
     func applicationWillTerminate(_ notification: Notification) {
         if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
+        menuBarExpansion.close()
         model.stop()
     }
 
+    func applicationDidChangeScreenParameters(_ notification: Notification) {
+        menuBarExpansion.close()
+    }
+
+    @objc private func statusItemClicked(_ button: NSStatusBarButton) {
+        let event = NSApp.currentEvent
+        if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
+            menuBarExpansion.close()
+            statusMenu?.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        } else {
+            menuBarExpansion.toggle(statusButton: button, event: event)
+        }
+    }
+
+    @objc private func toggleMenuBar() { menuBarExpansion.toggle(on: window?.screen) }
     @objc private func toggleGestures() { model.enable(.gestures, !model.wantsGestures) }
     @objc private func toggleSelection() { model.enable(.selection, !model.wantsSelection) }
     @objc private func showTest() { model.showTest() }

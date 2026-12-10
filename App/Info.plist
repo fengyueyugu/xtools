@@ -13,5 +13,5 @@
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSAccessibilityUsageDescription</key><string>用于切换浏览器标签、关闭前台窗口，以及在选中文字后提供复制按钮。</string>
+  <key>NSAccessibilityUsageDescription</key><string>用于触控板手势、划词复制，以及打开菜单栏图标。</string>
 </dict></plist>

@@ -71,6 +71,16 @@ struct WorkbenchHome: View {
                 }.padding(16).frame(maxWidth:.infinity,minHeight:120,alignment:.topLeading).modifier(WorkbenchSurface())
             }
             VStack(alignment:.leading,spacing:0) {
+                Button { model.toggleMenuBar?() } label: {
+                    HStack(spacing:12) {
+                        Image(systemName:"menubar.rectangle").frame(width:22)
+                        Text("菜单栏图标").font(.body.weight(.medium))
+                        Spacer()
+                        Text("展开").font(.caption).foregroundStyle(.secondary)
+                        Image(systemName:"chevron.right").font(.caption2).foregroundStyle(.tertiary)
+                    }.padding(.horizontal,16).padding(.vertical,10).contentShape(Rectangle())
+                }.buttonStyle(WorkbenchPress()).accessibilityLabel("展开菜单栏图标")
+                Divider().padding(.leading,50)
                 ForEach([ToolPage.finder,.selection,.fans]) { item in
                     Button { model.page = item } label: {
                         HStack(spacing:12) {
