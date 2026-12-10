@@ -67,10 +67,17 @@ enum ShortcutInventory {
 @MainActor final class ShortcutInspectorModel: ObservableObject {
     typealias Scanner = @Sendable (ShortcutSearchScope, [ShortcutRunningApp], Bool, Bool) -> ShortcutReport
     private typealias Processes = [String:Set<ShortcutRunningApp>]
+    private struct IndexContext: Equatable {
+        let trusted: Bool
+        let keyMap: ShortcutKeyMap
+        let extraLocations: Set<String>
+    }
+
     private struct Snapshot {
         var report: ShortcutReport
         var processes: Processes
         let scanned: Date
+        let context: IndexContext
     }
 
     static let shared = ShortcutInspectorModel()
@@ -80,17 +87,23 @@ enum ShortcutInventory {
     @Published private(set) var progress = ""
     private let running: () -> [ShortcutRunningApp]
     private let trusted: () -> Bool
+    private let extraLocations: () -> [String]
+    private let now: () -> Date
     private let scanner: Scanner?
     private var cache: [ShortcutSearchScope:Snapshot] = [:]
-    private var work: Task<Void,Never>?
+    private var work: (context: IndexContext, task: Task<Void,Never>)?
     private var generation = UUID()
     private var workspaceObserver: NSKeyValueObservation?
     private var pendingChange: Task<Void,Never>?
     private var visible = false
 
-    init(running: (() -> [ShortcutRunningApp])? = nil, trusted: (() -> Bool)? = nil, scan: Scanner? = nil) {
+    init(running: (() -> [ShortcutRunningApp])? = nil, trusted: (() -> Bool)? = nil,
+         extraLocations: @escaping () -> [String] = { ShortcutScanLocations.paths },
+         now: @escaping () -> Date = Date.init, scan: Scanner? = nil) {
         self.running = running ?? { ShortcutInventory.running() }
         self.trusted = trusted ?? { AXIsProcessTrusted() }
+        self.extraLocations = extraLocations
+        self.now = now
         self.scanner = scan
     }
 
@@ -128,7 +141,7 @@ enum ShortcutInventory {
 
     private func cancelScan() {
         generation = UUID()
-        work?.cancel()
+        work?.task.cancel()
         work = nil
         progress = ""
     }
@@ -139,28 +152,42 @@ enum ShortcutInventory {
         report = ShortcutReport()
         completed = nil
         guard visible else { return }
-        if let snapshot = cache[scope], Date().timeIntervalSince(snapshot.scanned) < 300,
-           trusted() == snapshot.report.trusted {
+        let context = indexContext()
+        if let snapshot = cache[scope], snapshot.context == context {
             reconcile(snapshot, with:running())
         } else {
-            refresh()
+            refresh(context: context, deep: cache[scope]?.report.deep ?? false)
         }
     }
 
     func refresh(deep: Bool = false) {
         guard visible else { return }
+        refresh(context: indexContext(), deep: deep)
+    }
+
+    private func indexContext() -> IndexContext {
+        IndexContext(trusted: trusted(), keyMap: ShortcutKeyMap(), extraLocations: scope == .all ? Set(extraLocations()) : [])
+    }
+
+    private func refresh(context: IndexContext, deep: Bool) {
         cancelScan()
+        if cache[scope]?.context != context {
+            cache[scope] = nil
+            report = ShortcutReport()
+            completed = nil
+        }
         let apps = running()
-        launch(scanScope:scope, apps:apps, allProcesses:apps, deep:deep, base:nil)
+        launch(scanScope: scope, apps: apps, allProcesses: apps, context: context, deep: deep, base: nil)
     }
 
     func syncRunning() {
-        guard visible, let snapshot = cache[scope] else { return }
-        if snapshot.report.trusted != trusted() {
-            if work == nil { refresh(deep:snapshot.report.deep) }
-            return
+        guard visible else { return }
+        let context = indexContext()
+        if let snapshot = cache[scope], snapshot.context == context {
+            reconcile(snapshot, with: running())
+        } else if work?.context != context {
+            refresh(context: context, deep: cache[scope]?.report.deep ?? false)
         }
-        reconcile(snapshot,with:running())
     }
 
     private func reconcile(_ snapshot: Snapshot, with apps: [ShortcutRunningApp]) {
@@ -184,21 +211,24 @@ enum ShortcutInventory {
             return
         }
         // Both scopes update only the affected running bundles. Their new PIDs invalidate live menus.
-        launch(scanScope:.running,apps:newcomers,allProcesses:apps,deep:snapshot.report.deep,base:next)
+        launch(scanScope: .running, apps: newcomers, allProcesses: apps, context: snapshot.context,
+               deep: snapshot.report.deep, base: next)
     }
 
     private func launch(scanScope: ShortcutSearchScope, apps: [ShortcutRunningApp],
-                        allProcesses: [ShortcutRunningApp], deep: Bool, base: Snapshot?) {
+                        allProcesses: [ShortcutRunningApp], context: IndexContext, deep: Bool, base: Snapshot?) {
         generation = UUID()
         let token = generation, chosenScope = scope
-        let map = ShortcutKeyMap(), access = trusted(), scanner = self.scanner
-        progress = base == nil ? "正在读取系统和应用快捷键" : "正在更新运行中应用"
-        work = Task.detached(priority:.utility) { [weak self] in
+        let scanner = self.scanner
+        progress = base == nil ? "正在读取系统和应用快捷键" : "正在更新 \(Set(apps.map(\.id)).count) 个运行中应用"
+        let task = Task.detached(priority:.utility) { [weak self] in
             let result: ShortcutReport
             if let scanner {
-                result = scanner(scanScope,apps,access,deep)
+                result = scanner(scanScope, apps, context.trusted, deep)
             } else {
-                result = ShortcutInventory.scan(map:map,running:apps,trusted:access,scope:scanScope,deep:deep) { message in
+                result = ShortcutInventory.scan(map: context.keyMap, running: apps, trusted: context.trusted,
+                                                scope: scanScope, deep: deep) { message in
+                    guard base == nil else { return }
                     Task { @MainActor [weak self] in
                         guard let self, self.generation == token, self.work != nil else { return }
                         self.progress = message
@@ -208,13 +238,18 @@ enum ShortcutInventory {
             guard !Task.isCancelled else { return }
             await MainActor.run { [weak self] in
                 guard let self, self.visible, self.scope == chosenScope, self.generation == token else { return }
+                let current = self.indexContext()
+                guard context == current else {
+                    self.refresh(context: current, deep: deep)
+                    return
+                }
                 self.work = nil
                 self.progress = ""
                 let processes = Dictionary(grouping:allProcesses,by:\.id).mapValues(Set.init)
-                var fresh = base ?? Snapshot(report:result,processes:processes,scanned:Date())
+                var fresh = base ?? Snapshot(report: result, processes: processes, scanned: self.now(), context: context)
                 if base != nil { fresh.report.replaceApplications(from:result, retainingLocations:chosenScope == .all) }
                 fresh.processes = processes
-                fresh.report.trusted = access
+                fresh.report.trusted = context.trusted
                 fresh.report.deep = deep
                 fresh.report.runningIDs = Set(processes.keys).intersection(fresh.report.appNames.keys)
                 self.cache[chosenScope] = fresh
@@ -222,6 +257,7 @@ enum ShortcutInventory {
                 self.syncRunning() // catch launches/terminations during the worker without rescanning installed apps.
             }
         }
+        work = (context, task)
     }
 
     private func publish(_ snapshot: Snapshot) {
@@ -484,6 +520,10 @@ private struct ShortcutCoverageView: View {
                 Button("完成") { dismiss() }.keyboardShortcut(.defaultAction)
             }
             Text("已扫描 \(report.appNames.count) 个应用，读取 \(report.staticCount) 个应用的内置菜单、\(report.liveCount) 个应用的运行中菜单。")
+            if let completed {
+                Text("上次完整读取 \(completed.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if scope == .all {
                 let userApps = report.appKinds.values.filter { $0 == "应用目录" }.count
                 Text("其中 \(userApps) 项位于应用目录，\(report.appKinds.values.filter { $0 == "系统组件" }.count) 项为系统组件。按标识合并了 \(report.duplicateCopies) 个副本，跳过 \(report.excludedBundles) 个非应用或后台包。")

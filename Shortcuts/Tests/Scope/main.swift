@@ -91,6 +91,7 @@ private final class ScanGate: @unchecked Sendable {
     private let lock = NSLock()
     private let release = DispatchSemaphore(value:0)
     private var allStarts = 0
+    private var runningScans: [Set<pid_t>] = []
     private var returnedFirst = false
     let open: ShortcutInstalledApp
     let closed: ShortcutInstalledApp
@@ -98,10 +99,13 @@ private final class ScanGate: @unchecked Sendable {
     init(_ open: ShortcutInstalledApp, _ closed: ShortcutInstalledApp) { self.open = open; self.closed = closed }
 
     var firstAllStarted: Bool { lock.withLock { allStarts > 0 } }
+    var allReadCount: Int { lock.withLock { allStarts } }
     var staleResultReturned: Bool { lock.withLock { returnedFirst } }
+    var runningBatches: [Set<pid_t>] { lock.withLock { runningScans } }
     func releaseFirstAll() { release.signal() }
 
     func scan(_ scope: ShortcutSearchScope, _ running: [ShortcutRunningApp], _ trusted: Bool, _ deep: Bool) -> ShortcutReport {
+        if scope == .running { lock.withLock { runningScans.append(Set(running.map(\.pid))) } }
         var result = ShortcutReport()
         result.trusted = trusted; result.deep = deep
         result.runningIDs = Set(running.map(\.id))
@@ -120,6 +124,66 @@ private final class ScanGate: @unchecked Sendable {
         }
         return result
     }
+}
+
+@MainActor private func cacheReentryTests(open: ShortcutInstalledApp, closed: ShortcutInstalledApp, live: ShortcutRunningApp) async {
+    let gate = ScanGate(open, closed)
+    let firstRead = Date(timeIntervalSinceReferenceDate: 1000)
+    var now = firstRead
+    var running = [live]
+    var access = false
+    var locations = ["/initial-app-folder"]
+    let model = ShortcutInspectorModel(running: { running }, trusted: { access },
+        extraLocations: { locations }, now: { now },
+        scan: { scope, apps, trusted, deep in gate.scan(scope, apps, trusted, deep) })
+    model.enter()
+    await eventually("initial cache was not populated") { model.completed == firstRead }
+
+    model.leave()
+    now = firstRead.addingTimeInterval(3600)
+    model.enter()
+    require(model.completed == firstRead && model.report.appNames[live.id] == live.name && model.progress.isEmpty,
+            "reopening after the old cache window did not display the completed index immediately")
+    require(gate.runningBatches == [[live.pid]], "reopening an unchanged scope started another scan")
+
+    let newcomer = ShortcutRunningApp(id: closed.id, pid: live.pid + 1, url: closed.url, name: closed.name)
+    model.leave()
+    running.append(newcomer)
+    model.enter()
+    require(model.report.appNames[live.id] == live.name, "a newly launched app hid the previous results")
+    await eventually("the new process was not indexed") { model.report.appNames[newcomer.id] == newcomer.name }
+    require(gate.runningBatches == [[live.pid], [newcomer.pid]], "reopening after an app launch read the whole index")
+
+    model.refresh()
+    await eventually("manual refresh did not rebuild the index") { model.completed == now }
+    require(gate.runningBatches.last == [live.pid, newcomer.pid], "manual refresh skipped a running application")
+
+    model.leave()
+    access = true
+    model.enter()
+    require(model.completed == nil, "a snapshot built under different permissions was reused")
+    await eventually("permissions change did not rebuild the index") { model.completed == now && model.report.trusted }
+    require(gate.runningBatches.count == 4, "permissions change did not trigger exactly one full read")
+
+    gate.releaseFirstAll()
+    model.select(.all)
+    await eventually("all-app cache was not populated") { model.completed == now && gate.allReadCount == 1 }
+    let allRead = now
+    now = now.addingTimeInterval(3600)
+    model.select(.running)
+    model.select(.all)
+    require(model.completed == allRead && model.progress.isEmpty && gate.allReadCount == 1,
+            "returning to all apps caused another full read")
+
+    locations = ["/new-app-folder"]
+    model.select(.running)
+    require(model.completed == allRead && gate.runningBatches.count == 4,
+            "additional installation locations invalidated the running cache")
+    model.select(.all)
+    require(model.completed == nil, "the all-app index was reused after its scan locations changed")
+    await eventually("changed locations did not rebuild the all-app index") { model.completed == now && gate.allReadCount == 2 }
+    model.leave()
+    print("Reentry reused both indexes past the old timeout and rebuilt only the affected context")
 }
 
 @MainActor private func eventually(_ label: String, _ condition: () -> Bool) async {
@@ -196,6 +260,7 @@ MainActor.assumeIsolated {
             let root = URL(fileURLWithPath:CommandLine.arguments[1],isDirectory:true)
             let (open,closed,live) = try inventoryAndServiceTests(root:root,layout:ShortcutKeyMap())
             await modelAndViewTests(open:open,closed:closed,live:live)
+            await cacheReentryTests(open:open,closed:closed,live:live)
             exit(0)
         } catch {
             FileHandle.standardError.write(Data("Scope fixture failed: \(error)\n".utf8))

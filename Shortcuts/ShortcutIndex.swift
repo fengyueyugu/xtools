@@ -45,11 +45,11 @@ struct ShortcutReport {
 }
 
 /// Capture the layout on the main thread. Resource/AX workers thereafter operate only on immutable data.
-struct ShortcutKeyMap {
-    private var chars: [String: (UInt16, Bool)] = [:]
+struct ShortcutKeyMap: Equatable {
+    private var chars: [String: ShortcutChord] = [:]
     init() {
-        let input = TISCopyCurrentASCIICapableKeyboardLayoutInputSource().takeRetainedValue()
-        if let prop = TISGetInputSourceProperty(input, kTISPropertyUnicodeKeyLayoutData),
+        if let input = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
+           let prop = TISGetInputSourceProperty(input, kTISPropertyUnicodeKeyLayoutData),
            let bytes = CFDataGetBytePtr(Unmanaged<CFData>.fromOpaque(prop).takeUnretainedValue()) {
             let layout = UnsafeRawPointer(bytes).assumingMemoryBound(to: UCKeyboardLayout.self)
             let type = UInt32(LMGetKbdType())
@@ -62,21 +62,23 @@ struct ShortcutKeyMap {
                         shifted ? 2 : 0, type, OptionBits(kUCKeyTranslateNoDeadKeysMask), &dead, out.count, &length, &out)
                     guard status == noErr, length > 0 else { continue }
                     let character = String(utf16CodeUnits: out, count: length)
-                    if chars[character] == nil { chars[character] = (UInt16(code), shifted) }
+                    if chars[character] == nil {
+                        chars[character] = ShortcutChord(keyCode: UInt16(code), modifiers: shifted ? .shift : [])
+                    }
                 }
             }
         }
         let special: [UInt32: UInt16] = [8:51, 9:48, 13:36, 27:53, 32:49, 127:51, 0xf700:126,
             0xf701:125, 0xf702:123, 0xf703:124, 0xf728:117, 0xf729:115, 0xf72b:119, 0xf72c:116, 0xf72d:121]
-        for (scalar, code) in special { chars[String(UnicodeScalar(scalar)!)] = (code, false) }
+        for (scalar, code) in special { chars[String(UnicodeScalar(scalar)!)] = ShortcutChord(keyCode: code, modifiers: []) }
         for (index, code) in [122,120,99,118,96,97,98,100,101,109,103,111,105,107,113,106,64,79,80,90].enumerated() {
-            chars[String(UnicodeScalar(0xf704 + index)!)] = (UInt16(code), false)
+            chars[String(UnicodeScalar(0xf704 + index)!)] = ShortcutChord(keyCode: UInt16(code), modifiers: [])
         }
     }
 
     func chord(_ key: String, modifiers: NSEvent.ModifierFlags) -> ShortcutChord? {
-        guard !modifiers.contains(.function), let (code, shifted) = chars[key] else { return nil }
-        return ShortcutChord(keyCode: code, modifiers: shifted ? modifiers.union(.shift) : modifiers)
+        guard !modifiers.contains(.function), let mapped = chars[key] else { return nil }
+        return ShortcutChord(keyCode: mapped.keyCode, modifiers: modifiers.union(mapped.modifiers))
     }
 
     func equivalent(_ string: String) -> ShortcutChord? {
