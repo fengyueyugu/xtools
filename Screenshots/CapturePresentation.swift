@@ -6,6 +6,11 @@ import SwiftUI
         let window: NSPanel
         let result: CaptureResult
     }
+    private struct BackgroundReturn {
+        let application: NSRunningApplication?
+        let keyWindow: NSWindow?
+        let restoreCard: Bool
+    }
 
     private let copy: (CaptureResult) throws -> Void
     private let save: (CaptureResult) throws -> Void
@@ -17,12 +22,15 @@ import SwiftUI
     private var cardResult: CaptureResult?
     private var pins: [Pin] = []
     private var activeDrags: [ObjectIdentifier: CaptureDragView] = [:]
-    private var backgroundWindow: NSWindow?
+    private var backgroundWindow: CaptureBackgroundPanel?
+    private var backgroundReturn: BackgroundReturn?
+    private var returningFromBackground = false
     private var suspended = false
     private var hovering = false
     private var remaining: TimeInterval = 8
     private var timerStarted: TimeInterval?
     private var timer: Task<Void, Never>?
+    var ownsBackgroundFocus: Bool { backgroundWindow != nil || returningFromBackground }
 
     init(copy: @escaping (CaptureResult) throws -> Void, save: @escaping (CaptureResult) throws -> Void,
          reveal: @escaping (CaptureResult) throws -> Void, background: @escaping (CaptureResult) -> Void,
@@ -44,14 +52,16 @@ import SwiftUI
         pauseTimer()
         card?.orderOut(nil)
         pins.forEach { $0.window.orderOut(nil) }
+        backgroundWindow?.orderOut(nil)
     }
 
     func resumeAfterCapture(showing result: CaptureResult?, replaced: Bool) {
         suspended = false
         pins.forEach { $0.window.orderFrontRegardless() }
+        backgroundWindow?.orderFrontRegardless()
         if let result { showCard(for: result) }
         else if replaced { dismissCard() }
-        else {
+        else if backgroundWindow == nil {
             card?.orderFrontRegardless()
             hovering = card?.frame.contains(NSEvent.mouseLocation) == true
             scheduleTimer()
@@ -137,8 +147,10 @@ import SwiftUI
             card = window
             cardResult = result
             remaining = 8
-            window.orderFrontRegardless()
-            hovering = window.frame.contains(NSEvent.mouseLocation)
+            if !ownsBackgroundFocus {
+                window.orderFrontRegardless()
+                hovering = window.frame.contains(NSEvent.mouseLocation)
+            }
             scheduleTimer()
         } catch { reportError(error.localizedDescription) }
     }
@@ -165,7 +177,7 @@ import SwiftUI
     }
 
     private func scheduleTimer() {
-        guard card != nil, timer == nil, !suspended, !hovering, activeDrags.isEmpty else { return }
+        guard card != nil, timer == nil, !suspended, !ownsBackgroundFocus, !hovering, activeDrags.isEmpty else { return }
         timerStarted = ProcessInfo.processInfo.systemUptime
         let seconds = remaining
         timer = Task { [weak self] in
@@ -226,10 +238,34 @@ import SwiftUI
 
     func windowWillClose(_ notification: Notification) {
         if let window = notification.object as? NSWindow {
-            if window === backgroundWindow { backgroundWindow = nil }
+            if window === backgroundWindow { finishBackground() }
             else if let index = pins.firstIndex(where: { $0.window === window }) {
                 pins.remove(at: index)
                 pinnedChanged(pins.count)
+            }
+        }
+    }
+
+    private func finishBackground() {
+        let previous = backgroundReturn
+        backgroundWindow = nil
+        backgroundReturn = nil
+        returningFromBackground = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            defer {
+                self.returningFromBackground = false
+                self.scheduleTimer()
+            }
+            guard self.backgroundWindow == nil else { return }
+            if NSApp.isActive, let application = previous?.application {
+                if application.processIdentifier == ProcessInfo.processInfo.processIdentifier {
+                    if previous?.keyWindow?.isVisible == true { previous?.keyWindow?.makeKeyAndOrderFront(nil) }
+                } else { application.activate() }
+            }
+            if previous?.restoreCard == true, !self.suspended {
+                self.card?.orderFrontRegardless()
+                self.hovering = self.card?.frame.contains(NSEvent.mouseLocation) == true
             }
         }
     }
@@ -246,10 +282,22 @@ import SwiftUI
     }
 
     func showBackground(of result: CaptureResult, deliver: @escaping (CGImage, CaptureDestination) throws -> Void) {
-        backgroundWindow?.close()
+        if let backgroundWindow {
+            backgroundWindow.makeKeyAndOrderFront(nil)
+            return
+        }
+        backgroundReturn = BackgroundReturn(application: NSWorkspace.shared.frontmostApplication,
+                                            keyWindow: NSApp.isActive ? NSApp.keyWindow : nil,
+                                            restoreCard: card?.isVisible == true)
+        pauseTimer()
+        hovering = false
+        card?.orderOut(nil)
         let view = CaptureBackgroundView(image: result.image, deliver: deliver)
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 675, height: 510),
-                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        let window = CaptureBackgroundPanel(contentRect: CGRect(x: 0, y: 0, width: 675, height: 510),
+                                            styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
+                                            backing: .buffered, defer: false, screen: screen(for: result))
+        configure(window)
+        window.becomesKeyOnlyIfNeeded = false
         window.title = "截图背景"
         window.contentMinSize = CGSize(width: 420, height: 405)
         window.isReleasedWhenClosed = false
@@ -257,7 +305,6 @@ import SwiftUI
         window.delegate = self
         backgroundWindow = window
         window.center()
-        NSApp.activate()
         window.makeKeyAndOrderFront(nil)
     }
 
@@ -270,6 +317,12 @@ import SwiftUI
             }
         }
     }
+}
+
+@MainActor private final class CaptureBackgroundPanel: NSPanel {
+    override var canBecomeMain: Bool { false }
+    override var canBecomeKey: Bool { true }
+    override func cancelOperation(_ sender: Any?) { performClose(sender) }
 }
 
 @MainActor private final class CapturePassivePanel: NSPanel {

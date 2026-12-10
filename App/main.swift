@@ -151,17 +151,18 @@ import SwiftUI
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
+        let wasEditingBackground = model.screenshots.ownsBackgroundFocus
         DispatchQueue.main.async { [weak self] in
             guard let self, self.launched, NSApp.isActive else { return }
             // System Settings may return to an already-key sheet; update both independent grants.
             if self.window?.isVisible == true { self.model.refresh() }
             self.menuBarExpansion.preferencesChanged()
-            if NSApp.modalWindow == nil && !self.model.showingPermissions { self.restoreWindow() }
+            if !wasEditingBackground && NSApp.modalWindow == nil && !self.model.showingPermissions { self.restoreWindow() }
         }
     }
 
     private func restoreWindow() {
-        guard !model.screenshots.busy else { return }
+        guard !model.screenshots.busy, !model.screenshots.ownsBackgroundFocus else { return }
         let documents = NSApp.orderedWindows.filter { $0.styleMask.contains(.titled) && $0.canBecomeMain }
         if let visible = documents.first(where: { $0.isVisible && !$0.isMiniaturized }) {
             visible.makeKeyAndOrderFront(nil)

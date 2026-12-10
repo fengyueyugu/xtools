@@ -4,15 +4,35 @@ import ImageIO
 import ScreenCaptureKit
 import UniformTypeIdentifiers
 
-enum MarkupTool: CaseIterable {
+enum MarkupTool: CaseIterable, Equatable {
     case arrow, rectangle, cover, text, number
 }
 
-struct CaptureMark {
+struct CaptureMark: Equatable {
+    private struct CaptionLayout {
+        let line: CTLine
+        let frame: CGRect
+        let baseline: CGPoint
+    }
+
     let tool: MarkupTool
     let start: CGPoint
     var end: CGPoint
     var caption = ""
+
+    var isEditableLabel: Bool { tool == .text || tool == .number }
+
+    func editableBounds(in bounds: CGRect) -> CGRect? {
+        guard isEditableLabel, let layout = captionLayout(in: bounds) else { return nil }
+        return layout.frame.intersection(bounds)
+    }
+
+    func editableAnchor(in bounds: CGRect) -> CGPoint? {
+        guard isEditableLabel, let layout = captionLayout(in: bounds) else { return nil }
+        let plate = layout.frame
+        return tool == .number ? CGPoint(x: plate.midX, y: plate.minY)
+            : CGPoint(x: plate.minX, y: plate.midY)
+    }
 
     func translated(x: CGFloat, y: CGFloat) -> Self {
         Self(tool: tool,
@@ -34,7 +54,6 @@ struct CaptureMark {
         let path = CGMutablePath()
         switch tool {
         case .text, .number:
-            guard bounds.contains(start) else { return }
             drawCaption(in: context, bounds: bounds)
             return
         case .cover:
@@ -67,13 +86,17 @@ struct CaptureMark {
         context.restoreGState()
     }
 
-    private func drawCaption(in context: CGContext, bounds: CGRect) {
+    private func captionLayout(in bounds: CGRect) -> CaptionLayout? {
+        guard bounds.contains(start), !caption.isEmpty else { return nil }
+        let number = tool == .number
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 14, weight: .semibold),
+            .font: number ? NSFont.monospacedDigitSystemFont(ofSize: 14, weight: .semibold)
+                          : NSFont.systemFont(ofSize: 13, weight: .semibold),
             NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: 1, alpha: 1)
         ]
         let raw = CTLineCreateWithAttributedString(NSAttributedString(string: caption, attributes: attributes))
-        let available = max(1, bounds.width - 14)
+        let padding: CGFloat = number ? 12 : 16
+        let available = max(1, bounds.width - padding)
         let line: CTLine
         if CTLineGetTypographicBounds(raw, nil, nil, nil) > available {
             let ellipsis = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: attributes))
@@ -81,20 +104,111 @@ struct CaptureMark {
         } else { line = raw }
         var ascent: CGFloat = 0, descent: CGFloat = 0
         let textWidth = CTLineGetTypographicBounds(line, &ascent, &descent, nil)
-        let height: CGFloat = 26
-        let width = max(height, ceil(textWidth) + 14)
-        let x = min(max(bounds.minX, start.x - (tool == .number ? width / 2 : 0)), max(bounds.minX, bounds.maxX - width))
-        let y = min(max(bounds.minY, start.y - height / 2), max(bounds.minY, bounds.maxY - height))
+        let height: CGFloat = number ? 32 : 26
+        let width = max(26, ceil(textWidth) + padding)
+        let x = min(max(bounds.minX, start.x - (number ? width / 2 : 0)), max(bounds.minX, bounds.maxX - width))
+        let y = min(max(bounds.minY, start.y - (number ? 0 : height / 2)), max(bounds.minY, bounds.maxY - height))
         let plate = CGRect(x: x, y: y, width: width, height: height)
-        let radius = tool == .number ? height / 2 : 5
+        let textCenterY = number ? plate.minY + plate.height * 0.61 : plate.midY
+        return CaptionLayout(line: line, frame: plate,
+                             baseline: CGPoint(x: plate.midX - textWidth / 2, y: textCenterY - (ascent - descent) / 2))
+    }
+
+    private func drawCaption(in context: CGContext, bounds: CGRect) {
+        guard let layout = captionLayout(in: bounds) else { return }
+        let plate = layout.frame.insetBy(dx: 0.7, dy: 0.7)
+        let outline = tool == .number ? CaptureStepBadge.outline(in: plate)
+            : CGPath(roundedRect: plate, cornerWidth: 7, cornerHeight: 7, transform: nil)
         context.saveGState()
-        context.setFillColor(CGColor(srgbRed: 0.66, green: 0.09, blue: 0.12, alpha: 1))
-        context.addPath(CGPath(roundedRect: plate, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        context.saveGState()
+        context.setShadow(offset: CGSize(width: 0, height: -1), blur: 2, color: CGColor(gray: 0, alpha: 0.28))
+        let fill = tool == .number
+            ? CGColor(srgbRed: 0.76, green: 0.13, blue: 0.17, alpha: 1)
+            : CGColor(srgbRed: 0.66, green: 0.09, blue: 0.12, alpha: 1)
+        context.setFillColor(fill)
+        context.addPath(outline)
         context.fillPath()
-        context.textMatrix = .identity
-        context.textPosition = CGPoint(x: plate.midX - textWidth / 2, y: plate.midY - (ascent - descent) / 2)
-        CTLineDraw(line, context)
         context.restoreGState()
+        context.setStrokeColor(CGColor(gray: 1, alpha: 0.92))
+        context.setLineWidth(tool == .number ? 1.35 : 0.9)
+        context.addPath(outline)
+        context.strokePath()
+        context.textMatrix = .identity
+        context.textPosition = layout.baseline
+        CTLineDraw(layout.line, context)
+        context.restoreGState()
+    }
+}
+
+enum CaptureStepBadge {
+    static func outline(in frame: CGRect) -> CGPath {
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: frame.minX + x * frame.width, y: frame.minY + y * frame.height)
+        }
+        let path = CGMutablePath()
+        path.move(to: p(0.5, 0))
+        path.addCurve(to: p(0, 0.60), control1: p(0.42, 0), control2: p(0, 0.37))
+        path.addCurve(to: p(0.5, 1), control1: p(0, 0.83), control2: p(0.22, 1))
+        path.addCurve(to: p(1, 0.60), control1: p(0.78, 1), control2: p(1, 0.83))
+        path.addCurve(to: p(0.5, 0), control1: p(1, 0.37), control2: p(0.58, 0))
+        path.closeSubpath()
+        return path
+    }
+
+    @MainActor static func toolbarImage() -> NSImage {
+        let icon = NSImage(size: CGSize(width: 16, height: 18), flipped: false) { frame in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            context.setStrokeColor(CGColor(gray: 1, alpha: 1))
+            context.setLineWidth(1.35)
+            context.addPath(outline(in: frame.insetBy(dx: 1.8, dy: 1)))
+            context.strokePath()
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 8, weight: .semibold),
+                .foregroundColor: NSColor.white
+            ]
+            let size = ("1" as NSString).size(withAttributes: attributes)
+            ("1" as NSString).draw(at: CGPoint(x: frame.midX - size.width / 2, y: frame.midY - 1), withAttributes: attributes)
+            return true
+        }
+        icon.isTemplate = true
+        return icon
+    }
+}
+
+struct CaptureMarkChange {
+    let index: Int
+    let before: CaptureMark?
+    let after: CaptureMark?
+
+    func applying(to marks: inout [CaptureMark], forward: Bool) {
+        let removed = forward ? before : after
+        let inserted = forward ? after : before
+        if removed != nil { marks.remove(at: index) }
+        if let inserted { marks.insert(inserted, at: index) }
+    }
+
+    func translated(x: CGFloat, y: CGFloat) -> Self {
+        Self(index: index, before: before?.translated(x: x, y: y), after: after?.translated(x: x, y: y))
+    }
+}
+
+enum CaptureImageShadow {
+    static func padding(at scale: CGFloat) -> Int { Int(ceil(24 * scale)) }
+
+    static func apply(to context: CGContext, scale: CGFloat) {
+        context.setShadow(offset: CGSize(width: 0, height: -6 * scale), blur: 10 * scale,
+                          color: CGColor(gray: 0, alpha: 0.36))
+    }
+
+    static func adding(to image: CGImage, scale: CGFloat) throws -> CGImage {
+        let margin = padding(at: scale)
+        let colorSpace = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil }
+        let context = try CaptureRaster.context(width: image.width + 2 * margin, height: image.height + 2 * margin,
+                                                colorSpace: colorSpace)
+        apply(to: context, scale: scale)
+        context.draw(image, in: CGRect(x: margin, y: margin, width: image.width, height: image.height))
+        guard let result = context.makeImage() else { throw AreaCaptureError.image }
+        return result
     }
 }
 

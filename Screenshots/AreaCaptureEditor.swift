@@ -14,6 +14,12 @@ enum CaptureDestination { case clipboard, file }
         let cursor: CGPoint
         let corner: CaptureGeometry.Corner
     }
+    private struct MarkDrag {
+        let index: Int
+        let original: CaptureMark
+        let cursor: CGPoint
+        let visibleAnchor: CGPoint
+    }
 
     static let fileFormats = [("png", "PNG"), ("jpg", "JPEG"), ("tiff", "TIFF")]
     private(set) var phase = Phase.selecting
@@ -26,20 +32,27 @@ enum CaptureDestination { case clipboard, file }
     private(set) var message: String?
     private(set) var fileFormat: String
     private(set) var hoveredCorner: CaptureGeometry.Corner?
-    private var undone: [CaptureMark] = []
+    private(set) var selectedMark: Int?
+    private(set) var imageShadow = false
+    private var changes: [CaptureMarkChange] = []
+    private var undone: [CaptureMarkChange] = []
     private var anchor: CGPoint?
     private var resizeDrag: ResizeDrag?
+    private var markDrag: MarkDrag?
     private var panels: [CaptureScreenPanel] = []
     private var toolbar: NSView?
     private var toolButtons: [MarkupTool: CaptureHUDButton] = [:]
     private var undoButton: NSButton?
     private var redoButton: NSButton?
+    private var shadowButton: CaptureHUDButton?
+    private var deleteButton: CaptureHUDButton?
     private var formatButton: CaptureHUDButton?
     private var formatList: NSView?
     private var formatItems: [CaptureHUDButton] = []
     private var formatFocus = 0
     private var textField: NSTextField?
     private var textPoint: CGPoint?
+    private(set) var editingMark: Int?
     private var snapshotTask: Task<Void, Never>?
     private var observations: [(NotificationCenter, NSObjectProtocol)] = []
     private var completion: CheckedContinuation<Void, Error>?
@@ -50,8 +63,15 @@ enum CaptureDestination { case clipboard, file }
     private let choosesScrollRegion: Bool
     var editingText: Bool { textField != nil }
     var draggingCorner: CaptureGeometry.Corner? { resizeDrag?.corner }
-    var showsCorners: Bool { phase == .editing && draft == nil && !editingText && formatList == nil }
-    var nextNumber: Int { marks.lazy.filter { $0.tool == .number }.count + 1 }
+    var draggingMark: Bool { markDrag != nil }
+    var showsCorners: Bool { phase == .editing && draft == nil && !draggingMark && !editingText && formatList == nil }
+    var nextNumber: Int { (marks.lazy.filter { $0.tool == .number }.compactMap { Int($0.caption) }.max() ?? 0) + 1 }
+
+    private var markBounds: CGRect { CGRect(origin: .zero, size: selection.size) }
+    var selectedBounds: CGRect? {
+        guard phase == .editing, !editingText, resizeDrag == nil, let selectedMark, marks.indices.contains(selectedMark) else { return nil }
+        return marks[selectedMark].editableBounds(in: markBounds)
+    }
 
     var outputSize: CGSize {
         if let image, imageRegion.contains(selection) {
@@ -62,8 +82,19 @@ enum CaptureDestination { case clipboard, file }
         return CGSize(width: (selection.width * scale).rounded(), height: (selection.height * scale).rounded())
     }
 
+    var exportSize: CGSize {
+        let size = outputSize
+        guard imageShadow, selection.width > 0, selection.height > 0 else { return size }
+        let scale = max(size.width / selection.width, size.height / selection.height)
+        let extra = CGFloat(CaptureImageShadow.padding(at: scale) * 2)
+        return CGSize(width: size.width + extra, height: size.height + extra)
+    }
+
     var placementHint: String? {
         guard phase == .editing, resizeDrag == nil, !editingText, !choosesScrollRegion else { return nil }
+        if let selectedMark, selectedBounds != nil {
+            return marks[selectedMark].tool == .text ? "拖动文字 · 双击编辑 · Delete 删除" : "拖动序号 · Delete 删除"
+        }
         switch tool {
         case .text: return "文字 · 点按画面输入"
         case .number: return "序号 \(nextNumber) · 点按画面放置"
@@ -150,22 +181,21 @@ enum CaptureDestination { case clipboard, file }
         panels.removeAll()
         image = nil
         resizeDrag = nil
+        markDrag = nil
+        selectedMark = nil
+        deleteButton?.removeFromSuperview()
+        deleteButton = nil
         marks.removeAll()
+        changes.removeAll()
         undone.removeAll()
         completion.resume(with: result)
     }
 
     private func refresh() {
         panels.forEach { $0.contentView?.needsDisplay = true }
-        undoButton?.isEnabled = !marks.isEmpty
+        undoButton?.isEnabled = !changes.isEmpty
         redoButton?.isEnabled = !undone.isEmpty
-        if let number = toolButtons[.number] {
-            let title = "序号 \(nextNumber)"
-            if number.title != title {
-                number.title = title
-                styleSelection(number, on: tool == .number)
-            }
-        }
+        positionDeleteButton()
     }
 
     func corner(at point: CGPoint) -> CaptureGeometry.Corner? {
@@ -180,7 +210,18 @@ enum CaptureDestination { case clipboard, file }
         refresh()
     }
 
-    func beginDrag(_ p: CGPoint) {
+    func editableMark(at point: CGPoint) -> Int? {
+        guard phase == .editing, selection.contains(point), resizeDrag == nil else { return nil }
+        let local = localPoint(point)
+        for index in marks.indices.reversed() {
+            let mark = marks[index]
+            if mark.tool == .cover, CaptureGeometry.rect(between: mark.start, and: mark.end).contains(local) { return nil }
+            if mark.editableBounds(in: markBounds)?.contains(local) == true { return index }
+        }
+        return nil
+    }
+
+    func beginDrag(_ p: CGPoint, clickCount: Int = 1) {
         guard completion != nil, phase != .fetching else { return }
         if closeFormatList() { return }
         message = nil
@@ -193,6 +234,17 @@ enum CaptureDestination { case clipboard, file }
         } else if !choosesScrollRegion, selection.contains(p) {
             guard finishText(commit: true) else { return }
             let local = localPoint(p)
+            if let index = editableMark(at: p) {
+                selectedMark = index
+                if clickCount > 1, marks[index].tool == .text {
+                    beginText(at: p, editing: index)
+                } else if let visible = marks[index].editableAnchor(in: markBounds) {
+                    markDrag = MarkDrag(index: index, original: marks[index], cursor: p, visibleAnchor: visible)
+                }
+                refresh()
+                return
+            }
+            selectedMark = nil
             if tool == .text { beginText(at: p); return }
             if tool == .number {
                 append(CaptureMark(tool: .number, start: local, end: local, caption: String(nextNumber)))
@@ -208,13 +260,25 @@ enum CaptureDestination { case clipboard, file }
             let delta = CGVector(dx: p.x - resizeDrag.cursor.x, dy: p.y - resizeDrag.cursor.y)
             let resized = CaptureGeometry.resize(resizeDrag.region, corner: resizeDrag.corner, by: delta, within: panels.map(\.frame))
             if selection != resized {
-                let damage = selection.union(resized).insetBy(dx: -16, dy: -36)
+                let damage = selection.union(resized).insetBy(dx: -30, dy: -38)
                 selection = resized
                 let labelRoom = CGRect(x: damage.minX, y: damage.minY, width: max(damage.width, 260), height: damage.height)
-                for panel in panels where panel.frame.intersects(labelRoom) {
-                    panel.contentView?.setNeedsDisplay(panel.convertFromScreen(labelRoom.intersection(panel.frame)))
-                }
+                invalidate(labelRoom)
             }
+        } else if let markDrag {
+            let dx = p.x - markDrag.cursor.x, dy = p.y - markDrag.cursor.y
+            let bounds = CGRect(origin: .zero, size: CGSize(width: max(0, selection.width - 1), height: max(0, selection.height - 1)))
+            let origin = markDrag.original.start
+            let clamped = CaptureGeometry.point(CGPoint(x: markDrag.visibleAnchor.x + dx, y: markDrag.visibleAnchor.y + dy), inside: bounds)
+            let moved = hypot(dx, dy) >= 2
+                ? markDrag.original.translated(x: clamped.x - origin.x, y: clamped.y - origin.y)
+                : markDrag.original
+            if marks[markDrag.index] == moved { return }
+            let oldBounds = marks[markDrag.index].editableBounds(in: markBounds)
+            marks[markDrag.index] = moved
+            let newBounds = moved.editableBounds(in: markBounds)
+            let damage = (oldBounds ?? .null).union(newBounds ?? .null)
+            if !damage.isNull { invalidate(damage.insetBy(dx: -5, dy: -5).offsetBy(dx: selection.minX, dy: selection.minY)) }
         } else if phase == .selecting, let anchor {
             selection = CaptureGeometry.rect(between: anchor, and: p).integral
             refresh()
@@ -226,9 +290,13 @@ enum CaptureDestination { case clipboard, file }
             // Only repaint the growing/shrinking stroke; the frozen image can be multi-display Retina.
             let region = oldBounds.union(newBounds).insetBy(dx: -20, dy: -20)
                 .offsetBy(dx: selection.minX, dy: selection.minY)
-            for panel in panels where panel.frame.intersects(region) {
-                panel.contentView?.setNeedsDisplay(panel.convertFromScreen(region))
-            }
+            invalidate(region)
+        }
+    }
+
+    private func invalidate(_ region: CGRect) {
+        for panel in panels where panel.frame.intersects(region) {
+            panel.contentView?.setNeedsDisplay(panel.convertFromScreen(region.intersection(panel.frame)))
         }
     }
 
@@ -240,6 +308,13 @@ enum CaptureDestination { case clipboard, file }
                 toolbar?.isHidden = false
                 refresh()
             } else { fetch(near: p, preservingImage: true) }
+        } else if let markDrag {
+            drag(p)
+            self.markDrag = nil
+            let edited = marks[markDrag.index]
+            if edited != markDrag.original {
+                record(CaptureMarkChange(index: markDrag.index, before: markDrag.original, after: edited))
+            } else { refresh() }
         } else if phase == .selecting, anchor != nil {
             drag(p)
             anchor = nil
@@ -279,6 +354,7 @@ enum CaptureDestination { case clipboard, file }
                 if previous != nil || !original.isEmpty {
                     let dx = original.minX - rect.minX, dy = original.minY - rect.minY
                     self.marks = self.marks.map { $0.translated(x: dx, y: dy) }
+                    self.changes = self.changes.map { $0.translated(x: dx, y: dy) }
                     self.undone = self.undone.map { $0.translated(x: dx, y: dy) }
                 }
                 self.image = bitmap
@@ -301,7 +377,7 @@ enum CaptureDestination { case clipboard, file }
     }
 
     func adjust(by delta: CGVector, resizing: Bool) {
-        guard phase != .selecting, resizeDrag == nil, draft == nil, !editingText,
+        guard phase != .selecting, resizeDrag == nil, !draggingMark, draft == nil, !editingText,
               resizing || (marks.isEmpty && undone.isEmpty) else { return }
         guard let rect = CaptureGeometry.nudge(selection, by: delta, resizing: resizing, within: panels.map(\.frame)) else { return }
         selection = rect
@@ -309,12 +385,18 @@ enum CaptureDestination { case clipboard, file }
     }
 
     private func append(_ mark: CaptureMark) {
-        undone.removeAll()
+        let change = CaptureMarkChange(index: marks.count, before: nil, after: mark)
         marks.append(mark)
+        record(change)
+    }
+
+    private func record(_ change: CaptureMarkChange) {
+        changes.append(change)
+        undone.removeAll()
         refresh()
     }
 
-    private func beginText(at point: CGPoint) {
+    private func beginText(at point: CGPoint, editing index: Int? = nil) {
         guard let panel = panels.first(where: { $0.frame.contains(point) }), let canvas = panel.contentView else { return }
         let landed = panel.convertPoint(fromScreen: point)
         let width = min(238, canvas.bounds.width - 12)
@@ -327,11 +409,17 @@ enum CaptureDestination { case clipboard, file }
         field.usesSingleLineMode = true
         field.delegate = self
         field.setAccessibilityLabel("截图标注文字")
+        if let index { field.stringValue = marks[index].caption }
         canvas.addSubview(field)
-        textPoint = localPoint(point)
+        textPoint = index.map { marks[$0].start } ?? localPoint(point)
+        editingMark = index
         textField = field
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(field)
+        if index != nil, let fieldEditor = field.currentEditor() {
+            fieldEditor.selectedRange = NSRange(location: 0, length: (fieldEditor.string as NSString).length)
+        }
+        refresh()
     }
 
     @discardableResult
@@ -343,15 +431,29 @@ enum CaptureDestination { case clipboard, file }
             return false
         }
         let value = (field.currentEditor()?.string ?? field.stringValue).trimmingCharacters(in: .whitespacesAndNewlines)
+        let editing = editingMark
         textField = nil
         textPoint = nil
+        editingMark = nil
         field.delegate = nil
         field.window?.makeFirstResponder(field.superview)
         field.removeFromSuperview()
         message = nil
-        if commit, !value.isEmpty {
+        if commit, let editing {
+            let old = marks[editing]
+            if value.isEmpty { removeMark(at: editing) }
+            else {
+                var revised = old
+                revised.caption = String(value.prefix(100))
+                if revised != old {
+                    marks[editing] = revised
+                    record(CaptureMarkChange(index: editing, before: old, after: revised))
+                }
+            }
+        } else if commit, !value.isEmpty {
             append(CaptureMark(tool: .text, start: point, end: point, caption: String(value.prefix(100))))
-        } else { refresh() }
+        }
+        refresh()
         return true
     }
 
@@ -361,10 +463,11 @@ enum CaptureDestination { case clipboard, file }
     }
 
     func setTool(_ newTool: MarkupTool) {
-        guard resizeDrag == nil, !choosesScrollRegion else { return }
+        guard resizeDrag == nil, !draggingMark, !choosesScrollRegion else { return }
         guard finishText(commit: true) else { return }
         closeFormatList()
         tool = newTool
+        selectedMark = nil
         message = nil
         updateToolSelection()
         refresh()
@@ -394,27 +497,88 @@ enum CaptureDestination { case clipboard, file }
     @objc private func cover() { setTool(.cover) }
     @objc private func text() { setTool(.text) }
     @objc private func number() { setTool(.number) }
-    @objc func undo() {
-        guard resizeDrag == nil, finishText(commit: true) else { return }
+    @objc private func toggleImageShadow() {
+        guard phase == .editing, resizeDrag == nil, !draggingMark, finishText(commit: true) else { return }
         closeFormatList()
-        guard let mark = marks.popLast() else { return }
-        undone.append(mark)
+        imageShadow.toggle()
+        if let shadowButton {
+            styleSelection(shadowButton, on: imageShadow)
+            shadowButton.setAccessibilityValue(imageShadow ? "已开启" : "已关闭")
+        }
+        message = nil
+        refresh()
+    }
+
+    @objc func deleteSelectedMark() {
+        guard !draggingMark, let selectedMark, selectedBounds != nil else { return }
+        removeMark(at: selectedMark)
+    }
+
+    private func removeMark(at index: Int) {
+        let removed = marks.remove(at: index)
+        selectedMark = nil
+        record(CaptureMarkChange(index: index, before: removed, after: nil))
+    }
+
+    private func positionDeleteButton() {
+        guard !draggingMark, formatList == nil, let mark = selectedBounds else {
+            deleteButton?.isHidden = true
+            return
+        }
+        let global = mark.offsetBy(dx: selection.minX, dy: selection.minY)
+        guard let panel = panels.first(where: { $0.frame.contains(CGPoint(x: global.midX, y: global.midY)) }),
+              let canvas = panel.contentView else {
+            deleteButton?.isHidden = true
+            return
+        }
+        let control: CaptureHUDButton
+        if let deleteButton { control = deleteButton }
+        else {
+            control = hudButton("删除标注 (Delete)", symbol: "xmark", action: #selector(deleteSelectedMark))
+            control.appearance = NSAppearance(named: .darkAqua)
+            control.fill = NSColor(white: 0.10, alpha: 0.96)
+            control.layer?.borderColor = NSColor.white.withAlphaComponent(0.38).cgColor
+            control.layer?.borderWidth = 1
+            deleteButton = control
+        }
+        if control.superview !== canvas {
+            control.removeFromSuperview()
+            canvas.addSubview(control)
+        }
+        let local = panel.convertFromScreen(global)
+        let size: CGFloat = 22
+        let x = local.maxX + size + 5 <= canvas.bounds.maxX ? local.maxX + 4 : max(1, local.minX - size - 4)
+        let y = min(canvas.bounds.maxY - size - 1, max(1, local.maxY - size))
+        control.frame = CGRect(x: x, y: y, width: size, height: size)
+        control.isHidden = false
+    }
+
+    @objc func undo() {
+        guard resizeDrag == nil, !draggingMark, finishText(commit: true) else { return }
+        closeFormatList()
+        guard let change = changes.popLast() else { return }
+        change.applying(to: &marks, forward: false)
+        undone.append(change)
+        selectedMark = nil
         message = nil
         refresh()
     }
     @objc func redo() {
-        guard resizeDrag == nil, finishText(commit: true) else { return }
+        guard resizeDrag == nil, !draggingMark, finishText(commit: true) else { return }
         closeFormatList()
-        guard let mark = undone.popLast() else { return }
-        marks.append(mark)
+        guard let change = undone.popLast() else { return }
+        change.applying(to: &marks, forward: true)
+        changes.append(change)
+        selectedMark = nil
         message = nil
         refresh()
     }
     @objc private func reselect() {
-        guard phase == .editing else { return }
+        guard phase == .editing, resizeDrag == nil, !draggingMark else { return }
         finishText(commit: false)
         clearToolbar()
-        marks.removeAll(); undone.removeAll(); draft = nil; image = nil; selection = .zero; message = nil
+        marks.removeAll(); changes.removeAll(); undone.removeAll(); draft = nil; image = nil; selection = .zero; message = nil
+        selectedMark = nil
         imageRegion = .zero
         hoveredCorner = nil
         phase = .selecting
@@ -427,21 +591,30 @@ enum CaptureDestination { case clipboard, file }
 
     func escape() {
         if closeFormatList() { return }
-        if let resizeDrag {
+        if let markDrag {
+            marks[markDrag.index] = markDrag.original
+            self.markDrag = nil
+            refresh()
+        } else if let resizeDrag {
             selection = resizeDrag.region
             self.resizeDrag = nil
             hoveredCorner = nil
             toolbar?.isHidden = false
             refresh()
+        } else if selectedMark != nil {
+            selectedMark = nil
+            refresh()
         } else { cancel() }
     }
 
     func complete(_ destination: CaptureDestination) {
-        guard phase == .editing, resizeDrag == nil, draft == nil, let image else { return }
+        guard phase == .editing, resizeDrag == nil, !draggingMark, draft == nil, let image else { return }
         guard finishText(commit: true) else { return }
         closeFormatList()
         do {
-            let result = try CaptureRaster.render(image: image, size: selection.size, marks: marks)
+            let rendered = try CaptureRaster.render(image: image, size: selection.size, marks: marks)
+            let scale = max(CGFloat(rendered.width) / selection.width, CGFloat(rendered.height) / selection.height)
+            let result = imageShadow ? try CaptureImageShadow.adding(to: rendered, scale: scale) : rendered
             try deliver(result, selection.size, destination)
             finish(.success(()))
         } catch {
@@ -458,6 +631,7 @@ enum CaptureDestination { case clipboard, file }
         toolButtons.removeAll()
         undoButton = nil
         redoButton = nil
+        shadowButton = nil
         formatButton = nil
     }
 
@@ -547,8 +721,11 @@ enum CaptureDestination { case clipboard, file }
         button.target = self
         button.action = action
         let configuration = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
-        button.image = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }?
-            .withSymbolConfiguration(configuration)
+        if let symbol {
+            let glyph = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+                ?? (symbol == "shadow" ? NSImage(systemSymbolName: "square.on.square", accessibilityDescription: nil) : nil)
+            button.image = glyph?.withSymbolConfiguration(configuration)
+        }
         button.imagePosition = title.isEmpty ? .imageOnly : .imageLeading
         button.font = .systemFont(ofSize: 12, weight: .medium)
         button.bezelStyle = .accessoryBarAction
@@ -592,8 +769,15 @@ enum CaptureDestination { case clipboard, file }
             toolButtons[.arrow] = control("画箭头 (A)", "arrow.up.right", #selector(arrow))
             toolButtons[.rectangle] = control("画矩形框 (R)", "rectangle", #selector(rectangle))
             toolButtons[.cover] = control("实心遮盖 (B)", "rectangle.fill", #selector(cover))
-            toolButtons[.text] = control("文字 (T)", nil, #selector(text), text: "文字", width: 37)
-            toolButtons[.number] = control("步骤序号 (N)", nil, #selector(number), text: "序号 \(nextNumber)", width: 60)
+            toolButtons[.text] = control("文字 (T)", "character.textbox", #selector(text))
+            let number = control("步骤序号 (N)", nil, #selector(number))
+            number.image = CaptureStepBadge.toolbarImage()
+            toolButtons[.number] = number
+            divider()
+            let shadow = control("图片阴影", "shadow", #selector(toggleImageShadow))
+            styleSelection(shadow, on: imageShadow)
+            shadow.setAccessibilityValue(imageShadow ? "已开启" : "已关闭")
+            shadowButton = shadow
             divider()
             undoButton = control("撤销上一次标注 (⌘Z)", "arrow.uturn.backward", #selector(undo))
             redoButton = control("重做上一次标注 (⇧⌘Z)", "arrow.uturn.forward", #selector(redo))
@@ -693,7 +877,7 @@ extension AreaCaptureEditor: NSTextFieldDelegate {
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     private func global(_ event: NSEvent) -> CGPoint { window?.convertPoint(toScreen: event.locationInWindow) ?? .zero }
-    override func mouseDown(with event: NSEvent) { editor?.beginDrag(global(event)); updatePointer(event) }
+    override func mouseDown(with event: NSEvent) { editor?.beginDrag(global(event), clickCount: event.clickCount); updatePointer(event) }
     override func mouseDragged(with event: NSEvent) { editor?.drag(global(event)); updatePointer(event) }
     override func mouseUp(with event: NSEvent) { editor?.endDrag(global(event)); updatePointer(event) }
 
@@ -720,6 +904,8 @@ extension AreaCaptureEditor: NSTextFieldDelegate {
         let point = global(event)
         if let corner = editor.draggingCorner {
             corner.cursor.set()
+        } else if editor.draggingMark {
+            NSCursor.closedHand.set()
         } else if hitTest(event.locationInWindow) !== self {
             editor.hoverCorner(nil)
             if !editor.editingText { NSCursor.arrow.set() }
@@ -727,6 +913,7 @@ extension AreaCaptureEditor: NSTextFieldDelegate {
             let corner = editor.corner(at: point)
             editor.hoverCorner(corner)
             if let corner { corner.cursor.set() }
+            else if !editor.editingText, editor.editableMark(at: point) != nil { NSCursor.openHand.set() }
             else if editor.tool == .text, editor.selection.contains(point) { NSCursor.iBeam.set() }
             else { NSCursor.crosshair.set() }
         }
@@ -766,6 +953,7 @@ extension AreaCaptureEditor: NSTextFieldDelegate {
         switch event.keyCode {
         case 53: editor.escape()
         case 36, 76: editor.complete(.clipboard)
+        case 51, 117: editor.deleteSelectedMark()
         case 0: editor.setTool(.arrow)
         case 15: editor.setTool(.rectangle)
         case 11: editor.setTool(.cover)
@@ -794,14 +982,29 @@ extension AreaCaptureEditor: NSTextFieldDelegate {
         if !local.isEmpty { veil.appendRect(local); veil.windingRule = .evenOdd }
         NSColor.black.withAlphaComponent(0.37).setFill(); veil.fill()
         if !local.isEmpty {
+            if editor.imageShadow {
+                ctx.saveGState()
+                CaptureImageShadow.apply(to: ctx, scale: 1)
+                ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+                ctx.fill(local)
+                ctx.restoreGState()
+            }
             ctx.saveGState()
             ctx.clip(to: local)
             if let image = editor.image { ctx.draw(image, in: editor.imageRegion.offsetBy(dx: -origin.x, dy: -origin.y)) }
             ctx.translateBy(x: local.minX, y: local.minY)
             let imageBounds = CGRect(origin: .zero, size: local.size)
             let dx = editor.imageRegion.minX - editor.selection.minX, dy = editor.imageRegion.minY - editor.selection.minY
-            editor.marks.forEach { $0.translated(x: dx, y: dy).draw(in: ctx, bounds: imageBounds) }
+            for (index, mark) in editor.marks.enumerated() where index != editor.editingMark {
+                mark.translated(x: dx, y: dy).draw(in: ctx, bounds: imageBounds)
+            }
             editor.draft?.draw(in: ctx, bounds: imageBounds)
+            if let selected = editor.selectedBounds {
+                let outline = NSBezierPath(roundedRect: selected.insetBy(dx: -2, dy: -2), xRadius: 7, yRadius: 7)
+                NSColor.systemMint.setStroke()
+                outline.lineWidth = 1.25
+                outline.stroke()
+            }
             ctx.restoreGState()
             let frame = NSBezierPath(rect: local.insetBy(dx: 0.5, dy: 0.5))
             NSColor(srgbRed: 0.67, green: 0.93, blue: 0.85, alpha: 1).setStroke()
@@ -814,11 +1017,12 @@ extension AreaCaptureEditor: NSTextFieldDelegate {
         else if !local.isEmpty && !bounds.intersects(local) { text = nil }
         else if editor.phase == .fetching { text = editor.image == nil ? "正在抓取选区…" : "正在更新选区…" }
         else if editor.draggingCorner != nil {
-            let size = editor.outputSize
+            let size = editor.exportSize
             text = "\(Int(size.width)) × \(Int(size.height)) px"
         }
-        else if let image = editor.image, bounds.intersects(local) {
-            let size = "\(image.width) × \(image.height) px"
+        else if editor.image != nil, bounds.intersects(local) {
+            let pixels = editor.exportSize
+            let size = "\(Int(pixels.width)) × \(Int(pixels.height)) px" + (editor.imageShadow ? " · 阴影" : "")
             if let hint = editor.placementHint { text = size + "　·　" + hint }
             else { text = editor.hoveredCorner == nil ? size : size + "　·　拖动调整" }
         }

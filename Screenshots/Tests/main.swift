@@ -129,6 +129,30 @@ private func checkMarkup() throws {
     precondition(!isRed(pixel(joined, x: 40, bottomY: 12)))
     precondition(isRed(pixel(result, x: 40, bottomY: 12)) && isRed(pixel(result, x: 190, bottomY: 24)))
     precondition(!isRed(pixel(result, x: 40, bottomY: 65)) && !isRed(pixel(result, x: 190, bottomY: 55)))
+    let margin = CaptureImageShadow.padding(at: 2)
+    let withShadow = try CaptureImageShadow.adding(to: result, scale: 2)
+    precondition(withShadow.width == result.width + 2 * margin && withShadow.height == result.height + 2 * margin)
+    precondition(pixel(withShadow, x: margin + 282, bottomY: margin + 20) == [0, 0, 0, 255])
+    let shade = pixel(withShadow, x: withShadow.width / 2, bottomY: margin - 8)
+    precondition(shade[3] > 0 && shade[3] < 255 && pixel(withShadow, x: 0, bottomY: 0)[3] == 0)
+    let tear = CaptureStepBadge.outline(in: CGRect(x: 0, y: 0, width: 28, height: 32))
+    precondition(tear.contains(CGPoint(x: 14, y: 24)) && !tear.contains(CGPoint(x: 2, y: 2)))
+    let sticker = CaptureMark(tool: .text, start: CGPoint(x: 295, y: 95), end: CGPoint(x: 295, y: 95),
+                              caption: "文字贴近截图右边")
+    let sheet = CGRect(x: 0, y: 0, width: 300, height: 200)
+    let beforeMove = sticker.editableBounds(in: sheet)!
+    let visibleAnchor = sticker.editableAnchor(in: sheet)!
+    let dragged = sticker.translated(x: visibleAnchor.x - sticker.start.x - 24, y: visibleAnchor.y - sticker.start.y)
+    precondition(abs(dragged.editableBounds(in: sheet)!.minX - (beforeMove.minX - 24)) < 0.01)
+    for color in CaptureBackgroundColor.allCases {
+        let style = CaptureBackgroundStyle(padding: 24, cornerRadius: 0, shadow: false, palette: color)
+        let layout = try CaptureBackgroundLayout(source: result, style: style)
+        let rendered = try layout.compose(result, style: style)
+        let rgb = color.rgb
+        let outside = pixel(rendered, x: 3, bottomY: 3)
+        precondition(abs(Int(outside[0]) - rgb.0) <= 1 && abs(Int(outside[1]) - rgb.1) <= 1
+                        && abs(Int(outside[2]) - rgb.2) <= 1 && outside[3] == 255)
+    }
     let screen = CGRect(x: -900, y: -400, width: 700, height: 500)
     let size = CGSize(width: 285, height: 40)
     let normal = CGRect(x: -770, y: -280, width: 350, height: 100)
@@ -370,13 +394,13 @@ try checkRepeatedAndScrollingCapture()
     try await Task.sleep(nanoseconds: 120_000_000)
     guard let panel = NSApp.windows.first(where: { $0.isVisible && $0.level == .screenSaver && $0.frame == rect }),
           let canvas = panel.contentView else { throw AreaCaptureError.image }
-    func drag(_ a: CGPoint, _ b: CGPoint) {
+    func drag(_ a: CGPoint, _ b: CGPoint, clickCount: Int = 1) {
         let pairs: [(NSEvent.EventType, CGPoint)] = [(.leftMouseDown,a),(.leftMouseDragged,b),(.leftMouseUp,b)]
         for (kind,point) in pairs {
             let local = panel.convertPoint(fromScreen: point)
             let event = NSEvent.mouseEvent(with: kind, location: local, modifierFlags: [],
                     timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
-                    eventNumber: 1, clickCount: 1, pressure: kind == .leftMouseUp ? 0 : 1)!
+                    eventNumber: 1, clickCount: clickCount, pressure: kind == .leftMouseUp ? 0 : 1)!
             switch kind {
             case .leftMouseDown: canvas.mouseDown(with: event)
             case .leftMouseDragged: canvas.mouseDragged(with: event)
@@ -444,20 +468,38 @@ try checkRepeatedAndScrollingCapture()
     undo.performClick(nil)
     arrow.performClick(nil)
     drag(CGPoint(x:start.x+20, y:start.y+8), CGPoint(x:start.x+110, y:start.y+8))
-    button("步骤序号 (N)", in: canvas)!.performClick(nil)
+    let numbering = button("步骤序号 (N)", in: canvas)!
+    precondition(numbering.title.isEmpty && numbering.image != nil)
+    numbering.performClick(nil)
     precondition(editor.placementHint == "序号 1 · 点按画面放置")
     drag(CGPoint(x:start.x+130, y:start.y+52), CGPoint(x:start.x+130, y:start.y+52))
     drag(CGPoint(x:start.x+162, y:start.y+70), CGPoint(x:start.x+162, y:start.y+70))
     precondition(editor.marks.filter { $0.tool == .number }.map(\.caption) == ["1", "2"])
+    let firstNumber = CGPoint(x: start.x + 130, y: start.y + 52)
+    drag(firstNumber, CGPoint(x: firstNumber.x - 20, y: firstNumber.y + 8))
+    precondition(editor.marks.filter { $0.tool == .number }.map(\.start) == [CGPoint(x: 110, y: 60), CGPoint(x: 162, y: 70)])
+    undo.performClick(nil)
+    precondition(editor.marks.filter { $0.tool == .number }.first?.start == CGPoint(x: 130, y: 52))
+    redo.performClick(nil)
+    precondition(editor.marks.filter { $0.tool == .number }.first?.start == CGPoint(x: 110, y: 60))
+    undo.performClick(nil)
     undo.performClick(nil)
     drag(CGPoint(x:start.x+168, y:start.y+73), CGPoint(x:start.x+168, y:start.y+73))
     precondition(editor.marks.filter { $0.tool == .number }.map(\.caption) == ["1", "2"] && !redo.isEnabled)
     precondition(editor.placementHint == "序号 3 · 点按画面放置")
-    button("文字 (T)", in: canvas)!.performClick(nil)
+    drag(firstNumber, firstNumber)
+    arrowKey(51)
+    precondition(editor.marks.filter { $0.tool == .number }.map(\.caption) == ["2"] && editor.nextNumber == 3)
+    undo.performClick(nil)
+    let textTool = button("文字 (T)", in: canvas)!
+    precondition(textTool.title.isEmpty && textTool.image != nil)
+    textTool.performClick(nil)
     precondition(editor.placementHint == "文字 · 点按画面输入")
     drag(CGPoint(x:start.x+192, y:start.y+30), CGPoint(x:start.x+192, y:start.y+30))
     guard let field = canvas.subviews.compactMap({ $0 as? NSTextField }).first,
-          let fieldEditor = field.currentEditor() as? NSTextView else { throw AreaCaptureError.image }
+          let fieldEditor = field.currentEditor() as? NSTextView else {
+        throw NSError(domain: "AnnotationTest", code: 1, userInfo: [NSLocalizedDescriptionKey: "Text creation failed to focus the inline field"])
+    }
     fieldEditor.setMarkedText("zhong", selectedRange: NSRange(location: 5, length: 0),
                               replacementRange: NSRange(location: NSNotFound, length: 0))
     precondition(fieldEditor.hasMarkedText() && editor.editingText)
@@ -470,13 +512,42 @@ try checkRepeatedAndScrollingCapture()
     fieldEditor.string = "中文 ABC"
     let confirmed = field.delegate?.control?(field, textView: fieldEditor, doCommandBy: returnKey)
     precondition(confirmed == true && editor.marks.last?.caption == "中文 ABC" && !copied)
+    let originalText = editor.marks.last!
+    let textAnchor = CGPoint(x: start.x + originalText.start.x + 8, y: start.y + originalText.start.y)
+    let movedText = CGPoint(x: textAnchor.x + 24, y: textAnchor.y + 10)
+    drag(textAnchor, movedText)
+    precondition(editor.marks.last?.start == CGPoint(x: originalText.start.x + 24, y: originalText.start.y + 10))
+    drag(movedText, movedText, clickCount: 2)
+    guard let reopened = canvas.subviews.compactMap({ $0 as? NSTextField }).first,
+          let reopenedEditor = reopened.currentEditor() as? NSTextView else {
+        throw NSError(domain: "AnnotationTest", code: 2,
+                      userInfo: [NSLocalizedDescriptionKey: "Double-click did not focus the existing text field (selected \(String(describing: editor.selectedMark)), editing \(String(describing: editor.editingMark)))"])
+    }
+    precondition(reopenedEditor.string == "中文 ABC")
+    reopenedEditor.string = "修订 ABC"
+    precondition(reopened.delegate?.control?(reopened, textView: reopenedEditor, doCommandBy: returnKey) == true)
+    precondition(editor.marks.last?.caption == "修订 ABC")
+    let delete = button("删除标注 (Delete)", in: canvas)!
+    precondition(!delete.isHidden)
+    delete.performClick(nil)
+    precondition(editor.marks.last?.tool == .number)
+    undo.performClick(nil)
+    precondition(editor.marks.last?.caption == "修订 ABC")
+    undo.performClick(nil)
+    precondition(editor.marks.last?.caption == "中文 ABC")
+    redo.performClick(nil)
+    precondition(editor.marks.last?.caption == "修订 ABC")
+    button("图片阴影", in: canvas)!.performClick(nil)
+    let padding = CaptureImageShadow.padding(at: 2)
+    precondition(editor.imageShadow && Int(editor.exportSize.width) == Int(initialRect.width) * 2 + padding * 2)
     copy.performClick(nil)
     try await running.value
     let png = board.data(forType: .png)!
     let image = CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithData(png as CFData, nil)!, 0, nil)!
-    precondition(action == .clipboard && isRed(pixel(image, x: 128, bottomY: 16)))
+    precondition(action == .clipboard && isRed(pixel(image, x: padding + 128, bottomY: padding + 16)))
+    precondition(image.width == Int(initialRect.width) * 2 + padding * 2)
     precondition(!panel.isVisible)
-    print("Four corners, frozen resize, anchored annotations, toolbar feedback and Chinese composition passed in native editor")
+    print("Native annotation hit testing, move/delete/edit history, Chinese composition and image shadow export passed")
 }
 
 @MainActor private func checkResultWindows() async throws {
@@ -594,10 +665,15 @@ try checkRepeatedAndScrollingCapture()
     try await wait("Cancellation did not restore windows") { !tool.busy }
     precondition(pin.isVisible && pin.frame == resizedPin && tool.recent?.id == secondID && board.changeCount == pendingBoard)
 
-    try await press("背景…", in: activeWindow("截图结果")!.contentView!)
+    let beforeBackground = activeWindow("截图结果")!
+    try await press("背景…", in: beforeBackground.contentView!)
     let background = activeWindow("截图背景")!
-    precondition(background.canBecomeKey && background.contentView != nil)
+    precondition(background.canBecomeKey && !background.canBecomeMain && background.styleMask.contains(.nonactivatingPanel))
+    precondition(tool.ownsBackgroundFocus && !beforeBackground.isVisible)
     background.close()
+    try await wait("Closing background did not restore the same result card") {
+        activeWindow("截图结果") === beforeBackground && !tool.ownsBackgroundFocus
+    }
     tool.closePins()
     precondition(tool.pinnedCount == 0 && !pin.isVisible)
 

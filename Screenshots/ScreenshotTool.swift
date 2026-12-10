@@ -103,6 +103,7 @@ enum CaptureOutput {
     @Published private(set) var recent: CaptureResult?
     @Published private(set) var lastRegion: CaptureRegion?
     @Published private(set) var pinnedCount = 0
+    var ownsBackgroundFocus: Bool { presentation.ownsBackgroundFocus }
     @Published private(set) var needsPermission = false
     @Published var mode: CaptureMode { didSet { prefs.set(mode.rawValue, forKey: "capture.mode") } }
     @Published var format: String { didSet { prefs.set(format, forKey: "capture.format") } }

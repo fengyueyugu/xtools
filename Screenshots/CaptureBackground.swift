@@ -1,12 +1,44 @@
 import AppKit
 import SwiftUI
 
+enum CaptureBackgroundColor: CaseIterable, Identifiable {
+    case cloud, sand, mistBlue, aqua, rose, graphite
+
+    var id: Self { self }
+    var label: String {
+        switch self {
+        case .cloud: return "云白"
+        case .sand: return "暖砂"
+        case .mistBlue: return "雾蓝"
+        case .aqua: return "浅水青"
+        case .rose: return "灰粉"
+        case .graphite: return "深石墨"
+        }
+    }
+
+    var rgb: (Int, Int, Int) {
+        switch self {
+        case .cloud: return (241, 240, 235)
+        case .sand: return (237, 227, 214)
+        case .mistBlue: return (226, 235, 243)
+        case .aqua: return (213, 236, 234)
+        case .rose: return (241, 226, 226)
+        case .graphite: return (49, 56, 64)
+        }
+    }
+
+    var color: CGColor {
+        let (r, g, b) = rgb
+        return CGColor(srgbRed: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: 1)
+    }
+}
+
 struct CaptureBackgroundStyle: Equatable {
     var padding = 24
     var cornerRadius = 12
     var shadow = true
     var widescreen = false
-    var color = CGColor(srgbRed: 0.91, green: 0.93, blue: 0.97, alpha: 1)
+    var palette: CaptureBackgroundColor = .cloud
 }
 
 struct CaptureBackgroundLayout {
@@ -37,7 +69,7 @@ struct CaptureBackgroundLayout {
         let rasterWidth = max(1, Int((Double(width) * scale).rounded()))
         let rasterHeight = max(1, Int((Double(height) * scale).rounded()))
         let ctx = try CaptureRaster.context(width: rasterWidth, height: rasterHeight)
-        ctx.setFillColor(style.color)
+        ctx.setFillColor(style.palette.color)
         ctx.fill(CGRect(x: 0, y: 0, width: rasterWidth, height: rasterHeight))
         ctx.scaleBy(x: scale, y: scale)
         ctx.interpolationQuality = .high
@@ -64,7 +96,6 @@ struct CaptureBackgroundView: View {
     let deliver: (CGImage, CaptureDestination) throws -> Void
     @State private var documentStyle = true
     @State private var style = CaptureBackgroundStyle()
-    @State private var fill = Color(red: 0.91, green: 0.93, blue: 0.97)
     @State private var preview: CGImage?
     @State private var status = ""
 
@@ -94,20 +125,20 @@ struct CaptureBackgroundView: View {
                 }.frame(width: geometry.size.width, height: geometry.size.height)
             }.frame(minHeight: 110).accessibilityLabel("截图背景预览")
             if documentStyle {
+                palettePicker
                 Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
                     GridRow {
-                        ColorPicker("底色", selection: $fill, supportsOpacity: false)
                         Picker("画布", selection: $style.widescreen) {
                             Text("随图像").tag(false)
                             Text("16:9").tag(true)
                         }.fixedSize()
+                        Toggle("阴影", isOn: $style.shadow)
                     }
                     GridRow {
                         Stepper("留白 \(style.shadow ? max(24, style.padding) : style.padding) px",
                                 value: $style.padding, in: (style.shadow ? 24 : 0)...256, step: 4)
                         Stepper("圆角 \(style.cornerRadius) px", value: $style.cornerRadius, in: 0...48, step: 2)
                     }
-                    GridRow { Toggle("阴影", isOn: $style.shadow) }
                 }
             }
             HStack {
@@ -119,14 +150,50 @@ struct CaptureBackgroundView: View {
         }
         .padding(18)
         .onAppear { refreshPreview() }
-        .onChange(of: fill) { _, color in
-            if let color = NSColor(color).usingColorSpace(.sRGB) { style.color = color.cgColor }
-        }
         .onChange(of: style) { _, _ in refreshPreview() }
         .onChange(of: style.shadow) { _, enabled in
             if enabled { style.padding = max(24, style.padding) }
         }
         .onChange(of: documentStyle) { _, _ in refreshPreview() }
+    }
+
+    private var palettePicker: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("底色").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                ForEach(CaptureBackgroundColor.allCases) { option in
+                    let selected = option == style.palette
+                    Button { style.palette = option } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            RoundedRectangle(cornerRadius: 6).fill(Color(cgColor: option.color))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(0.12))
+                                }
+                                .overlay(alignment: .topTrailing) {
+                                    if selected {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 11, weight: .bold))
+                                            .foregroundStyle(option == .graphite ? Color.white : .black)
+                                            .padding(6)
+                                    }
+                                }
+                                .frame(height: 25)
+                            Text(option.label).font(.caption2).lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(4)
+                        .background(.primary.opacity(selected ? 0.07 : 0), in: RoundedRectangle(cornerRadius: 8))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 8)
+                                .strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 1.5)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(option.label)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+        }
     }
 
     private func refreshPreview() {
