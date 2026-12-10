@@ -43,7 +43,7 @@ enum MenuBarItems {
 
     struct Snapshot {
         let items: [MenuBarItem]
-        let visible: Set<Int>
+        let hidden: Set<Int>
     }
 
     private struct Hosted {
@@ -87,7 +87,7 @@ enum MenuBarItems {
 
     static func read(processes: [pid_t], agent: pid_t?, excluding ownPID: pid_t,
                      display: MenuBarDisplay, displays: [MenuBarDisplay]) -> Snapshot {
-        guard AXIsProcessTrusted() else { return Snapshot(items: [], visible: []) }
+        guard AXIsProcessTrusted() else { return Snapshot(items: [], hidden: []) }
         let hosted = agent.map { hostedItems($0, display: display) } ?? Hosted()
         var found: [MenuBarItem] = []
         let owners = Set(processes).union(hosted.byOwner.keys).union(hosted.slots.map(\.owner))
@@ -110,14 +110,21 @@ enum MenuBarItems {
             let b = $1.identifier ?? $1.title ?? ""
             return a.localizedStandardCompare(b) == .orderedAscending
         }
-        let visible: Set<Int>
-        if let bar = hosted.selectedBar {
-            visible = MenuBarVisibility.visibleIndices(items: sorted.map(\.location), slots: hosted.slots,
-                                                       overflow: hosted.overflow, barFrame: bar, on: display, displays: displays)
+        let hidden: Set<Int>
+        if let bar = hosted.selectedBar, !hosted.slots.isEmpty {
+            hidden = MenuBarVisibility.assess(items: sorted.map(\.location), slots: hosted.slots,
+                overflow: hosted.overflow, barFrame: bar, on: display, displays: displays).hidden
         } else {
-            visible = Set(sorted.indices.filter { !Task.isCancelled && isOnMenuBar(sorted[$0], on: display.statusArea) })
+            hidden = Set(sorted.indices.filter { index in
+                guard !Task.isCancelled, let frame = sorted[index].frame else { return false }
+                let center = CGPoint(x: frame.midX, y: frame.midY)
+                // Older macOS can report only the coordinates of one copy
+                // of an icon. Coordinates on another display are ambiguous.
+                guard displays.count == 1 || display.bar.contains(center) else { return false }
+                return !isOnMenuBar(sorted[index], on: display.statusArea)
+            })
         }
-        return Snapshot(items: sorted, visible: visible)
+        return Snapshot(items: sorted, hidden: hidden)
     }
 
     private static func hostedItems(_ pid: pid_t, display: MenuBarDisplay) -> Hosted {

@@ -67,7 +67,7 @@ struct MenuBarSettingsView: View {
                     ForEach(MenuBarScope.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
-            Text("仅当前可见按这块屏幕的菜单栏判断。全部图标也包含能读取到的溢出项。")
+            Text("仅当前不可见会显示这块屏幕上被遮挡或挤出的图标。全部图标包括系统可读取的项目。")
                 .font(.caption).foregroundStyle(.secondary)
             if #available(macOS 27.0, *) {
                 Divider()

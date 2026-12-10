@@ -70,16 +70,20 @@ let notchSlots = [
 let wideSlots = externalSlots.map { slot in
     MenuBarIconPosition(owner: slot.owner, identifier: slot.identifier, frame: slot.frame?.offsetBy(dx: 3440, dy: -360))
 }
-precondition(MenuBarVisibility.visibleIndices(items: items, slots: externalSlots, overflow: nil,
-    barFrame: CGRect(x: 0, y: 0, width: 1920, height: 30), on: external, displays: displays) == Set(items.indices))
-precondition(MenuBarVisibility.visibleIndices(items: items, slots: wideSlots, overflow: nil,
-    barFrame: CGRect(x: 1920, y: -360, width: 3440, height: 30), on: wide, displays: displays) == Set(items.indices))
-precondition(MenuBarVisibility.visibleIndices(items: items, slots: notchSlots,
+let externalVisibility = MenuBarVisibility.assess(items: items, slots: externalSlots, overflow: nil,
+    barFrame: CGRect(x: 0, y: 0, width: 1920, height: 30), on: external, displays: displays)
+precondition(externalVisibility.visible == Set(items.indices) && externalVisibility.hidden.isEmpty)
+let wideVisibility = MenuBarVisibility.assess(items: items, slots: wideSlots, overflow: nil,
+    barFrame: CGRect(x: 1920, y: -360, width: 3440, height: 30), on: wide, displays: displays)
+precondition(wideVisibility.visible == Set(items.indices) && wideVisibility.hidden.isEmpty)
+let notchVisibility = MenuBarVisibility.assess(items: items, slots: notchSlots,
     overflow: CGRect(x: 2830, y: 1081, width: 17.5, height: 30),
-    barFrame: CGRect(x: 1920, y: 1080, width: 1512, height: 33), on: builtIn, displays: displays) == [0, 1])
-precondition(MenuBarVisibility.visibleIndices(items: [items[0]],
+    barFrame: CGRect(x: 1920, y: 1080, width: 1512, height: 33), on: builtIn, displays: displays)
+precondition(notchVisibility.visible == [0, 1] && notchVisibility.hidden == [2, 3, 4])
+let unknown = MenuBarVisibility.assess(items: [items[0]],
     slots: [icon(10, "different item", 1845, 0, 58)], overflow: nil,
-    barFrame: CGRect(x: 0, y: 0, width: 1920, height: 30), on: external, displays: displays).isEmpty)
+    barFrame: CGRect(x: 0, y: 0, width: 1920, height: 30), on: external, displays: displays)
+precondition(unknown.visible.isEmpty && unknown.hidden.isEmpty)
 precondition(SystemMenuBarOverflow.action(for: "显示隐藏菜单栏项目") == .expand)
 precondition(SystemMenuBarOverflow.action(for: "Hide Menu Bar Items") == .collapse)
 precondition(SystemMenuBarOverflow.action(for: "更多") == nil)
@@ -88,12 +92,15 @@ MainActor.assumeIsolated {
     let suite = "local.xtools.menu-bar-tests.\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
+    defaults.set(Data(#"{"legacy":{"scope":"visible","followsSystemOverflow":true}}"#.utf8),
+                 forKey: "menuBar.displaySettings")
     let preferences = MenuBarPreferences(defaults: defaults)
-    preferences.setScope(.visible, for: builtIn.id)
+    preferences.setScope(.hidden, for: builtIn.id)
     preferences.update(MenuBarDisplaySettings(scope: .all, followsSystemOverflow: true), for: wide.id)
     let restored = MenuBarPreferences(defaults: defaults)
-    precondition(restored.settings(for: builtIn.id) == MenuBarDisplaySettings(scope: .visible))
+    precondition(restored.settings(for: builtIn.id) == MenuBarDisplaySettings(scope: .hidden))
+    precondition(restored.settings(for: "legacy") == MenuBarDisplaySettings(scope: .hidden, followsSystemOverflow: true))
     precondition(restored.settings(for: wide.id) == MenuBarDisplaySettings(scope: .all, followsSystemOverflow: true))
     precondition(restored.settings(for: external.id) == MenuBarDisplaySettings())
 }
-print("Per-display visibility, overflow geometry, localized labels and independent settings passed")
+print("Per-display hidden items, ambiguous slots, overflow geometry and settings migration passed")

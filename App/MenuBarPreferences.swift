@@ -37,11 +37,16 @@ extension MenuBarDisplay {
 }
 
 enum MenuBarScope: String, CaseIterable, Codable {
-    case visible, all
+    case hidden, all
+
+    init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer().decode(String.self)
+        self = value == "visible" ? .hidden : Self(rawValue: value) ?? .all
+    }
 
     var title: String {
         switch self {
-        case .visible: "仅当前可见"
+        case .hidden: "仅当前不可见"
         case .all: "全部图标"
         }
     }

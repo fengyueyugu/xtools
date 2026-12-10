@@ -160,7 +160,7 @@ struct MenuBarExpansionLayout {
             self.reader = nil
             if AXIsProcessTrusted() {
                 self.state.phase = .items(found.items.enumerated().map {
-                    MenuBarPanelEntry(id: $0.offset, item: $0.element, visible: found.visible.contains($0.offset),
+                    MenuBarPanelEntry(id: $0.offset, item: $0.element, hidden: found.hidden.contains($0.offset),
                                       app: appByPID[$0.element.owner])
                 })
             } else {
@@ -307,15 +307,15 @@ private struct MenuBarPanelEntry: Identifiable {
 
     let id: Int
     let item: MenuBarItem
-    let visible: Bool
+    let hidden: Bool
     let title: String
     let help: String
     let icon: NSImage
 
-    init(id: Int, item: MenuBarItem, visible: Bool, app: NSRunningApplication?) {
+    init(id: Int, item: MenuBarItem, hidden: Bool, app: NSRunningApplication?) {
         self.id = id
         self.item = item
-        self.visible = visible
+        self.hidden = hidden
         let owner = app?.localizedName ?? "菜单栏项目"
         title = item.title ?? owner
         let identifier = item.identifier ?? ""
@@ -340,7 +340,7 @@ private struct MenuBarPanelEntry: Identifiable {
 
     var entries: [MenuBarPanelEntry] {
         guard case .items(let entries) = phase else { return [] }
-        return scope == .all ? entries : entries.filter(\.visible)
+        return scope == .all ? entries : entries.filter(\.hidden)
     }
 }
 
@@ -364,7 +364,7 @@ private struct MenuBarExpansionView: View {
                 Spacer()
                 if case .items = state.phase {
                     Picker("图标显示范围", selection: Binding(get: { state.scope }, set: changeScope)) {
-                        Text("可见").tag(MenuBarScope.visible)
+                        Text("不可见").tag(MenuBarScope.hidden)
                         Text("全部").tag(MenuBarScope.all)
                     }.pickerStyle(.segmented).labelsHidden().frame(width: 111)
                 }
@@ -393,7 +393,7 @@ private struct MenuBarExpansionView: View {
             case .items:
                 let items = state.entries
                 if items.isEmpty {
-                    Text(state.scope == .visible ? "这块屏幕上未识别到可见图标。" : "当前未找到可操作的菜单栏图标。")
+                    Text(state.scope == .hidden ? "这块屏幕上未发现被挡住或挤出的图标。" : "当前未找到可操作的菜单栏图标。")
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
