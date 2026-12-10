@@ -56,6 +56,7 @@ struct FinderTransferDetail: View {
                 }
                 if receipt.issue != nil {
                     Button("重试未完成的 \(receipt.remaining.count) 项") { model.retry(receiptID) }
+                        .workbenchGlassButton()
                         .disabled(model.activeID != nil)
                 }
             }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

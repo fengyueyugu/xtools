@@ -3,7 +3,7 @@ import SwiftUI
 
 @MainActor private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
     private let model = ToolModel()
-    private let menuBarExpansion = MenuBarExpansion()
+    private lazy var menuBarExpansion = MenuBarExpansion(preferences: model.menuBarPreferences)
     private var statusItem: NSStatusItem?
     private var statusMenu: NSMenu?
     private var window: NSWindow?
@@ -25,7 +25,10 @@ import SwiftUI
         statusItem = item
 
         model.toggleMenuBar = { [weak self] in self?.toggleMenuBar() }
+        model.previewMenuBar = { [weak self] in self?.menuBarExpansion.preview($0) }
+        model.menuBarPreferences.onChange = { [weak self] in self?.menuBarExpansion.preferencesChanged() }
         menuBarExpansion.openWorkbench = { [weak self] in self?.showPanel() }
+        menuBarExpansion.openSettings = { [weak self] in self?.openMenuBarSettings(displayID: $0) }
         menuBarExpansion.requestAccessibility = { [weak self] in self?.model.requestAccessibility() }
         model.showGestureBindings = { [weak self] in self?.showPanel() }
         model.screenshots.onNeedsAttention = { [weak self] in
@@ -44,6 +47,7 @@ import SwiftUI
             }
         }
         model.refresh()
+        menuBarExpansion.preferencesChanged()
         launched = true
         if !UserDefaults.standard.bool(forKey: "hasOpenedPanel") {
             showPanel()
@@ -59,6 +63,7 @@ import SwiftUI
         appItem.submenu = commands
         commands.addItem(withTitle: "打开 XTools 工具面板", action: #selector(showPanel), keyEquivalent: ",").target = self
         commands.addItem(withTitle: "展开菜单栏图标", action: #selector(toggleMenuBar), keyEquivalent: "").target = self
+        commands.addItem(withTitle: "菜单栏设置…", action: #selector(showMenuBarSettings), keyEquivalent: "").target = self
         commands.addItem(withTitle: "测试手势…", action: #selector(showTest), keyEquivalent: "").target = self
         commands.addItem(.separator())
         commands.addItem(withTitle: "隐藏 XTools", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
@@ -92,6 +97,7 @@ import SwiftUI
         }
         _ = add("打开 XTools 工具面板", #selector(showPanel))
         _ = add("展开菜单栏图标", #selector(toggleMenuBar))
+        _ = add("菜单栏设置…", #selector(showMenuBarSettings))
         menu.addItem(.separator())
         add(model.wantsGestures && !model.trusted ? "触控板手势（等待授权）" : "触控板手势", #selector(toggleGestures)).state = model.wantsGestures ? .on : .off
         _ = add("测试手势…", #selector(showTest))
@@ -114,10 +120,7 @@ import SwiftUI
                 styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
             panel.title = "XTools"
             panel.titleVisibility = .hidden
-            panel.titlebarSeparatorStyle = .none
-            panel.titlebarAppearsTransparent = true
-            panel.isOpaque = false
-            panel.backgroundColor = .clear
+            configureGlassWindow(panel)
             panel.isReleasedWhenClosed = false
             panel.contentView = NSHostingView(rootView: ControlCenter(model: model))
             panel.contentMinSize = NSSize(width: 808, height: 568)
@@ -146,6 +149,7 @@ import SwiftUI
             guard let self, self.launched, NSApp.isActive else { return }
             // System Settings may return to an already-key sheet; update both independent grants.
             if self.window?.isVisible == true { self.model.refresh() }
+            self.menuBarExpansion.preferencesChanged()
             if NSApp.modalWindow == nil && !self.model.showingPermissions { self.restoreWindow() }
         }
     }
@@ -177,12 +181,13 @@ import SwiftUI
 
     func applicationWillTerminate(_ notification: Notification) {
         if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
-        menuBarExpansion.close()
+        menuBarExpansion.stop()
         model.stop()
     }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
         menuBarExpansion.close()
+        model.menuBarPreferences.refreshDisplays()
     }
 
     @objc private func statusItemClicked(_ button: NSStatusBarButton) {
@@ -196,6 +201,15 @@ import SwiftUI
     }
 
     @objc private func toggleMenuBar() { menuBarExpansion.toggle(on: window?.screen) }
+    @objc private func showMenuBarSettings() {
+        openMenuBarSettings(displayID: window?.screen.flatMap(MenuBarDisplay.init(screen:))?.id)
+    }
+
+    private func openMenuBarSettings(displayID: String?) {
+        if let displayID { model.menuBarPreferences.selectedDisplay = displayID }
+        model.page = .menuBar
+        showPanel()
+    }
     @objc private func toggleGestures() { model.enable(.gestures, !model.wantsGestures) }
     @objc private func toggleSelection() { model.enable(.selection, !model.wantsSelection) }
     @objc private func showTest() { model.showTest() }

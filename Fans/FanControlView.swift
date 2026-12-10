@@ -41,7 +41,7 @@ struct FanControlView: View {
                         ThermalTrace(points: controller.thermalHistory)
                         Text("CPU/GPU 可读测点最高值 · \(sample.sensorCount ?? 0) 个测点 · 约每 2.5 秒更新")
                             .font(.caption).foregroundStyle(.secondary)
-                    }.padding(14).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    }.padding(14).modifier(WorkbenchSurface(radius: 14))
                 } else {
                     HStack {
                         Text(sample.custom ? "温度采样暂时不可用" : "当前设备未提供已验证的芯片温度读数")
@@ -67,7 +67,7 @@ struct FanControlView: View {
                             }
                         }
                         .padding(.horizontal, 14).padding(.vertical, 11)
-                        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                        .modifier(WorkbenchSurface(radius: 14))
                     }
 
                     Picker("调节对象", selection: $selected) {

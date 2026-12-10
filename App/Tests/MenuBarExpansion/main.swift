@@ -28,3 +28,72 @@ precondition(permission.frame.minX == smallVisible.minX + 10)
 precondition(smallVisible.contains(permission.frame) && smallVisible.contains(smallGrid.frame))
 precondition(permission.columns < centered.columns && smallGrid.frame.minY == smallVisible.minY)
 print("Menu bar expansion placement, notch clearance, column count and scrolling bounds passed")
+
+let external = MenuBarDisplay(id: "external", name: "外接屏", frame: regular, visibleFrame: regularVisible,
+                              bounds: regular, barHeight: 22, rightOfNotch: nil)
+let builtIn = MenuBarDisplay(id: "builtIn", name: "内置屏", frame: notched, visibleFrame: notchedVisible,
+                             bounds: CGRect(x: 1920, y: 1080, width: 1512, height: 982), barHeight: 32,
+                             rightOfNotch: CGRect(x: 2768.5, y: -32, width: 663.5, height: 32))
+let wideFrame = CGRect(x: 1920, y: 0, width: 3440, height: 1440)
+let wide = MenuBarDisplay(id: "wide", name: "宽屏", frame: wideFrame, visibleFrame: wideFrame,
+                           bounds: CGRect(x: 1920, y: -360, width: 3440, height: 1440), barHeight: 22,
+                           rightOfNotch: nil)
+let displays = [external, builtIn, wide]
+precondition(builtIn.appKitPoint(CGPoint(x: 2839, y: 1096)) == CGPoint(x: 2839, y: -16))
+
+func icon(_ owner: pid_t, _ identifier: String?, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat,
+          _ height: CGFloat = 30) -> MenuBarIconPosition {
+    MenuBarIconPosition(owner: owner, identifier: identifier, frame: CGRect(x: x, y: y, width: width, height: height))
+}
+
+let items = [
+    icon(10, "clock", 1850, 4, 48, 22),
+    icon(20, "alpha", 1640, 5, 26, 24),
+    icon(20, "beta", 1294, 5, 30, 24),
+    icon(30, nil, 1020, 3, 31, 24),
+    icon(40, nil, 720, 3, 30, 24),
+    icon(50, nil, 780, 3, 30, 24)
+]
+let externalSlots = [
+    icon(10, "clock", 1845, 0, 58), icon(20, "alpha", 1637, 0, 32), icon(20, "beta", 1291, 0, 36),
+    icon(30, nil, 1015, 0, 42), icon(40, nil, 714, 0, 40), icon(50, nil, 775, 0, 40)
+]
+let notchSlots = [
+    icon(10, "clock", 3357, 1080, 58, 33),
+    icon(20, nil, 3149, 1080, 32, 33),
+    icon(20, nil, 2795, 1080, 52, 33),
+    icon(30, nil, 2809, 1080, 38, 33),
+    icon(40, nil, 2705, 1080, 40, 33),
+    icon(50, nil, 2900, 1080, 36, 33),
+    icon(60, nil, 2907, 1080, 30, 33)
+]
+let wideSlots = externalSlots.map { slot in
+    MenuBarIconPosition(owner: slot.owner, identifier: slot.identifier, frame: slot.frame?.offsetBy(dx: 3440, dy: -360))
+}
+precondition(MenuBarVisibility.visibleIndices(items: items, slots: externalSlots, overflow: nil,
+    barFrame: CGRect(x: 0, y: 0, width: 1920, height: 30), on: external, displays: displays) == Set(items.indices))
+precondition(MenuBarVisibility.visibleIndices(items: items, slots: wideSlots, overflow: nil,
+    barFrame: CGRect(x: 1920, y: -360, width: 3440, height: 30), on: wide, displays: displays) == Set(items.indices))
+precondition(MenuBarVisibility.visibleIndices(items: items, slots: notchSlots,
+    overflow: CGRect(x: 2830, y: 1081, width: 17.5, height: 30),
+    barFrame: CGRect(x: 1920, y: 1080, width: 1512, height: 33), on: builtIn, displays: displays) == [0, 1])
+precondition(MenuBarVisibility.visibleIndices(items: [items[0]],
+    slots: [icon(10, "different item", 1845, 0, 58)], overflow: nil,
+    barFrame: CGRect(x: 0, y: 0, width: 1920, height: 30), on: external, displays: displays).isEmpty)
+precondition(SystemMenuBarOverflow.action(for: "显示隐藏菜单栏项目") == .expand)
+precondition(SystemMenuBarOverflow.action(for: "Hide Menu Bar Items") == .collapse)
+precondition(SystemMenuBarOverflow.action(for: "更多") == nil)
+
+MainActor.assumeIsolated {
+    let suite = "local.xtools.menu-bar-tests.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let preferences = MenuBarPreferences(defaults: defaults)
+    preferences.setScope(.visible, for: builtIn.id)
+    preferences.update(MenuBarDisplaySettings(scope: .all, followsSystemOverflow: true), for: wide.id)
+    let restored = MenuBarPreferences(defaults: defaults)
+    precondition(restored.settings(for: builtIn.id) == MenuBarDisplaySettings(scope: .visible))
+    precondition(restored.settings(for: wide.id) == MenuBarDisplaySettings(scope: .all, followsSystemOverflow: true))
+    precondition(restored.settings(for: external.id) == MenuBarDisplaySettings())
+}
+print("Per-display visibility, overflow geometry, localized labels and independent settings passed")

@@ -21,17 +21,10 @@ struct MenuBarExpansionLayout {
 
 @MainActor final class MenuBarExpansion: NSObject {
     private struct Placement {
-        let screen: NSScreen
+        let display: MenuBarDisplay
         let x: CGFloat
         let statusItemArea: CGRect?
-
-        var barHeight: CGFloat { max(NSStatusBar.system.thickness, screen.safeAreaInsets.top) }
-        var displayBounds: CGRect {
-            guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
-                return .null
-            }
-            return CGDisplayBounds(number.uint32Value)
-        }
+        var fromSystemOverflow = false
     }
 
     private enum Selection {
@@ -40,14 +33,46 @@ struct MenuBarExpansionLayout {
     }
 
     private let state = MenuBarPanelState()
+    private let preferences: MenuBarPreferences
+    private lazy var overflowMonitor = MenuBarOverflowMonitor(preferences: preferences)
     private var panel: MenuBarPanelWindow?
     private var placement: Placement?
-    private var reader: Task<[MenuBarItem], Never>?
+    private var reader: Task<MenuBarItems.Snapshot, Never>?
     private var generation = 0
     private var localMonitor: Any?
     private var globalMonitor: Any?
     var openWorkbench: (() -> Void)?
+    var openSettings: ((String?) -> Void)?
     var requestAccessibility: (() -> Void)?
+
+    init(preferences: MenuBarPreferences) {
+        self.preferences = preferences
+        super.init()
+    }
+
+    func preferencesChanged() {
+        overflowMonitor.onChange = { [weak self] display, button in self?.followSystemOverflow(on: display, button: button) }
+        overflowMonitor.update()
+        guard let placement else { return }
+        state.scope = preferences.settings(for: placement.display.id).scope
+        layoutPanel()
+    }
+
+    func stop() {
+        close()
+        overflowMonitor.stop()
+    }
+
+    private func followSystemOverflow(on display: MenuBarDisplay, button: MenuBarItems.OverflowHit) {
+        if button.action == .expand {
+            if placement?.display.id == display.id && placement?.fromSystemOverflow == true { close() }
+            return
+        }
+        let center = display.appKitPoint(CGPoint(x: button.frame.midX, y: button.frame.midY))
+        let hitArea = CGRect(x: center.x - button.frame.width / 2 - 3, y: center.y - button.frame.height / 2 - 3,
+                             width: button.frame.width + 6, height: button.frame.height + 6)
+        show(at: Placement(display: display, x: center.x, statusItemArea: hitArea, fromSystemOverflow: true))
+    }
 
     func toggle(statusButton: NSStatusBarButton, event: NSEvent?) {
         if panel?.isVisible == true {
@@ -57,13 +82,13 @@ struct MenuBarExpansionLayout {
         let buttonFrame = statusButton.window.map { $0.convertToScreen(statusButton.convert(statusButton.bounds, to: nil)) }
         let physicalClick = event?.type == .leftMouseUp || event?.type == .leftMouseDown
         let cursor = NSEvent.mouseLocation
-        if physicalClick, let screen = screenAtMenubar(cursor) {
-            let height = max(NSStatusBar.system.thickness, screen.safeAreaInsets.top) + 4
-            let clickArea = CGRect(x: cursor.x - 22, y: screen.frame.maxY - height, width: 44, height: height)
-            show(at: Placement(screen: screen, x: cursor.x, statusItemArea: clickArea))
+        if physicalClick, let display = screenAtMenubar(cursor) {
+            let height = display.barHeight + 4
+            let clickArea = CGRect(x: cursor.x - 22, y: display.frame.maxY - height, width: 44, height: height)
+            show(at: Placement(display: display, x: cursor.x, statusItemArea: clickArea))
         } else if let frame = buttonFrame,
-                  let screen = screenAtMenubar(CGPoint(x: frame.midX, y: frame.midY)) {
-            show(at: Placement(screen: screen, x: frame.midX, statusItemArea: frame.insetBy(dx: -4, dy: -4)))
+                  let display = screenAtMenubar(CGPoint(x: frame.midX, y: frame.midY)) {
+            show(at: Placement(display: display, x: frame.midX, statusItemArea: frame.insetBy(dx: -4, dy: -4)))
         } else {
             toggle(on: NSScreen.main)
         }
@@ -74,8 +99,12 @@ struct MenuBarExpansionLayout {
             close()
             return
         }
-        guard let screen = screen ?? NSScreen.main else { return }
-        show(at: Placement(screen: screen, x: screen.visibleFrame.maxX - 115, statusItemArea: nil))
+        guard let screen = screen ?? NSScreen.main, let display = MenuBarDisplay(screen: screen) else { return }
+        preview(display)
+    }
+
+    func preview(_ display: MenuBarDisplay) {
+        show(at: Placement(display: display, x: display.visibleFrame.maxX - 115, statusItemArea: nil))
     }
 
     func close() {
@@ -90,16 +119,18 @@ struct MenuBarExpansionLayout {
         placement = nil
     }
 
-    private func screenAtMenubar(_ point: CGPoint) -> NSScreen? {
-        NSScreen.screens.first { screen in
-            screen.frame.insetBy(dx: 0, dy: -1).contains(point) &&
-                screen.frame.maxY - point.y <= max(NSStatusBar.system.thickness, screen.safeAreaInsets.top) + 4
+    private func screenAtMenubar(_ point: CGPoint) -> MenuBarDisplay? {
+        NSScreen.screens.lazy.compactMap(MenuBarDisplay.init(screen:)).first { display in
+            display.frame.insetBy(dx: 0, dy: -1).contains(point) &&
+                display.frame.maxY - point.y <= display.barHeight + 4
         }
     }
 
     private func show(at placement: Placement, notice: String? = nil) {
         close()
         self.placement = placement
+        state.displayName = placement.display.name
+        state.scope = preferences.settings(for: placement.display.id).scope
         state.notice = notice
         state.phase = AXIsProcessTrusted() ? .loading : .permission
         let window = panel ?? makePanel()
@@ -116,9 +147,10 @@ struct MenuBarExpansionLayout {
         }.map(\.processIdentifier)
         let agent = apps.first { $0.bundleIdentifier == MenuBarItems.agentBundleID }?.processIdentifier
         let ownPID = ProcessInfo.processInfo.processIdentifier
-        let display = placement.displayBounds
+        let display = placement.display
+        let displays = preferences.displays
         let worker = Task.detached(priority: .userInitiated) {
-            MenuBarItems.read(processes: candidates, agent: agent, excluding: ownPID, screen: display)
+            MenuBarItems.read(processes: candidates, agent: agent, excluding: ownPID, display: display, displays: displays)
         }
         reader = worker
         let request = generation
@@ -127,8 +159,9 @@ struct MenuBarExpansionLayout {
             guard let self, self.generation == request else { return }
             self.reader = nil
             if AXIsProcessTrusted() {
-                self.state.phase = .items(found.enumerated().map {
-                    MenuBarPanelEntry(id: $0.offset, item: $0.element, app: appByPID[$0.element.owner])
+                self.state.phase = .items(found.items.enumerated().map {
+                    MenuBarPanelEntry(id: $0.offset, item: $0.element, visible: found.visible.contains($0.offset),
+                                      app: appByPID[$0.element.owner])
                 })
             } else {
                 self.state.phase = .permission
@@ -150,6 +183,16 @@ struct MenuBarExpansionLayout {
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         window.contentView = NSHostingView(rootView: MenuBarExpansionView(state: state,
             select: { [weak self] in self?.select($0) },
+            changeScope: { [weak self] scope in
+                guard let self, let display = self.placement?.display else { return }
+                self.preferences.setScope(scope, for: display.id)
+            },
+            settings: { [weak self] in
+                guard let self else { return }
+                let displayID = self.placement?.display.id
+                self.close()
+                self.openSettings?(displayID)
+            },
             requestAccess: { [weak self] in
                 self?.close()
                 self?.requestAccessibility?()
@@ -163,35 +206,36 @@ struct MenuBarExpansionLayout {
 
     private func layoutPanel() {
         guard let placement, let panel else { return }
-        let layout = MenuBarExpansionLayout(screen: placement.screen.frame, visible: placement.screen.visibleFrame,
-                                            barHeight: placement.barHeight, anchorX: placement.x,
-                                            itemCount: state.phase.count, hasNotice: state.notice != nil)
+        let display = placement.display
+        let layout = MenuBarExpansionLayout(screen: display.frame, visible: display.visibleFrame,
+                                            barHeight: display.barHeight, anchorX: placement.x,
+                                            itemCount: state.entries.count, hasNotice: state.notice != nil)
         state.columns = layout.columns
         panel.setFrame(layout.frame, display: true)
     }
 
     private func monitorDismissal() {
         let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: clicks) { [weak self] _ in
-            self?.dismissIfOutside()
+        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: clicks) { [weak self] event in
+            self?.dismissIfOutside(event)
         }
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: clicks.union(.keyDown)) { [weak self] event in
             if event.type == .keyDown {
-                if self?.panel?.isKeyWindow == true && event.keyCode == 53 {
+                if self?.panel?.isVisible == true && event.keyCode == 53 {
                     self?.close()
                     return nil
                 }
             } else {
-                self?.dismissIfOutside()
+                self?.dismissIfOutside(event)
             }
             return event
         }
     }
 
-    private func dismissIfOutside() {
-        guard let panel, panel.isVisible else { return }
-        let point = NSEvent.mouseLocation
-        if !panel.frame.contains(point) && placement?.statusItemArea?.contains(point) != true {
+    private func dismissIfOutside(_ event: NSEvent) {
+        guard let panel, panel.isVisible, let placement else { return }
+        let point = event.cgEvent.map { placement.display.appKitPoint($0.location) } ?? NSEvent.mouseLocation
+        if !panel.frame.contains(point) && placement.statusItemArea?.contains(point) != true {
             close()
         }
     }
@@ -203,7 +247,7 @@ struct MenuBarExpansionLayout {
         close()
         let request = generation
         let item = entry.item
-        let display = placement.displayBounds
+        let display = placement.display.bounds
         let selection = Task.detached(priority: .userInitiated) {
             let commands = MenuBarItems.commandsForHiddenItem(item, on: display)
             if commands.contains(where: { $0.title != nil }) { return Selection.mirrored(commands) }
@@ -263,13 +307,15 @@ private struct MenuBarPanelEntry: Identifiable {
 
     let id: Int
     let item: MenuBarItem
+    let visible: Bool
     let title: String
     let help: String
     let icon: NSImage
 
-    init(id: Int, item: MenuBarItem, app: NSRunningApplication?) {
+    init(id: Int, item: MenuBarItem, visible: Bool, app: NSRunningApplication?) {
         self.id = id
         self.item = item
+        self.visible = visible
         let owner = app?.localizedName ?? "菜单栏项目"
         title = item.title ?? owner
         let identifier = item.identifier ?? ""
@@ -284,22 +330,25 @@ private struct MenuBarPanelEntry: Identifiable {
 @MainActor private final class MenuBarPanelState: ObservableObject {
     enum Phase {
         case loading, permission, items([MenuBarPanelEntry])
-
-        var count: Int {
-            if case .items(let entries) = self { return entries.count }
-            return 0
-        }
     }
 
     @Published var phase: Phase = .loading
     @Published var notice: String?
     @Published var columns = 1
+    @Published var scope = MenuBarScope.all
+    @Published var displayName = ""
+
+    var entries: [MenuBarPanelEntry] {
+        guard case .items(let entries) = phase else { return [] }
+        return scope == .all ? entries : entries.filter(\.visible)
+    }
 }
 
 private struct MenuBarExpansionView: View {
     @ObservedObject var state: MenuBarPanelState
-    @Environment(\.accessibilityReduceTransparency) private var opaque
     let select: (MenuBarPanelEntry) -> Void
+    let changeScope: (MenuBarScope) -> Void
+    let settings: () -> Void
     let requestAccess: () -> Void
     let workbench: () -> Void
 
@@ -307,11 +356,22 @@ private struct MenuBarExpansionView: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "menubar.rectangle").foregroundStyle(.secondary).accessibilityHidden(true)
-                Text("菜单栏图标").font(.system(size: 14, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("菜单栏图标").font(.system(size: 14, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                    Text(state.displayName).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }
                 Spacer()
+                if case .items = state.phase {
+                    Picker("图标显示范围", selection: Binding(get: { state.scope }, set: changeScope)) {
+                        Text("可见").tag(MenuBarScope.visible)
+                        Text("全部").tag(MenuBarScope.all)
+                    }.pickerStyle(.segmented).labelsHidden().frame(width: 111)
+                }
+                Button(action: settings) { Image(systemName: "gearshape") }
+                    .workbenchGlassButton().help("菜单栏设置").accessibilityLabel("菜单栏设置")
                 Button(action: workbench) {
                     Label("工作台", systemImage: "arrow.up.right.square")
-                }.buttonStyle(.borderless).font(.callout)
+                }.workbenchGlassButton().font(.callout)
             }.padding(.horizontal, 15).frame(height: 42)
             Divider().padding(.horizontal, 12)
             if let notice = state.notice {
@@ -327,11 +387,13 @@ private struct MenuBarExpansionView: View {
             case .permission:
                 VStack(spacing: 8) {
                     Text("开启辅助功能后，可在这里打开菜单栏图标。").foregroundStyle(.secondary)
-                    Button("授权辅助功能", action: requestAccess)
+                    Button("授权辅助功能", action: requestAccess).workbenchGlassButton(prominent: true)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
-            case .items(let items):
+            case .items:
+                let items = state.entries
                 if items.isEmpty {
-                    Text("当前未找到可操作的菜单栏图标。").foregroundStyle(.secondary)
+                    Text(state.scope == .visible ? "这块屏幕上未识别到可见图标。" : "当前未找到可操作的菜单栏图标。")
+                        .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     ScrollView {
@@ -345,12 +407,8 @@ private struct MenuBarExpansionView: View {
             }
         }
         .font(.callout)
-        .background {
-            if opaque { RoundedRectangle(cornerRadius: 16).fill(Color(nsColor: .windowBackgroundColor)) }
-            else { RoundedRectangle(cornerRadius: 16).fill(.regularMaterial) }
-        }
-        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(.primary.opacity(0.12)).allowsHitTesting(false) }
-        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .modifier(WorkbenchSurface(radius: 20))
+        .clipShape(RoundedRectangle(cornerRadius: 20))
     }
 }
 

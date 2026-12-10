@@ -258,10 +258,17 @@ enum CaptureDestination { case clipboard, file }
         let copy = control("复制到剪贴板 (Return)", "checkmark", #selector(copyButton), text: "复制")
         copy.contentTintColor = .systemMint
         let bar: NSView
-        if #available(macOS 26, *), !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+            let solid = NSView()
+            solid.wantsLayer = true
+            solid.layer?.backgroundColor = NSColor(white: 0.17, alpha: 1).cgColor
+            solid.layer?.cornerRadius = 15
+            solid.addSubview(stack)
+            bar = solid
+        } else if #available(macOS 26, *) {
             let glass = NSGlassEffectView()
             glass.style = .regular
-            glass.cornerRadius = 12
+            glass.cornerRadius = 15
             glass.contentView = stack
             bar = glass
         } else {
@@ -269,7 +276,7 @@ enum CaptureDestination { case clipboard, file }
             fallback.material = .hudWindow
             fallback.state = .active
             fallback.wantsLayer = true
-            fallback.layer?.cornerRadius = 10
+            fallback.layer?.cornerRadius = 15
             fallback.layer?.masksToBounds = true
             fallback.addSubview(stack)
             bar = fallback

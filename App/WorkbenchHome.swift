@@ -35,9 +35,8 @@ struct WorkbenchHome: View {
                         .font(.callout).foregroundStyle(.white.opacity(0.88)).fixedSize(horizontal:false,vertical:true)
                     Button(action:model.screenshots.captureArea) {
                         Label("开始框选",systemImage:"plus.viewfinder")
-                            .font(.callout.weight(.semibold)).padding(.horizontal,13).padding(.vertical,7)
-                            .background(.white, in: Capsule()).foregroundStyle(Color(white:0.13))
-                    }.buttonStyle(WorkbenchPress()).padding(.top,6)
+                            .font(.callout.weight(.semibold))
+                    }.workbenchGlassButton(prominent: true).tint(.white).foregroundStyle(.black).padding(.top, 6)
                 }
                 .foregroundStyle(.white).padding(18).frame(width: 260, alignment:.leading)
                 .background {
@@ -61,13 +60,13 @@ struct WorkbenchHome: View {
                     }
                     Button { model.query(nil) } label: {
                         Label("打开查询",systemImage:"arrow.up.right").font(.callout.weight(.medium))
-                    }.buttonStyle(WorkbenchPress())
+                    }.workbenchGlassButton()
                 }.padding(16).frame(maxWidth:.infinity,minHeight:120,alignment:.topLeading).modifier(WorkbenchSurface())
                 VStack(alignment:.leading,spacing:12) {
                     Label("触控板手势",systemImage:"hand.tap").font(.headline)
                     Text("\(rules.bindings.filter(\.enabled).count) 条已启用规则").font(.callout).foregroundStyle(.secondary)
                     HStack { Button("测试手势", action:model.showTest); Button("编辑规则") { model.page = .gestures } }
-                        .controlSize(.small)
+                        .controlSize(.small).workbenchGlassButton()
                 }.padding(16).frame(maxWidth:.infinity,minHeight:120,alignment:.topLeading).modifier(WorkbenchSurface())
             }
             VStack(alignment:.leading,spacing:0) {

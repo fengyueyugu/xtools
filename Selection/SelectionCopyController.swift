@@ -870,13 +870,24 @@ private final class SelectionPanel: NSPanel {
         level = .floating
         isReleasedWhenClosed = false
         collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient, .ignoresCycle]
-        let material = NSVisualEffectView(frame: NSRect(origin: .zero, size: size))
-        material.material = .popover
-        material.state = .active
-        material.wantsLayer = true
-        material.layer?.cornerRadius = 10
-        material.layer?.masksToBounds = true
-        contentView = material
+        let rect = NSRect(origin: .zero, size: size)
+        let opaque = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        let controls: NSView
+        if opaque {
+            controls = NSView(frame: rect)
+            controls.wantsLayer = true
+            controls.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+            controls.layer?.cornerRadius = 13
+        } else {
+            let material = NSVisualEffectView(frame: rect)
+            material.material = .popover
+            material.state = .active
+            material.wantsLayer = true
+            material.layer?.cornerRadius = 13
+            material.layer?.masksToBounds = true
+            controls = material
+        }
+        contentView = controls
 
         var left: CGFloat = 4
         for (item, width) in zip(style.actions, widths) {
@@ -886,7 +897,10 @@ private final class SelectionPanel: NSPanel {
             button.wantsLayer = true
             button.layer?.cornerRadius = 7
             button.setButtonType(.momentaryChange)
-            button.isBordered = false
+            if #available(macOS 26.0, *), !opaque {
+                button.bezelStyle = .glass
+                button.isBordered = true
+            } else { button.isBordered = false }
             button.tag = item.rawValue
             button.image = NSImage(systemSymbolName: item.symbol, accessibilityDescription: nil)
             button.imagePosition = style.compact ? .imageOnly : .imageLeading
@@ -896,7 +910,7 @@ private final class SelectionPanel: NSPanel {
             button.font = .systemFont(ofSize: 13, weight: .medium)
             button.refusesFirstResponder = true
             button.frame = NSRect(x: left, y: 0, width: width, height: size.height)
-            material.addSubview(button)
+            controls.addSubview(button)
             buttons.append(button)
             left += width
         }
@@ -908,10 +922,10 @@ private final class SelectionPanel: NSPanel {
         feedbackIcon.imageScaling = .scaleProportionallyDown
         feedback.addArrangedSubview(feedbackIcon)
         feedback.addArrangedSubview(feedbackLabel)
-        material.addSubview(feedback)
+        controls.addSubview(feedback)
         NSLayoutConstraint.activate([
-            feedback.centerXAnchor.constraint(equalTo: material.centerXAnchor),
-            feedback.centerYAnchor.constraint(equalTo: material.centerYAnchor),
+            feedback.centerXAnchor.constraint(equalTo: controls.centerXAnchor),
+            feedback.centerYAnchor.constraint(equalTo: controls.centerYAnchor),
             feedbackIcon.widthAnchor.constraint(equalToConstant: 16),
             feedbackIcon.heightAnchor.constraint(equalToConstant: 16)
         ])

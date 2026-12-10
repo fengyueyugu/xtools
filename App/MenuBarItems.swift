@@ -6,8 +6,9 @@ struct MenuBarItem {
     let owner: pid_t
     let identifier: String?
     let title: String?
-    let position: CGPoint?
+    let frame: CGRect?
     let action: String
+    var location: MenuBarIconPosition { MenuBarIconPosition(owner: owner, identifier: identifier, frame: frame) }
 
     func activate() -> Bool {
         guard AXIsProcessTrusted() else { return false }
@@ -40,6 +41,42 @@ enum MenuBarItems {
         agentBundleID, "com.apple.systemuiserver", "com.apple.controlcenter"
     ]
 
+    struct Snapshot {
+        let items: [MenuBarItem]
+        let visible: Set<Int>
+    }
+
+    private struct Hosted {
+        var byOwner: [pid_t: [MenuBarItem]] = [:]
+        var selectedBar: CGRect?
+        var slots: [MenuBarIconPosition] = []
+        var overflow: CGRect?
+    }
+
+    struct OverflowHit {
+        let action: SystemMenuBarOverflow
+        let frame: CGRect
+    }
+
+    static func overflowHit(at point: CGPoint, on display: MenuBarDisplay, agent: pid_t) -> OverflowHit? {
+        guard AXIsProcessTrusted(), display.statusArea.contains(point), let hit = elementAt(point),
+              let button = overflowButton(hit, agent: agent), button.frame.contains(point),
+              let parent = element(attribute(hit, kAXParentAttribute)),
+              isBarWindow(parent), let rect = frame(parent),
+              matchesDisplay(rect, display) else { return nil }
+        return button
+    }
+
+    static func overflowButton(on display: MenuBarDisplay, agent: pid_t) -> OverflowHit? {
+        let host = AXUIElementCreateApplication(agent)
+        _ = AXUIElementSetMessagingTimeout(host, 0.15)
+        let windows = attribute(host, kAXWindowsAttribute) as? [AXUIElement] ?? []
+        guard let window = windows.first(where: {
+            isBarWindow($0) && frame($0).map { matchesDisplay($0, display) } == true
+        }) else { return nil }
+        return children(of: window).lazy.compactMap { overflowButton($0, agent: agent) }.first
+    }
+
     static func commandsForHiddenItem(_ item: MenuBarItem, on screen: CGRect) -> [MenuBarCommand] {
         guard AXIsProcessTrusted(), !isOnMenuBar(item, on: screen) else { return [] }
         let menu = children(of: item.element).first { string($0, kAXRoleAttribute) == kAXMenuRole }
@@ -48,11 +85,13 @@ enum MenuBarItems {
         return commands(in: menu, depth: 4, remaining: &remaining)
     }
 
-    static func read(processes: [pid_t], agent: pid_t?, excluding ownPID: pid_t, screen: CGRect) -> [MenuBarItem] {
-        guard AXIsProcessTrusted() else { return [] }
-        let hosted = agent.map { hostedItems($0, screen: screen) } ?? [:]
+    static func read(processes: [pid_t], agent: pid_t?, excluding ownPID: pid_t,
+                     display: MenuBarDisplay, displays: [MenuBarDisplay]) -> Snapshot {
+        guard AXIsProcessTrusted() else { return Snapshot(items: [], visible: []) }
+        let hosted = agent.map { hostedItems($0, display: display) } ?? Hosted()
         var found: [MenuBarItem] = []
-        for pid in Set(processes).union(hosted.keys).sorted() where pid != ownPID {
+        let owners = Set(processes).union(hosted.byOwner.keys).union(hosted.slots.map(\.owner))
+        for pid in owners.sorted() where pid != ownPID {
             if Task.isCancelled { break }
             let application = AXUIElementCreateApplication(pid)
             _ = AXUIElementSetMessagingTimeout(application, 0.15)
@@ -60,39 +99,87 @@ enum MenuBarItems {
             let direct = extras.map { items(in: $0, depth: 3, owner: pid) } ?? []
             // An app's own extras include overflowed items, even when there is no
             // live button for the item in the menu bar host.
-            found.append(contentsOf: direct.isEmpty ? hosted[pid, default: []] : direct)
+            found.append(contentsOf: direct.isEmpty ? hosted.byOwner[pid, default: []] : direct)
         }
-        return found.sorted {
-            let left = $0.position?.x ?? -.infinity
-            let right = $1.position?.x ?? -.infinity
+        let sorted = found.sorted {
+            let left = $0.frame?.minX ?? -.infinity
+            let right = $1.frame?.minX ?? -.infinity
             if left != right { return left < right }
             if $0.owner != $1.owner { return $0.owner < $1.owner }
             let a = $0.identifier ?? $0.title ?? ""
             let b = $1.identifier ?? $1.title ?? ""
             return a.localizedStandardCompare(b) == .orderedAscending
         }
+        let visible: Set<Int>
+        if let bar = hosted.selectedBar {
+            visible = MenuBarVisibility.visibleIndices(items: sorted.map(\.location), slots: hosted.slots,
+                                                       overflow: hosted.overflow, barFrame: bar, on: display, displays: displays)
+        } else {
+            visible = Set(sorted.indices.filter { !Task.isCancelled && isOnMenuBar(sorted[$0], on: display.statusArea) })
+        }
+        return Snapshot(items: sorted, visible: visible)
     }
 
-    private static func hostedItems(_ pid: pid_t, screen: CGRect) -> [pid_t: [MenuBarItem]] {
+    private static func hostedItems(_ pid: pid_t, display: MenuBarDisplay) -> Hosted {
         let host = AXUIElementCreateApplication(pid)
         _ = AXUIElementSetMessagingTimeout(host, 0.15)
-        let windows = (attribute(host, kAXWindowsAttribute) as? [AXUIElement] ?? []).compactMap { window -> (AXUIElement, Bool)? in
-            guard string(window, kAXSubroleAttribute) == kAXDialogSubrole,
-                  let origin = position(window),
-                  let size = size(window), (14...70).contains(size.height), size.width > size.height * 5 else { return nil }
-            return (window, abs(origin.x - screen.minX) < 2 && abs(origin.y - screen.minY) < 2)
+        let windows = (attribute(host, kAXWindowsAttribute) as? [AXUIElement] ?? []).compactMap { window -> (AXUIElement, CGRect, Bool)? in
+            guard isBarWindow(window), let rect = frame(window) else { return nil }
+            return (window, rect, matchesDisplay(rect, display))
         }
-        var result: [pid_t: [MenuBarItem]] = [:]
+        var result = Hosted()
         // Prefer the display where the panel was opened and use a single set per
         // process, since the host can expose copies on several displays.
-        for (window, _) in windows.sorted(by: { $0.1 && !$1.1 }) {
+        for (window, rect, isSelected) in windows.sorted(by: { $0.2 && !$1.2 }) {
             if Task.isCancelled { break }
             let groups = Dictionary(grouping: items(in: window, depth: 4), by: \.owner)
-            for (owner, entries) in groups where entries.count > result[owner, default: []].count {
-                result[owner] = entries
+            for (owner, entries) in groups where entries.count > result.byOwner[owner, default: []].count {
+                result.byOwner[owner] = entries
+            }
+            if isSelected {
+                result.selectedBar = rect
+                for node in children(of: window) {
+                    if let button = overflowButton(node, agent: pid) {
+                        result.overflow = button.frame
+                    } else if let box = frame(node), let owner = statusElement(in: node, depth: 3) {
+                        result.slots.append(MenuBarIconPosition(owner: process(of: owner),
+                            identifier: string(owner, kAXIdentifierAttribute), frame: box))
+                    }
+                }
             }
         }
         return result
+    }
+
+    private static func isBarWindow(_ element: AXUIElement) -> Bool {
+        guard string(element, kAXSubroleAttribute) == kAXDialogSubrole, let rect = frame(element) else { return false }
+        return (14...70).contains(rect.height) && rect.width > rect.height * 5
+    }
+
+    private static func matchesDisplay(_ rect: CGRect, _ display: MenuBarDisplay) -> Bool {
+        abs(rect.minX - display.bounds.minX) < 2 && abs(rect.minY - display.bounds.minY) < 2 &&
+            abs(rect.width - display.bounds.width) < 3
+    }
+
+    private static func overflowButton(_ element: AXUIElement, agent: pid_t) -> OverflowHit? {
+        guard process(of: element) == agent, string(element, kAXRoleAttribute) == kAXButtonRole,
+              attribute(element, kAXEnabledAttribute) as? Bool != false,
+              let text = string(element, kAXDescriptionAttribute), let action = SystemMenuBarOverflow.action(for: text),
+              let box = frame(element) else { return nil }
+        return OverflowHit(action: action, frame: box)
+    }
+
+    private static func statusElement(in node: AXUIElement, depth: Int) -> AXUIElement? {
+        _ = AXUIElementSetMessagingTimeout(node, 0.15)
+        switch string(node, kAXRoleAttribute) {
+        case kAXApplicationRole, kAXButtonRole, kAXMenuBarItemRole:
+            return process(of: node) > 0 ? node : nil
+        case kAXMenuItemRole, kAXMenuRole:
+            return nil
+        default:
+            guard depth > 0 else { return nil }
+            return children(of: node).lazy.compactMap { statusElement(in: $0, depth: depth - 1) }.first
+        }
     }
 
     private static func items(in root: AXUIElement, depth: Int, owner: pid_t? = nil) -> [MenuBarItem] {
@@ -118,13 +205,10 @@ enum MenuBarItems {
     }
 
     private static func isOnMenuBar(_ item: MenuBarItem, on screen: CGRect) -> Bool {
-        guard let origin = position(item.element), let size = size(item.element),
-              size.width > 0, size.height > 0 else { return false }
-        let center = CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2)
+        guard let box = frame(item.element), box.width > 0, box.height > 0 else { return false }
+        let center = CGPoint(x: box.midX, y: box.midY)
         guard screen.isNull || screen.contains(center) else { return false }
-        let system = AXUIElementCreateSystemWide()
-        var hit: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(system, Float(center.x), Float(center.y), &hit) == .success else { return false }
+        var hit = elementAt(center)
         for _ in 0..<4 {
             guard let node = hit else { break }
             if CFEqual(node, item.element) { return true }
@@ -133,15 +217,26 @@ enum MenuBarItems {
             if pid == item.owner {
                 if let identifier = item.identifier, string(node, kAXIdentifierAttribute) == identifier { return true }
                 if let role = string(node, kAXRoleAttribute), [kAXButtonRole, kAXMenuBarItemRole].contains(role),
-                   let p = position(node), let s = self.size(node),
-                   abs(p.x - origin.x) < 2, abs(p.y - origin.y) < 2,
-                   abs(s.width - size.width) < 2, abs(s.height - size.height) < 2 {
+                   let current = frame(node),
+                   abs(current.minX - box.minX) < 2, abs(current.minY - box.minY) < 2,
+                   abs(current.width - box.width) < 2, abs(current.height - box.height) < 2 {
                     return true
                 }
             }
             hit = element(attribute(node, kAXParentAttribute))
         }
         return false
+    }
+
+    private static func elementAt(_ point: CGPoint) -> AXUIElement? {
+        var hit: AXUIElement?
+        let result = AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit)
+        return result == .success ? hit : nil
+    }
+
+    private static func process(of element: AXUIElement) -> pid_t {
+        var pid: pid_t = 0
+        return AXUIElementGetPid(element, &pid) == .success ? pid : 0
     }
 
     private static func commands(in menu: AXUIElement, depth: Int, remaining: inout Int) -> [MenuBarCommand] {
@@ -178,7 +273,7 @@ enum MenuBarItems {
         let title = [kAXDescriptionAttribute, kAXTitleAttribute, kAXHelpAttribute]
             .lazy.compactMap { string(element, $0) }.first
         return MenuBarItem(element: element, owner: pid, identifier: string(element, kAXIdentifierAttribute),
-                           title: title, position: position(element), action: action)
+                           title: title, frame: frame(element), action: action)
     }
 
     private static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
@@ -199,6 +294,15 @@ enum MenuBarItems {
     private static func element(_ value: CFTypeRef?) -> AXUIElement? {
         guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         return (value as! AXUIElement)
+    }
+
+    private static func frame(_ element: AXUIElement) -> CGRect? {
+        if let value = attribute(element, "AXFrame"), CFGetTypeID(value) == AXValueGetTypeID() {
+            var rect = CGRect.zero
+            if AXValueGetValue(value as! AXValue, .cgRect, &rect), !rect.isInfinite, !rect.isNull { return rect }
+        }
+        guard let origin = position(element), let size = size(element) else { return nil }
+        return CGRect(origin: origin, size: size)
     }
 
     private static func position(_ element: AXUIElement) -> CGPoint? {

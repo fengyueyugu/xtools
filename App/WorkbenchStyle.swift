@@ -1,50 +1,18 @@
 import SwiftUI
 
-struct WorkbenchSurface: ViewModifier {
-    @Environment(\.accessibilityReduceTransparency) private var opaque
-    var radius: CGFloat = 16
-
-    func body(content: Content) -> some View {
-        content.background {
-            if opaque { RoundedRectangle(cornerRadius: radius).fill(Color(nsColor: .controlBackgroundColor)) }
-            else { RoundedRectangle(cornerRadius: radius).fill(.regularMaterial) }
-        }
-        .overlay { RoundedRectangle(cornerRadius: radius).strokeBorder(.primary.opacity(0.08), lineWidth: 1) }
-    }
-}
-
-struct WorkbenchPress: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var hovered = false
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background { RoundedRectangle(cornerRadius:7).fill(.primary.opacity(hovered ? 0.045 : 0)) }
-            .onHover { hovered = $0 }
-            .opacity(configuration.isPressed ? 0.78 : 1)
-            .scaleEffect(reduceMotion || !configuration.isPressed ? 1 : 0.985)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.13), value: configuration.isPressed)
-    }
-}
-
-struct WorkbenchBackdrop: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .sidebar
-        view.blendingMode = .behindWindow
-        view.state = .followsWindowActiveState
-        return view
-    }
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
-}
-
 struct PermissionPanel: View {
     @ObservedObject var model: ToolModel
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            HStack { Text("权限与签名").font(.title2.weight(.semibold)); Spacer(); Button("完成") { dismiss() }.keyboardShortcut(.defaultAction) }
-            row("辅助功能", detail: "手势动作、优先录入和划词复制", allowed: model.trusted, alreadyAsked: model.accessPromptIssued,
+            HStack {
+                Text("权限与签名").font(.title2.weight(.semibold))
+                Spacer()
+                Button("完成") { dismiss() }
+                    .keyboardShortcut(.defaultAction).workbenchGlassButton(prominent: true)
+            }
+            row("辅助功能", detail: "菜单栏、手势动作、优先录入和划词复制", allowed: model.trusted, alreadyAsked: model.accessPromptIssued,
                 request: model.requestAccessibility, settings: model.openAccessibilitySettings)
             Divider()
             row("屏幕录制", detail: "读取框选范围、窗口或主屏幕的像素", allowed: model.screenAllowed,
@@ -62,9 +30,14 @@ struct PermissionPanel: View {
                     Text("v" + model.version + "  ·  构建 " + model.identity.shortHash)
                         .font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
                 }
+            }.padding(13).frame(maxWidth: .infinity, alignment: .leading).modifier(WorkbenchSurface(radius: 14))
+            HStack {
+                Spacer()
+                Button("重新检查", action: model.refresh).workbenchGlassButton()
             }
-            HStack { Spacer(); Button("重新检查", action: model.refresh) }
-        }.padding(26).frame(width: 487).onAppear { model.refresh() }
+        }.padding(26).frame(width: 487)
+            .background { WorkbenchBackdrop().ignoresSafeArea() }
+            .onAppear { model.refresh() }
     }
 
     private func row(_ title: String, detail: String, allowed: Bool, alreadyAsked: Bool = false, request: @escaping () -> Void, settings: @escaping () -> Void) -> some View {
@@ -77,6 +50,7 @@ struct PermissionPanel: View {
             }
             Spacer()
             Button(allowed || alreadyAsked ? "系统设置" : "申请" + title, action: allowed || alreadyAsked ? settings : request)
+                .workbenchGlassButton()
         }
     }
 }

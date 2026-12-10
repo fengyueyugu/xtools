@@ -95,7 +95,7 @@ final class GestureController: NSObject, NSWindowDelegate {
         status = "已关闭"
     }
 
-    func showTestWindow() {
+    @MainActor func showTestWindow() {
         if let window {
             window.deminiaturize(nil)
             window.makeKeyAndOrderFront(nil)
@@ -117,6 +117,7 @@ final class GestureController: NSObject, NSWindowDelegate {
                                  styleMask: [.titled, .closable, .resizable, .miniaturizable],
                                  backing: .buffered, defer: false)
         newWindow.title = "XTools · 手势测试"
+        configureGlassWindow(newWindow)
         newWindow.contentView = NSHostingView(rootView: GestureTestView(model: model))
         newWindow.contentMinSize = NSSize(width: 570, height: 475)
         newWindow.isReleasedWhenClosed = false

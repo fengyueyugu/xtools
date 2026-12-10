@@ -5,12 +5,13 @@ import FinderSync
 import ServiceManagement
 
 enum ToolPage: String, CaseIterable, Identifiable {
-    case overview, gestures, shortcuts, finder, selection, screenshots, fans
+    case overview, menuBar, gestures, shortcuts, finder, selection, screenshots, fans
     var id: Self { self }
 
     var title: String {
         switch self {
         case .overview: "工具概览"
+        case .menuBar: "菜单栏设置"
         case .shortcuts: "快捷键查询"
         case .screenshots: "截图设置"
         case .fans: "风扇控制"
@@ -23,6 +24,7 @@ enum ToolPage: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .overview: "square.grid.2x2"
+        case .menuBar: "menubar.rectangle"
         case .shortcuts: "keyboard"
         case .screenshots: "viewfinder"
         case .fans: "fanblades"
@@ -38,8 +40,10 @@ enum ToolPage: String, CaseIterable, Identifiable {
     @Published var pendingGestureAdoption: GestureAdoptionRequest?
     var showGestureBindings: (() -> Void)?
     var toggleMenuBar: (() -> Void)?
+    var previewMenuBar: ((MenuBarDisplay) -> Void)?
     @Published var querySeed: ShortcutChord?
     let screenshots = ScreenshotTool()
+    let menuBarPreferences = MenuBarPreferences()
     var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.1" }
 
     func query(_ seed: ShortcutChord?) {
@@ -131,7 +135,7 @@ enum ToolPage: String, CaseIterable, Identifiable {
 
     func status(for tool: ToolPage) -> String {
         switch tool {
-        case .overview, .shortcuts, .screenshots, .fans: return ""
+        case .overview, .menuBar, .shortcuts, .screenshots, .fans: return ""
         case .finder: return finderEnabled ? "已启用扩展" : "Finder 服务可用"
         case .selection:
             return wantsSelection ? (trusted ? "已开启" : "等待授权") : "已关闭"

@@ -184,6 +184,7 @@ struct GestureTestView: View {
                 }
                 Spacer()
                 Button(model.paused ? "继续测试" : "暂停测试") { model.togglePause?() }
+                    .workbenchGlassButton()
             }
             HStack(spacing: 10) {
                 Text("学习手势")
@@ -191,6 +192,7 @@ struct GestureTestView: View {
                     .fixedSize().disabled(model.paused)
                 if let lesson = model.lesson {
                     Button("重新示范") { model.startLesson(lesson.target) }.disabled(model.paused)
+                        .workbenchGlassButton()
                 }
             }
             ZStack(alignment: .topLeading) {
@@ -210,7 +212,7 @@ struct GestureTestView: View {
                     Label(lesson.phase == .demonstrating ? "动作示范" : (lesson.phase == .passed ? "练习通过" : "跟练中"),
                           systemImage: lesson.phase == .passed ? "checkmark.circle" : lesson.target.demoSymbol)
                         .font(.caption.weight(.semibold)).padding(8)
-                        .background(.regularMaterial,in:Capsule()).padding(10)
+                        .modifier(WorkbenchSurface(radius: 17)).padding(10)
                 }
             }.frame(minHeight:100,maxHeight:.infinity)
             .accessibilityLabel(model.lesson?.phase == .demonstrating ? "手势示范，" + (model.lesson?.target.instruction ?? "") : "触控板上的实时触点")
@@ -254,13 +256,14 @@ struct GestureTestView: View {
                 }
                 Spacer()
                 Button("采用该手势…",action:model.adopt)
-                    .buttonStyle(.borderedProminent)
+                    .workbenchGlassButton(prominent: true)
                     .disabled(model.adoptable == nil || model.onAdopt == nil)
                     .help("为所选范围配置动作")
             }
         }
         .padding(24)
         .frame(minWidth: 550, minHeight: 425)
+        .background { WorkbenchBackdrop().ignoresSafeArea() }
     }
 
     private func lessonText(_ lesson: GestureLesson) -> String {

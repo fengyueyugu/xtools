@@ -145,13 +145,15 @@ final class FinderIntegration: NSObject, ObservableObject {
         start(receipt)
     }
 
-    func show(_ receipt: FinderTransfer) {
+    @MainActor func show(_ receipt: FinderTransfer) {
         let window = resultsWindow ?? NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 560, height: 440),
             styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.title = "XTools · 文件传输结果"
+        configureGlassWindow(window)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: FinderTransferDetail(model: self, receiptID: receipt.id))
+        window.contentView = NSHostingView(rootView: FinderTransferDetail(model: self, receiptID: receipt.id)
+            .background { WorkbenchBackdrop().ignoresSafeArea() })
         window.contentMinSize = NSSize(width: 430, height: 300)
         if resultsWindow == nil { window.center() }
         resultsWindow = window
