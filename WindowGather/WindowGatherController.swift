@@ -10,6 +10,7 @@ enum WindowGatherStep: Int, Equatable {
 }
 
 enum WindowGatherTargetChoice: Equatable {
+    case newBlankDesktop
     case existingWindow(TargetWindowCandidate)
     case customStage
 }
@@ -29,7 +30,7 @@ struct GatheredAppItem: Identifiable, Equatable {
     @Published private(set) var runningApps: [GatherableApp] = []
     @Published var selectedPIDs: Set<pid_t> = []
     @Published private(set) var targetWindows: [TargetWindowCandidate] = []
-    @Published var targetChoice: WindowGatherTargetChoice = .customStage
+    @Published var targetChoice: WindowGatherTargetChoice = .newBlankDesktop
     @Published private(set) var customStageAppKitFrame: CGRect = .zero
     @Published private(set) var activeStageAppKitFrame: CGRect = .zero
     @Published private(set) var activeStageAXFrame: CGRect = .zero
@@ -37,6 +38,7 @@ struct GatheredAppItem: Identifiable, Equatable {
     @Published private(set) var activePID: pid_t?
     @Published private(set) var statusNotice: String?
     @Published private(set) var isPreviewingStage = false
+    @Published private(set) var isBusy = false
 
     var onOpenWorkbench: ((MenuBarDisplay?) -> Void)?
 
@@ -197,7 +199,7 @@ struct GatheredAppItem: Identifiable, Equatable {
 
         if case .existingWindow(let picked) = targetChoice,
            !candidates.contains(where: { $0.id == picked.id }) {
-            targetChoice = .customStage
+            targetChoice = .newBlankDesktop
         }
     }
 
@@ -284,6 +286,7 @@ struct GatheredAppItem: Identifiable, Equatable {
     }
 
     func startGathering() {
+        guard !isBusy else { return }
         guard AXIsProcessTrusted() else {
             statusNotice = "需要先授权「辅助功能」权限，才能移动和调整其他应用窗口。"
             return
@@ -308,6 +311,8 @@ struct GatheredAppItem: Identifiable, Equatable {
         let primaryHeight = WindowGatherGeometry.primaryDisplayHeight(screens: screens.map(\.frame))
         let stageAppKit: CGRect
         switch targetChoice {
+        case .newBlankDesktop:
+            stageAppKit = WindowGatherGeometry.defaultStageFrame(visibleAppKitFrame: targetDisplay.visibleFrame)
         case .existingWindow(let candidate):
             stageAppKit = WindowGatherGeometry.clampStageFrame(candidate.appKitFrame, within: targetDisplay.visibleFrame)
         case .customStage:
@@ -324,42 +329,90 @@ struct GatheredAppItem: Identifiable, Equatable {
             snapshots.removeAll()
         }
 
+        // Capture pre-gather snapshots and identify which selected apps are currently on targetDisplay's old Space.
+        var appsOnOldTargetSpace: [(pid: pid_t, preferredTitle: String)] = []
+        var preferredTitles: [pid_t: String] = [:]
+        for appInfo in chosenApps {
+            guard let running = NSRunningApplication(processIdentifier: appInfo.pid), !running.isTerminated else { continue }
+            if let axWindow = WindowGatherAX.primaryWindow(for: appInfo.pid) {
+                let title = WindowGatherAX.title(of: axWindow)
+                preferredTitles[appInfo.pid] = title
+                if !snapshots.contains(where: { $0.pid == appInfo.pid }),
+                   let originalFrame = WindowGatherAX.frame(of: axWindow) {
+                    snapshots.append(GatheredWindowSnapshot(
+                        pid: appInfo.pid,
+                        windowTitle: title,
+                        originalAXFrame: originalFrame,
+                        wasMinimized: WindowGatherAX.isMinimized(axWindow),
+                        wasHidden: running.isHidden
+                    ))
+                }
+                if appInfo.onTargetDisplay {
+                    appsOnOldTargetSpace.append((appInfo.pid, title))
+                }
+            }
+        }
+
+        if case .newBlankDesktop = targetChoice {
+            isBusy = true
+            statusNotice = "正在「\(targetDisplay.name)」上创建新的空白系统桌面并移动选中应用…"
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                defer { self.isBusy = false }
+                let result = await WindowGatherSpaceManager.createAndSwitchToNewBlankSpace(on: targetDisplay)
+                guard result.created else {
+                    self.statusNotice = result.message ?? "创建新系统桌面失败，请重试或选择自定义窗口区域。"
+                    return
+                }
+                if !appsOnOldTargetSpace.isEmpty {
+                    await WindowGatherSpaceManager.bringWindowsFromPreviousSpace(
+                        apps: appsOnOldTargetSpace,
+                        stepsRight: result.stepsFromPreviousSpace,
+                        targetDisplay: targetDisplay
+                    )
+                }
+                self.tileChosenApps(chosenApps, preferredTitles: preferredTitles, stageAX: stageAX, stageAppKit: stageAppKit, createdNewSpace: true)
+            }
+            return
+        }
+
+        tileChosenApps(chosenApps, preferredTitles: preferredTitles, stageAX: stageAX, stageAppKit: stageAppKit, createdNewSpace: false)
+    }
+
+    private func tileChosenApps(
+        _ chosenApps: [GatherableApp],
+        preferredTitles: [pid_t: String],
+        stageAX: CGRect,
+        stageAppKit: CGRect,
+        createdNewSpace: Bool
+    ) {
         var items: [GatheredAppItem] = []
         var movedCount = 0
 
         for appInfo in chosenApps {
             guard let running = NSRunningApplication(processIdentifier: appInfo.pid), !running.isTerminated else { continue }
-            let wasHidden = running.isHidden
-            if wasHidden { running.unhide() }
-
-            if let axWindow = WindowGatherAX.primaryWindow(for: appInfo.pid) {
-                let title = WindowGatherAX.title(of: axWindow)
-                if !snapshots.contains(where: { $0.pid == appInfo.pid }) {
-                    if let originalFrame = WindowGatherAX.frame(of: axWindow) {
-                        snapshots.append(GatheredWindowSnapshot(
-                            pid: appInfo.pid,
-                            windowTitle: title,
-                            originalAXFrame: originalFrame,
-                            wasMinimized: WindowGatherAX.isMinimized(axWindow),
-                            wasHidden: wasHidden
-                        ))
-                    }
-                }
+            if running.isHidden { running.unhide() }
+            let preferred = preferredTitles[appInfo.pid] ?? ""
+            if let axWindow = WindowGatherAX.primaryWindow(for: appInfo.pid, preferredTitle: preferred) {
+                let title = preferred.isEmpty ? WindowGatherAX.title(of: axWindow) : preferred
                 if WindowGatherAX.setFrame(stageAX, on: axWindow) {
                     movedCount += 1
                 }
                 items.append(GatheredAppItem(pid: appInfo.pid, name: appInfo.name, bundleID: appInfo.bundleID, preferredTitle: title))
             } else {
-                // App is running with no visible AX window yet; still include in switcher so clicking activates it.
-                items.append(GatheredAppItem(pid: appInfo.pid, name: appInfo.name, bundleID: appInfo.bundleID, preferredTitle: ""))
+                items.append(GatheredAppItem(pid: appInfo.pid, name: appInfo.name, bundleID: appInfo.bundleID, preferredTitle: preferred))
             }
         }
 
         gatheredApps = items
         step = .active
-        statusNotice = movedCount > 0
-            ? "已将 \(items.count) 个应用汇聚至目标区域（\(Int(stageAppKit.width)) × \(Int(stageAppKit.height))）"
-            : "已开启悬浮切换条，点击图标可切换并对齐窗口。"
+        if createdNewSpace {
+            statusNotice = "已创建空白新桌面，并将 \(items.count) 个应用汇聚至目标区域（\(Int(stageAppKit.width)) × \(Int(stageAppKit.height))）"
+        } else {
+            statusNotice = movedCount > 0
+                ? "已将 \(items.count) 个应用汇聚至目标区域（\(Int(stageAppKit.width)) × \(Int(stageAppKit.height))）"
+                : "已开启悬浮切换条，点击图标可切换并对齐窗口。"
+        }
 
         showSwitcherWindow()
         if let first = items.first {

@@ -215,36 +215,83 @@ struct WindowGatherView: View {
                     Label("返回重选应用", systemImage: "chevron.left")
                 }
                 .workbenchGlassButton().controlSize(.small)
+                .disabled(controller.isBusy)
                 Spacer()
+                if controller.isBusy {
+                    ProgressView().controlSize(.small)
+                }
                 Button {
                     controller.startGathering()
                 } label: {
-                    Label("开始汇聚（\(controller.selectedPIDs.count) 个应用）", systemImage: "macwindow.on.rectangle")
+                    Label(
+                        controller.isBusy ? "正在创建并汇聚…" : "开始汇聚（\(controller.selectedPIDs.count) 个应用）",
+                        systemImage: "macwindow.on.rectangle"
+                    )
                 }
                 .workbenchGlassButton(prominent: true)
-                .disabled(!trusted || controller.selectedPIDs.isEmpty)
+                .disabled(!trusted || controller.selectedPIDs.isEmpty || controller.isBusy)
             }
 
-            // Option A: New custom stage window
-            let customSelected: Bool = {
-                if case .customStage = controller.targetChoice { return true }
-                return false
-            }()
+            // Option A: Truly create a new blank macOS Desktop Space on current display
+            let newDesktopSelected = controller.targetChoice == .newBlankDesktop
+            Button {
+                controller.closeStagePreview()
+                controller.targetChoice = .newBlankDesktop
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "rectangle.badge.plus")
+                        .font(.system(size: 22, weight: .medium))
+                        .foregroundStyle(accent)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text("新建空白系统桌面（推荐）").font(.headline)
+                            Text("真实桌面")
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(accent.opacity(scheme == .dark ? 0.24 : 0.14), in: Capsule())
+                                .foregroundStyle(accent)
+                        }
+                        Text("通过系统调度中心在当前显示器创建一个全新的空白桌面，自动切换过去并将所有选中应用移动并平铺到此桌面。")
+                            .font(.caption).workbenchSecondaryText()
+                    }
+                    Spacer()
+                    Image(systemName: newDesktopSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(newDesktopSelected ? accent : WorkbenchColors.tertiaryText(for: scheme))
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background {
+                    RoundedRectangle(cornerRadius: 14)
+                        .fill(newDesktopSelected ? accent.opacity(scheme == .dark ? 0.16 : 0.09) : Color.primary.opacity(0.03))
+                }
+                .overlay {
+                    RoundedRectangle(cornerRadius: 14)
+                        .strokeBorder(newDesktopSelected ? accent.opacity(0.55) : Color.primary.opacity(0.10), lineWidth: 1)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(WorkbenchPress())
+            .disabled(controller.isBusy)
+
+            // Option B: Custom resizable stage window on current desktop
+            let customSelected = controller.targetChoice == .customStage
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 12) {
                     Image(systemName: "plus.rectangle.on.rectangle")
                         .font(.system(size: 22, weight: .medium))
                         .foregroundStyle(accent)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("新建汇聚窗口（可自由拖拽与缩放）").font(.headline)
-                        Text("当前尺寸：\(Int(controller.customStageAppKitFrame.width.rounded())) × \(Int(controller.customStageAppKitFrame.height.rounded())) 点 · 非全屏独占，顶部预留悬浮切换条空间。")
+                        Text("在当前桌面自定义汇聚窗口区域").font(.headline)
+                        Text("当前尺寸：\(Int(controller.customStageAppKitFrame.width.rounded())) × \(Int(controller.customStageAppKitFrame.height.rounded())) 点 · 可自由拖拽与缩放，不切换系统桌面。")
                             .font(.caption).workbenchSecondaryText()
                     }
                     Spacer()
-                    Button(controller.isPreviewingStage ? "调整此窗口" : "新建汇聚窗口") {
+                    Button(controller.isPreviewingStage ? "调整区域框" : "框选自定义区域") {
                         controller.openNewStageWindow()
                     }
                     .workbenchGlassButton(prominent: customSelected)
+                    .disabled(controller.isBusy)
                 }
             }
             .padding(14)
@@ -256,7 +303,9 @@ struct WindowGatherView: View {
                 RoundedRectangle(cornerRadius: 14)
                     .strokeBorder(customSelected ? accent.opacity(0.55) : Color.primary.opacity(0.10), lineWidth: 1)
             }
-            .onTapGesture { controller.targetChoice = .customStage }
+            .onTapGesture {
+                if !controller.isBusy { controller.targetChoice = .customStage }
+            }
 
             // Option B: Existing window on current display
             VStack(alignment: .leading, spacing: 10) {
