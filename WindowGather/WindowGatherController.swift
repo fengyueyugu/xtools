@@ -47,6 +47,8 @@ struct GatheredAppItem: Identifiable, Equatable {
     private var switcherWindow: GatherSwitcherWindow?
     private var activationObserver: NSObjectProtocol?
     private var terminateObserver: NSObjectProtocol?
+    private var spaceObserver: NSObjectProtocol?
+    private var wakeObserver: NSObjectProtocol?
 
     var isActive: Bool { step == .active && !gatheredApps.isEmpty }
 
@@ -82,6 +84,24 @@ struct GatheredAppItem: Identifiable, Equatable {
                 }
             }
         }
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isActive else { return }
+                self.layoutSwitcherWindow()
+                self.switcherWindow?.orderFrontRegardless()
+            }
+        }
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isActive else { return }
+                self.layoutSwitcherWindow()
+                self.switcherWindow?.orderFrontRegardless()
+            }
+        }
     }
 
     func stop() {
@@ -89,8 +109,12 @@ struct GatheredAppItem: Identifiable, Equatable {
         closeSwitcherWindow()
         if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
         if let terminateObserver { NSWorkspace.shared.notificationCenter.removeObserver(terminateObserver) }
+        if let spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver) }
+        if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
         activationObserver = nil
         terminateObserver = nil
+        spaceObserver = nil
+        wakeObserver = nil
     }
 
     func updateTargetScreen(_ screen: NSScreen?) {
@@ -360,23 +384,26 @@ struct GatheredAppItem: Identifiable, Equatable {
                 guard let self else { return }
                 defer { self.isBusy = false }
                 let result = await WindowGatherSpaceManager.createAndSwitchToNewBlankSpace(on: targetDisplay)
-                guard result.created else {
-                    self.statusNotice = result.message ?? "创建新系统桌面失败，请重试或选择自定义窗口区域。"
-                    return
-                }
-                if !appsOnOldTargetSpace.isEmpty {
+                if result.created && !appsOnOldTargetSpace.isEmpty {
                     await WindowGatherSpaceManager.bringWindowsFromPreviousSpace(
                         apps: appsOnOldTargetSpace,
                         stepsRight: result.stepsFromPreviousSpace,
                         targetDisplay: targetDisplay
                     )
                 }
-                self.tileChosenApps(chosenApps, preferredTitles: preferredTitles, stageAX: stageAX, stageAppKit: stageAppKit, createdNewSpace: true)
+                self.tileChosenApps(
+                    chosenApps,
+                    preferredTitles: preferredTitles,
+                    stageAX: stageAX,
+                    stageAppKit: stageAppKit,
+                    createdNewSpace: result.created,
+                    fallbackMessage: result.created ? nil : result.message
+                )
             }
             return
         }
 
-        tileChosenApps(chosenApps, preferredTitles: preferredTitles, stageAX: stageAX, stageAppKit: stageAppKit, createdNewSpace: false)
+        tileChosenApps(chosenApps, preferredTitles: preferredTitles, stageAX: stageAX, stageAppKit: stageAppKit, createdNewSpace: false, fallbackMessage: nil)
     }
 
     private func tileChosenApps(
@@ -384,7 +411,8 @@ struct GatheredAppItem: Identifiable, Equatable {
         preferredTitles: [pid_t: String],
         stageAX: CGRect,
         stageAppKit: CGRect,
-        createdNewSpace: Bool
+        createdNewSpace: Bool,
+        fallbackMessage: String?
     ) {
         var items: [GatheredAppItem] = []
         var movedCount = 0
@@ -406,7 +434,9 @@ struct GatheredAppItem: Identifiable, Equatable {
 
         gatheredApps = items
         step = .active
-        if createdNewSpace {
+        if let fallbackMessage {
+            statusNotice = fallbackMessage
+        } else if createdNewSpace {
             statusNotice = "已创建空白新桌面，并将 \(items.count) 个应用汇聚至目标区域（\(Int(stageAppKit.width)) × \(Int(stageAppKit.height))）"
         } else {
             statusNotice = movedCount > 0
