@@ -1,0 +1,499 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>XTools 截图升级建议 · CleanShot X 五项工作流</title>
+  <style>
+    :root { color-scheme:light; --bg:#f8fafc; --card:#fff; --ink:#0f172a; --sub:#475569; --quiet:#64748b; --line:#e2e8f0; --accent:#4f46e5; --deep:#3730a3; --tint:#eef2ff; --mono:ui-monospace,SFMono-Regular,Consolas,monospace; }
+    *,*::before,*::after { box-sizing:border-box; }
+    html { scroll-padding-top:16px; }
+    body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.75 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif; }
+    .wrap { max-width:1080px; margin:0 auto; padding:40px 24px 80px; }
+    a { color:var(--deep); text-underline-offset:3px; }
+    button,input,select { font:inherit; color:inherit; }
+    button { cursor:pointer; }
+    :focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+    h1,h2,h3,h4,p,ul,figure,dl,dd { margin:0; }
+    p+p { margin-top:8px; }
+    p code { overflow-wrap:anywhere; }
+    h1 { font-size:clamp(32px,4.5vw,52px); letter-spacing:-.035em; line-height:1.18; margin:9px 0 12px; }
+    h2 { display:flex; gap:11px; align-items:baseline; margin-bottom:13px; font-size:clamp(21px,3vw,27px); line-height:1.35; letter-spacing:-.014em; }
+    h3 { font-size:18px; line-height:1.4; letter-spacing:-.008em; }
+    h4 { font-size:15px; }
+    h3+p,h4+p { margin-top:5px; }
+    .no { display:inline-block; flex:0 0 28px; height:28px; border-radius:7px; background:var(--accent); color:#fff; text-align:center; font:650 13px/28px var(--mono); align-self:center; }
+    .hero { background:var(--card); border:1px solid var(--line); border-top:5px solid var(--accent); border-radius:16px; padding:30px 34px 26px; }
+    .kicker { color:var(--deep); font:700 12px/1.5 var(--mono); letter-spacing:.05em; }
+    .lede { max-width:760px; font-size:17px; color:var(--sub); }
+    .meta { display:flex; flex-wrap:wrap; gap:8px; margin-top:17px; }
+    .meta span { background:var(--tint); color:var(--deep); border-radius:20px; padding:3px 10px; font-size:12px; }
+    .meta span:last-child { color:#334155; background:#f1f5f9; }
+    nav { display:flex; flex-wrap:wrap; gap:6px 17px; padding:10px 1px 0; font-size:13px; line-height:1.55; }
+    nav a { color:var(--sub); }
+    section { margin-top:32px; }
+    .intro { margin:0 0 11px 39px; color:var(--sub); }
+    .tldr,.phase,.metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:11px; }
+    .two { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:11px; }
+    .card,.paper,.figure { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:15px 17px; }
+    .card p,.paper p,.split p,figcaption { color:var(--sub); }
+    .tldr .card:first-child { background:var(--tint); border-color:#c7d2fe; }
+    .tldr a { display:inline-block; margin-top:7px; font-size:13px; font-weight:600; }
+    .refs { display:inline-flex; flex-wrap:wrap; gap:3px 4px; font:600 11px/1.5 var(--mono); vertical-align:baseline; }
+    .refs a { padding:0 2px; text-decoration:none; border-radius:3px; }
+    .refs a:hover { background:var(--tint); text-decoration:underline; }
+    .file-ref { display:block; color:var(--quiet); font:11px/1.55 var(--mono); margin-top:6px; overflow-wrap:anywhere; }
+    .notes { font-size:13px; color:var(--sub); margin-top:8px; }
+    .subhead { margin:15px 0 8px; }
+    .controls { display:flex; flex-wrap:wrap; align-items:end; gap:8px; margin:0 0 7px; }
+    .controls label { color:var(--sub); font-size:12px; font-weight:650; display:flex; flex-direction:column; gap:2px; }
+    .controls select,.controls button { border:1px solid #cbd5e1; border-radius:8px; background:#fff; font-size:14px; min-height:39px; padding:6px 9px; }
+    .controls button:hover { background:var(--tint); }
+    [hidden] { display:none !important; }
+    .count { color:var(--quiet); font-size:12px; margin:0 0 6px; }
+    .table-wrap { overflow:auto; border:1px solid var(--line); border-radius:14px; background:#fff; }
+    table { border-collapse:collapse; width:100%; text-align:left; }
+    th,td { padding:9px 12px; vertical-align:top; overflow-wrap:anywhere; }
+    thead th { white-space:nowrap; color:#334155; font-size:13px; background:#f1f5f9; }
+    tbody th { font-weight:650; }
+    tbody tr+tr { border-top:1px solid var(--line); }
+    .table-wrap td { font-size:14px; }
+    .matrix .col-title { width:21%; }
+    .matrix .col-source { width:27%; }
+    .matrix .col-decision { width:108px; }
+    .matrix small { color:var(--quiet); display:block; font-size:11px; margin-top:4px; }
+    .matrix td.decision { white-space:nowrap; }
+    .tag { display:inline-block; padding:1px 6px; border-radius:5px; font-size:11px; font-weight:650; }
+    .p0 { color:#991b1b; background:#fef2f2; }
+    .p1 { color:#92400e; background:#fffbeb; }
+    .p2 { color:#475569; background:#f1f5f9; }
+    .decision b { color:var(--deep); margin-left:3px; font:650 13px/1.5 var(--mono); }
+    .matrix .subscores { font-family:var(--mono); letter-spacing:-.03em; font-size:10px; white-space:nowrap; }
+    .figure svg { display:block; width:100%; height:auto; font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif; }
+    figcaption { margin:7px 0 0; font-size:13px; }
+    .mobile-flow { display:none; }
+    .split { display:grid; grid-template-columns:1fr 1.1fr; background:#fff; border:1px solid var(--line); border-radius:14px; overflow:hidden; }
+    .split>div { min-width:0; padding:15px 17px; }
+    .split>div+div { background:#fafaff; border-left:1px solid var(--line); }
+    .split ul,.paper ul { padding-left:19px; color:var(--sub); margin-top:7px; }
+    .split li+li,.paper li+li { margin-top:5px; }
+    .fit { margin-top:9px; }
+    .fit strong { color:var(--deep); }
+    .example { margin-top:9px; padding:9px 12px; border-left:3px solid #a5b4fc; color:var(--sub); background:var(--tint); border-radius:0 8px 8px 0; font-size:14px; }
+    .stack { display:grid; gap:9px; }
+    .metrics .card { padding:12px 14px; }
+    .metrics .card strong { display:block; color:var(--deep); font:650 21px/1.45 var(--mono); }
+    .metrics .card small { color:var(--quiet); }
+    .metrics .card p { margin-top:2px; }
+    .wide td:first-child,.wide tbody th { min-width:104px; }
+    .check td { font-size:13px; }
+    .phase .card h3 { color:var(--deep); }
+    .keep .card { background:#ecfdf5; border-color:#a7f3d0; }
+    .decisions .card { border-left:4px solid #c7d2fe; }
+    .sourcebox { background:#fff; border:1px solid var(--line); border-radius:12px; }
+    summary { cursor:pointer; padding:9px 13px; font-weight:650; }
+    .source-list { list-style:none; margin:0; padding:0 13px 10px; }
+    .source-list li { padding:7px; font-size:13px; border-radius:6px; }
+    .source-list li:target { background:var(--tint); }
+    .source-list p { color:var(--sub); }
+    .source-list code { display:block; color:var(--quiet); font:11px/1.55 var(--mono); overflow-wrap:anywhere; user-select:all; }
+    pre { padding:10px 12px; margin:8px 0 0; color:var(--ink); background:#f1f5f9; border-radius:8px; overflow:auto; font:12px/1.6 var(--mono); }
+    footer { margin-top:25px; padding-top:9px; border-top:1px solid var(--line); color:var(--quiet); font-size:12px; }
+    .skip { position:absolute; z-index:2; top:7px; left:8px; transform:translateY(-160%); background:#fff; padding:5px 10px; }
+    .skip:focus { transform:none; }
+    @media (max-width:820px) {
+      .wrap { padding:25px 16px 56px; }
+      .hero { padding:22px 21px; }
+      .tldr,.phase { grid-template-columns:1fr; }
+      .matrix table,.matrix tbody { display:block; width:100%; }
+      .matrix thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+      .matrix tr { display:grid; grid-template-columns:minmax(0,1fr) 126px; gap:5px 9px; padding:10px 12px; }
+      .matrix th,.matrix td { padding:0; }
+      .matrix td { grid-column:1/-1; }
+      .matrix td::before { content:attr(data-label) "　"; font-size:12px; color:var(--quiet); }
+      .matrix td.decision { grid-column:2; grid-row:1; text-align:right; }
+      .matrix td.decision::before { content:none; }
+    }
+    @media (max-width:680px) {
+      .two,.split { grid-template-columns:1fr; }
+      .split>div+div { border-left:0; border-top:1px solid var(--line); }
+      .intro { margin-left:0; }
+      .metrics { grid-template-columns:1fr; gap:8px; }
+      .figure svg { display:none; }
+      .mobile-flow { display:grid; gap:7px; }
+      .mobile-flow p { padding:8px 10px; margin:0; background:var(--tint); border-radius:8px; font-size:13px; }
+      .wide td:first-child,.wide tbody th { min-width:68px; }
+      .wide th,.wide td { padding:7px 8px; }
+    }
+    @media print {
+      .wrap { max-width:none; padding:0; }
+      .controls,nav,.skip { display:none !important; }
+      .matrix tr[hidden] { display:table-row !important; }
+      .card,.split,tr,figure { break-inside:avoid; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#matrix">直接查看升级项目</a>
+  <main class="wrap">
+    <header class="hero">
+      <p class="kicker">XTOOLS / 截图产品调研</p>
+      <h1>把截图变成可以直接交付的成品</h1>
+      <p class="lede">对照你圈选的 CleanShot X 五项能力，评估 XTools 的标注、背景工具、快捷浮层、截图和钉图。以缺陷单、项目文档和界面改版对照三种场景检验升级价值。</p>
+      <div class="meta">
+        <span>2026-12-10</span><span>5 项厂商功能 · 15 个建议</span><span>官网 · 源码 · 合成窗口实测</span><span>只读基线 <code>4f30480</code> · 未改业务</span>
+      </div>
+    </header>
+    <nav aria-label="报告目录">
+      <a href="#matrix">全景裁决</a><a href="#flow">截图流程</a><a href="#annotations">标注</a><a href="#background">背景</a><a href="#overlay">快捷浮层</a><a href="#capture">截图</a><a href="#pin">钉图</a><a href="#evidence">实测与验收</a><a href="#roadmap">路线与决策</a><a href="#sources">资料</a>
+    </nav>
+
+    <section id="verdict" aria-labelledby="verdict-title">
+      <h2 id="verdict-title"><span class="no">0</span>三句话结论</h2>
+      <div class="tldr">
+        <article class="card"><h3>先让每次截图都有自己的结果</h3><p>选区、窗口和主屏共用本次结果，复制、拖放与保存都能指向眼前那张图。</p><a href="#overlay">查看快捷浮层</a></article>
+        <article class="card"><h3>给工单和文档补两样工具</h3><p>标注加文字与步骤序号，背景加留白、比例和可关阴影，让几张图放到同一份文档里也整齐。</p><a href="#annotations">查看标注与背景</a></article>
+        <article class="card"><h3>钉图与精确框选都有明确场景</h3><p>把改动前的图钉在编辑器旁，用同一区域复拍改动后。长截图先验证纵向拼接的实际稳定性。</p><a href="#capture">查看截图与钉图</a></article>
+      </div>
+    </section>
+
+    <section id="matrix" aria-labelledby="matrix-title">
+      <h2 id="matrix-title"><span class="no">1</span>15 个升级项目怎么取舍</h2>
+      <p class="intro">首版覆盖所选五项的最短工作流。先打底的两项影响所有后续输出。百分制总分反映预期收益、现有代码贴合度与交付风险，分期同时考虑依赖关系。</p>
+      <div class="controls" id="controls" hidden="hidden">
+        <label>能力<select id="group" aria-controls="proposals"><option value="">全部能力</option><option>共用基础</option>
+<option>标注</option>
+<option>背景工具</option>
+<option>快捷浮层</option>
+<option>截图</option>
+<option>钉图</option></select></label>
+        <label>优先级<select id="stage" aria-controls="proposals"><option value="">所有阶段</option><option value="p0">先打底</option><option value="p1">首版</option><option value="p2">后续</option></select></label>
+        <button type="button" id="reset">重置</button>
+      </div>
+      <p class="count" id="count" aria-live="polite">共 15 个建议</p>
+      <div class="table-wrap matrix">
+        <table id="proposals" role="table" aria-label="CleanShot X 与 XTools 截图升级项目">
+          <colgroup><col class="col-title" /><col class="col-source" /><col /><col class="col-decision" /></colgroup>
+          <thead><tr><th scope="col">升级项目</th><th scope="col">厂商或产品证据</th><th scope="col">XTools 建议</th><th scope="col">优先级 / 100</th></tr></thead>
+          <tbody>
+<tr id="row-outcome" data-group="共用基础" data-stage="p0" data-score="97.00"><th scope="row"><strong>本次结果与退出行为</strong><small>共用基础</small></th><td data-label="竞品证据">截图后的动作都绑定当前图片，5.0.4 还单独修复过截图后空格键失效。 <span class="refs"><a href="#src-overlay" title="CleanShot X · Quick Access Overlay" aria-label="CleanShot X · Quick Access Overlay">[3]</a><a href="#src-changelog" title="CleanShot X · Changelog" aria-label="CleanShot X · Changelog">[7]</a></span></td><td data-label="XTools 建议">为本次操作记录结果和去向，成功后才发布。窗口、主屏、选区遵循同一结果约定。<small class="file-ref">Screenshots/ScreenshotTool.swift:82、229、245、286、368</small></td><td class="decision" data-label="优先级"><span class="tag p0">先打底</span> <b>97.00</b><small class="subscores" aria-label="六项子分 5 / 5 / 5 / 4 / 5 / 5">5 / 5 / 5 / 4 / 5 / 5</small></td></tr>
+<tr id="row-safety" data-group="共用基础" data-stage="p0" data-score="95.00"><th scope="row"><strong>实心遮盖贯穿导出</strong><small>共用基础</small></th><td data-label="竞品证据">证据截图在标注后可能继续另存、拖放或二次处理。 <span class="refs"><a href="#src-annotate" title="CleanShot X · Annotate" aria-label="CleanShot X · Annotate">[1]</a><a href="#src-workflow" title="CleanShot X · Screenshot workflows" aria-label="CleanShot X · Screenshot workflows">[6]</a></span></td><td data-label="XTools 建议">浮层、背景、钉图和导出均使用已经合成的像素。用合成口令覆盖每条输出路径。<small class="file-ref">Screenshots/CaptureMarkup.swift:23、123 · Screenshots/Tests/main.swift:144</small></td><td class="decision" data-label="优先级"><span class="tag p0">先打底</span> <b>95.00</b><small class="subscores" aria-label="六项子分 5 / 5 / 5 / 4 / 5 / 4">5 / 5 / 5 / 4 / 5 / 4</small></td></tr>
+<tr id="row-card" data-group="快捷浮层" data-stage="p1" data-score="94.00"><th scope="row"><strong>截图结果卡与直接拖放</strong><small>快捷浮层</small></th><td data-label="竞品证据">截完可在浮层直接复制、保存、标注或拖给另一个应用。 <span class="refs"><a href="#src-overlay" title="CleanShot X · Quick Access Overlay" aria-label="CleanShot X · Quick Access Overlay">[3]</a><a href="#src-system" title="Apple · 在 Mac 上截取屏幕" aria-label="Apple · 在 Mac 上截取屏幕">[10]</a><a href="#src-promise" title="Apple Developer · 拖放与文件承诺" aria-label="Apple Developer · 拖放与文件承诺">[13]</a></span></td><td data-label="XTools 建议">同屏显示最近一次提交的缩略图。沿用已有复制快捷键，结果卡负责交付文件和稍后动作。<small class="file-ref">Screenshots/ScreenshotTool.swift:245、286、368</small></td><td class="decision" data-label="优先级"><span class="tag p1">首版</span> <b>94.00</b><small class="subscores" aria-label="六项子分 5 / 5 / 5 / 4 / 4 / 5">5 / 5 / 5 / 4 / 4 / 5</small></td></tr>
+<tr id="row-marker" data-group="标注" data-stage="p1" data-score="89.00"><th scope="row"><strong>文字、步骤序号和重做</strong><small>标注</small></th><td data-label="竞品证据">序号表达操作顺序，文字标签补充说明，图形可复用样式。 <span class="refs"><a href="#src-annotate" title="CleanShot X · Annotate" aria-label="CleanShot X · Annotate">[1]</a><a href="#src-jiemo" title="V2EX · 截墨 Jiemo" aria-label="V2EX · 截墨 Jiemo">[12]</a></span></td><td data-label="XTools 建议">在原地工具条加文字标签、自动编号和重做，补中英文输入、键盘焦点和反转操作。<small class="file-ref">Screenshots/AreaCaptureEditor.swift:182、218、326、339 · Screenshots/CaptureMarkup.swift:6</small></td><td class="decision" data-label="优先级"><span class="tag p1">首版</span> <b>89.00</b><small class="subscores" aria-label="六项子分 4 / 5 / 4 / 4 / 5 / 5">4 / 5 / 4 / 4 / 5 / 5</small></td></tr>
+<tr id="row-base-bg" data-group="背景工具" data-stage="p1" data-score="88.00"><th scope="row"><strong>背景、留白与固定画布</strong><small>背景工具</small></th><td data-label="竞品证据">窗口可加背景，背景编辑提供对齐、留白、比例与可复用样式。 <span class="refs"><a href="#src-background" title="CleanShot X · Background tool" aria-label="CleanShot X · Background tool">[2]</a><a href="#src-workflow" title="CleanShot X · Screenshot workflows" aria-label="CleanShot X · Screenshot workflows">[6]</a></span></td><td data-label="XTools 建议">已截图片预览原图或文档样式，提供纯色、留白、圆角和可关阴影。需要时按比例扩展画布。<small class="file-ref">Screenshots/ScreenshotTool.swift:21、30、43 · Screenshots/CaptureMarkup.swift:123</small></td><td class="decision" data-label="优先级"><span class="tag p1">首版</span> <b>88.00</b><small class="subscores" aria-label="六项子分 4 / 4 / 5 / 4 / 5 / 5">4 / 4 / 5 / 4 / 5 / 5</small></td></tr>
+<tr id="row-precision" data-group="截图" data-stage="p1" data-score="86.00"><th scope="row"><strong>精确框选和复用上次区域</strong><small>截图</small></th><td data-label="竞品证据">尺寸、比例和上次选区能服务同一界面的多张截图。5.0.3 增加了用方向键移动截图光标。 <span class="refs"><a href="#src-screens" title="CleanShot X · Screenshots" aria-label="CleanShot X · Screenshots">[4]</a><a href="#src-workflow" title="CleanShot X · Screenshot workflows" aria-label="CleanShot X · Screenshot workflows">[6]</a><a href="#src-changelog" title="CleanShot X · Changelog" aria-label="CleanShot X · Changelog">[7]</a></span></td><td data-label="XTools 建议">先提供尺寸提示、标注前微调、重新截图。显示器或缩放有变时要求检查选区。<small class="file-ref">Screenshots/AreaCaptureEditor.swift:63、116、134、186 · Screenshots/CaptureMarkup.swift:163</small></td><td class="decision" data-label="优先级"><span class="tag p1">首版</span> <b>86.00</b><small class="subscores" aria-label="六项子分 4 / 5 / 4 / 3 / 5 / 5">4 / 5 / 4 / 3 / 5 / 5</small></td></tr>
+<tr id="row-preset" data-group="截图" data-stage="p2" data-score="84.00"><th scope="row"><strong>文档归档及交付预设</strong><small>截图</small></th><td data-label="竞品证据">从公开接口可指定截图后保存或复制，设置可按习惯调整。 <span class="refs"><a href="#src-api" title="CleanShot X · URL scheme API" aria-label="CleanShot X · URL scheme API">[8]</a><a href="#src-workflow" title="CleanShot X · Screenshot workflows" aria-label="CleanShot X · Screenshot workflows">[6]</a></span></td><td data-label="XTools 建议">现有设置迁移为默认配置。若经常在归档和临时发图之间切换，再试命名预设。<small class="file-ref">Screenshots/ScreenshotTool.swift:84、105、220、303</small></td><td class="decision" data-label="优先级"><span class="tag p2">后续</span> <b>84.00</b><small class="subscores" aria-label="六项子分 4 / 5 / 3 / 4 / 5 / 4">4 / 5 / 3 / 4 / 5 / 4</small></td></tr>
+<tr id="row-pin-base" data-group="钉图" data-stage="p1" data-score="82.00"><th scope="row"><strong>固定截图以便跨应用参照</strong><small>钉图</small></th><td data-label="竞品证据">把截图置于其他窗口上方，切应用写说明时仍可参考。 <span class="refs"><a href="#src-pin" title="CleanShot X · Floating Screenshots" aria-label="CleanShot X · Floating Screenshots">[5]</a><a href="#src-shottr" title="Shottr · 截图工作流" aria-label="Shottr · 截图工作流">[11]</a><a href="#src-panel" title="Apple Developer · NSPanel" aria-label="Apple Developer · NSPanel">[15]</a></span></td><td data-label="XTools 建议">从结果卡手动钉住成品，可缩放、移动、关闭。再次截图时处理自身窗口排除。<small class="file-ref">Screenshots/AreaCaptureEditor.swift:45、57 · Screenshots/ScreenshotTool.swift:224 · Screenshots/CaptureMarkup.swift:163</small></td><td class="decision" data-label="优先级"><span class="tag p1">首版</span> <b>82.00</b><small class="subscores" aria-label="六项子分 4 / 4 / 4 / 4 / 4 / 5">4 / 4 / 4 / 4 / 4 / 5</small></td></tr>
+<tr id="row-crop" data-group="标注" data-stage="p2" data-score="76.00"><th scope="row"><strong>标注后的裁剪、缩放和高亮</strong><small>标注</small></th><td data-label="竞品证据">编辑器支持裁剪比例、缩放和高亮等后处理。 <span class="refs"><a href="#src-annotate" title="CleanShot X · Annotate" aria-label="CleanShot X · Annotate">[1]</a><a href="#src-workflow" title="CleanShot X · Screenshot workflows" aria-label="CleanShot X · Screenshot workflows">[6]</a></span></td><td data-label="XTools 建议">先评估最终像素裁剪与缩放。纯视觉高亮与脱敏动作有明确标签，输出走同一画布。<small class="file-ref">Screenshots/CaptureMarkup.swift:23、123、135</small></td><td class="decision" data-label="优先级"><span class="tag p2">后续</span> <b>76.00</b><small class="subscores" aria-label="六项子分 4 / 4 / 3 / 3 / 4 / 5">4 / 4 / 3 / 3 / 4 / 5</small></td></tr>
+<tr id="row-bg-more" data-group="背景工具" data-stage="p2" data-score="71.00"><th scope="row"><strong>自定义背景及自动排版</strong><small>背景工具</small></th><td data-label="竞品证据">可导入本地图、保存排版，并自动平衡画面。 <span class="refs"><a href="#src-background" title="CleanShot X · Background tool" aria-label="CleanShot X · Background tool">[2]</a></span></td><td data-label="XTools 建议">用固定内边距和对齐完成首版。频繁出文档或演示后，再做自定义素材和可编辑预设。<small class="file-ref">Screenshots/CaptureMarkup.swift:101、123 · Screenshots/ScreenshotTool.swift:43</small></td><td class="decision" data-label="优先级"><span class="tag p2">后续</span> <b>71.00</b><small class="subscores" aria-label="六项子分 3 / 4 / 3 / 3 / 4 / 5">3 / 4 / 3 / 3 / 4 / 5</small></td></tr>
+<tr id="row-reopen" data-group="快捷浮层" data-stage="p2" data-score="68.00"><th scope="row"><strong>浮层恢复及连拍队列</strong><small>快捷浮层</small></th><td data-label="竞品证据">可恢复刚关闭的浮层，也支持不同关闭、位置和大小设置。 <span class="refs"><a href="#src-overlay" title="CleanShot X · Quick Access Overlay" aria-label="CleanShot X · Quick Access Overlay">[3]</a><a href="#src-api" title="CleanShot X · URL scheme API" aria-label="CleanShot X · URL scheme API">[8]</a></span></td><td data-label="XTools 建议">先记录是否频繁找回最近成果，再试会话内恢复或极短队列。<small class="file-ref">Screenshots/ScreenshotTool.swift:80、212、229、368</small></td><td class="decision" data-label="优先级"><span class="tag p2">后续</span> <b>68.00</b><small class="subscores" aria-label="六项子分 3 / 4 / 3 / 3 / 3 / 5">3 / 4 / 3 / 3 / 3 / 5</small></td></tr>
+<tr id="row-pin-more" data-group="钉图" data-stage="p2" data-score="68.00"><th scope="row"><strong>钉图透明度和鼠标穿透</strong><small>钉图</small></th><td data-label="竞品证据">透明度、锁定及方向键定位有利于前后画面对照。 <span class="refs"><a href="#src-pin" title="CleanShot X · Floating Screenshots" aria-label="CleanShot X · Floating Screenshots">[5]</a><a href="#src-shottr" title="Shottr · 截图工作流" aria-label="Shottr · 截图工作流">[11]</a></span></td><td data-label="XTools 建议">先试能否直接在目标窗口旁对照。鼠标穿透要同时提供确定可触达的解锁和关闭入口。<small class="file-ref">Screenshots/AreaCaptureEditor.swift:45、57 · App/main.swift:98</small></td><td class="decision" data-label="优先级"><span class="tag p2">后续</span> <b>68.00</b><small class="subscores" aria-label="六项子分 3 / 4 / 3 / 2 / 4 / 5">3 / 4 / 3 / 2 / 4 / 5</small></td></tr>
+<tr id="row-freeze" data-group="截图" data-stage="p2" data-score="68.00"><th scope="row"><strong>提前冻结、放大镜和指定屏</strong><small>截图</small></th><td data-label="竞品证据">精细取像可显示十字线、放大镜及冻结画面，支持指定屏幕。 <span class="refs"><a href="#src-screens" title="CleanShot X · Screenshots" aria-label="CleanShot X · Screenshots">[4]</a><a href="#src-api" title="CleanShot X · URL scheme API" aria-label="CleanShot X · URL scheme API">[8]</a><a href="#src-sc" title="Apple Developer · SCContentFilter" aria-label="Apple Developer · SCContentFilter">[14]</a></span></td><td data-label="XTools 建议">按真实场景引入所需预览。验证混合缩放、冻结时机及大尺寸资源成本。<small class="file-ref">Screenshots/ScreenshotTool.swift:19、212 · Screenshots/AreaCaptureEditor.swift:40、134 · Screenshots/CaptureMarkup.swift:147</small></td><td class="decision" data-label="优先级"><span class="tag p2">后续</span> <b>68.00</b><small class="subscores" aria-label="六项子分 3 / 4 / 3 / 2 / 4 / 5">3 / 4 / 3 / 2 / 4 / 5</small></td></tr>
+<tr id="row-scroll" data-group="截图" data-stage="p2" data-score="59.00"><th scope="row"><strong>滚动长截图</strong><small>截图</small></th><td data-label="竞品证据">官网介绍横、纵两个方向滚动。公开接口暴露自动滚动参数。 <span class="refs"><a href="#src-screens" title="CleanShot X · Screenshots" aria-label="CleanShot X · Screenshots">[4]</a><a href="#src-api" title="CleanShot X · URL scheme API" aria-label="CleanShot X · URL scheme API">[8]</a><a href="#src-shottr" title="Shottr · 截图工作流" aria-label="Shottr · 截图工作流">[11]</a></span></td><td data-label="XTools 建议">先验证单个纵向容器的手动滚动与拼接预览，用真实页面验证重复、漏行和中断。<small class="file-ref">Screenshots/ScreenshotTool.swift:5、212 · Screenshots/CaptureMarkup.swift:163</small></td><td class="decision" data-label="优先级"><span class="tag p2">后续</span> <b>59.00</b><small class="subscores" aria-label="六项子分 4 / 2 / 3 / 1 / 3 / 5">4 / 2 / 3 / 1 / 3 / 5</small></td></tr>
+<tr id="row-projects" data-group="标注" data-stage="p2" data-score="46.00"><th scope="row"><strong>组合图片和可编辑工程</strong><small>标注</small></th><td data-label="竞品证据">独立编辑器支持多图拼版和能再次编辑的工程。 <span class="refs"><a href="#src-annotate" title="CleanShot X · Annotate" aria-label="CleanShot X · Annotate">[1]</a><a href="#src-workflow" title="CleanShot X · Screenshot workflows" aria-label="CleanShot X · Screenshot workflows">[6]</a></span></td><td data-label="XTools 建议">等出现重复编辑原标注、制作多图对照的需求，再评估单独编辑窗口及文件模型。<small class="file-ref">Screenshots/AreaCaptureEditor.swift:83、198 · Screenshots/CaptureMarkup.swift:123</small></td><td class="decision" data-label="优先级"><span class="tag p2">后续</span> <b>46.00</b><small class="subscores" aria-label="六项子分 3 / 2 / 2 / 1 / 2 / 4">3 / 2 / 2 / 1 / 2 / 4</small></td></tr>
+          </tbody>
+        </table>
+        <p class="notes" id="empty" hidden="hidden" style="padding:8px 12px 12px">这个组合下没有建议，可以切换筛选。</p>
+      </div>
+      <p class="notes">六项子分依次为交付收益 25%、现有入口贴合 20%、场景覆盖 15%、工程可控 15%、数据可控 15%、竞品实证 10%。每项 1–5 分，5 分对应可直接复用、经常省一步或有明确证据的该维度最高档。总分为各项「子分 ÷ 5 × 权重」之和。时间收益待使用者计时。</p>
+    </section>
+
+    <section id="flow" aria-labelledby="flow-title">
+      <h2 id="flow-title"><span class="no">2</span>原地标注结束后，结果还能继续用</h2>
+      <figure class="figure">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 984 236" role="img" aria-labelledby="flow-graphic">
+          <title id="flow-graphic">当前截图的两种交付与建议加入的快捷浮层</title>
+          <defs>
+            <marker id="arrow-flow" markerWidth="8" markerHeight="7" refX="7" refY="3.5" orient="auto"><path d="M1 1L7 3.5L1 6" fill="none" stroke="#6366f1" stroke-width="1.1" /></marker>
+          </defs>
+          <g font-size="16" font-weight="650" fill="#3730a3"><text x="14" y="21" data-max="275">当前 XTools 截图</text><text x="14" y="136" data-max="275">升级后的交付</text></g>
+          <g fill="#f8fafc" stroke="#e2e8f0"><rect x="1" y="34" width="296" height="69" rx="10" /><rect x="344" y="34" width="296" height="69" rx="10" /><rect x="687" y="34" width="296" height="69" rx="10" /></g>
+          <g fill="#eef2ff" stroke="#c7d2fe"><rect x="1" y="149" width="296" height="69" rx="10" /><rect x="344" y="149" width="296" height="69" rx="10" /></g>
+          <rect x="687" y="149" width="296" height="69" rx="10" fill="#ecfdf5" stroke="#a7f3d0" />
+          <g fill="none" stroke="#6366f1" stroke-width="1.7" marker-end="url(#arrow-flow)"><path d="M307 68H333" /><path d="M650 68H676" /><path d="M307 183H333" /><path d="M650 183H676" /></g>
+          <g font-size="17" font-weight="650" fill="#0f172a">
+            <text x="15" y="62" data-max="283">按热键或开始框选</text><text x="358" y="62" data-max="626">选区可原地标注</text><text x="701" y="62" data-max="968">复制或保存</text>
+            <text x="15" y="177" data-max="283">捕获并确认内容</text><text x="358" y="177" data-max="626">快捷浮层接住本次成品</text><text x="701" y="177" data-max="968">按用途继续交付</text>
+          </g>
+          <g font-size="14" fill="#475569">
+            <text x="15" y="85" data-max="283">选区 · 窗口 · 主屏幕</text><text x="358" y="85" data-max="626">箭头 · 矩形 · 实心遮盖</text><text x="701" y="85" data-max="968">已存文件可从设置进入 Finder</text>
+            <text x="15" y="200" data-max="283">精确框选 · 文字 · 序号 · 遮盖</text><text x="358" y="200" data-max="626">缩略图对应当前图像与保存去向</text><text x="701" y="200" data-max="968">拖给工单 · 加背景 · 钉住对照</text>
+          </g>
+        </svg>
+        <div class="mobile-flow">
+          <p><strong>当前</strong>　开始截图 → 选区可原地标注 → 复制或保存。</p>
+          <p><strong>建议</strong>　确认内容 → 快捷浮层接住本次成品 → 拖给工单、加背景或钉住对照。</p>
+        </div>
+        <figcaption>普通复制仍按原快捷键完成。结果卡出现在确认后，补上需要文件、排版或参照图的后续动作。</figcaption>
+      </figure>
+      <p class="notes">macOS 自带的浮动缩略图也能拖文件或进入「标记」。CleanShot X 的可借鉴点是把截图后的交付动作放在同一产物旁。其 5.0.3 修过部分显示配置的 Retina 尺度、导入 Figma 尺度和预览延迟，5.0.4 修过截屏后的空格键。这些记录适合转成 XTools 的回归用例。<span class="refs"><a href="#src-system" title="Apple · 在 Mac 上截取屏幕" aria-label="Apple · 在 Mac 上截取屏幕">[10]</a><a href="#src-overlay" title="CleanShot X · Quick Access Overlay" aria-label="CleanShot X · Quick Access Overlay">[3]</a><a href="#src-changelog" title="CleanShot X · Changelog" aria-label="CleanShot X · Changelog">[7]</a></span></p>
+    </section>
+
+    <section id="annotations" aria-labelledby="annotations-title">
+      <h2 id="annotations-title"><span class="no">3</span>标注 · 先能讲清楚步骤</h2>
+      <div class="split">
+        <div>
+          <h3>产品差距</h3>
+          <p>CleanShot X 除形状外提供文字、序号、强调、手绘、裁剪缩放和可编辑工程。XTools 松手后原地显示箭头、矩形、实心遮盖及撤销，工单的文字说明仍要写在外面，顺序也需要自行表达。<span class="refs"><a href="#src-annotate" title="CleanShot X · Annotate" aria-label="CleanShot X · Annotate">[1]</a><a href="#src-jiemo" title="V2EX · 截墨 Jiemo" aria-label="V2EX · 截墨 Jiemo">[12]</a></span></p>
+          <small class="file-ref">Screenshots/AreaCaptureEditor.swift:134、182、248 · Screenshots/CaptureMarkup.swift:6、23</small>
+        </div>
+        <div>
+          <h3>首版操作</h3>
+          <ul>
+            <li><strong>步骤序号。</strong>按点击顺序生成圆形编号，撤销最后一项后可复用该序号。原有箭头指向仍可搭配。</li>
+            <li><strong>短文字标签。</strong>点击图片定位，在原地输入中英文字。输入时保留光标和系统输入法，回车先确认文字。结束文字编辑后，回车继续复制图像。</li>
+            <li><strong>撤销、重做与安全遮盖。</strong>内容改动保留操作顺序。交付时合成字、箭头、编号及实心遮盖。遮盖作为隐私保护时覆盖在敏感图像像素上，再提交成品。</li>
+          </ul>
+        </div>
+      </div>
+      <p class="example"><strong>工单示例</strong>　圈出失败按钮，加「1 打开设置」「2 保存报错」，遮住测试订单号。复制、保存、拖放和钉图都取同一份已合成图像。高亮、椭圆、画笔和裁剪按用例追加。</p>
+      <p class="notes">代码中 ⌘C、⌘S、⌘Z 与 Return、Esc、A、R、B 由选区视图处理。接入文本控件时要在组合输入开始、确认和取消三种状态下检查事件归属。新草稿仍应以 XTools 已有选区工具条、系统字号和辅助功能标签呈现。</p>
+      <small class="file-ref">Screenshots/AreaCaptureEditor.swift:248、261、326、339 · Screenshots/CaptureMarkup.swift:123</small>
+    </section>
+
+    <section id="background" aria-labelledby="background-title">
+      <h2 id="background-title"><span class="no">4</span>背景工具 · 统一多张截图的版式</h2>
+      <div class="split">
+        <div>
+          <h3>产品差距</h3>
+          <p>CleanShot X 能调背景、内边距、对齐、比例和样式预设，也提供自动对齐及自定义素材。窗口支持带背景和透明样式。XTools 有窗口阴影开关，选区导出以原图尺寸合成标注，画布与留白目前没有单独入口。<span class="refs"><a href="#src-background" title="CleanShot X · Background tool" aria-label="CleanShot X · Background tool">[2]</a><a href="#src-screens" title="CleanShot X · Screenshots" aria-label="CleanShot X · Screenshots">[4]</a><a href="#src-workflow" title="CleanShot X · Screenshot workflows" aria-label="CleanShot X · Screenshot workflows">[6]</a></span></p>
+          <small class="file-ref">Screenshots/ScreenshotTool.swift:21、43、362 · Screenshots/CaptureMarkup.swift:123、135</small>
+        </div>
+        <div>
+          <h3>首版从两种图开始</h3>
+          <ul>
+            <li><strong>原图。</strong>沿用所选范围及输出方式。背景由用户在结果卡选择，取景时无需决定排版。</li>
+            <li><strong>文档样式。</strong>纯色底加固定留白，内容居中，支持圆角和开关阴影。可选原比例或 16:9，先预览画布尺寸再复制或另存。</li>
+            <li><strong>保留成品语义。</strong>背景以已合成的标注图为输入。普通复制取原图成品，用户从背景预览明确选择复制或另存排版版本。</li>
+          </ul>
+        </div>
+      </div>
+      <p class="example"><strong>示例</strong>　960 × 540 像素的窗口图，每边留 24 像素得到 1008 × 588 画布。锁定 16:9 时扩大画布来容纳完整截图和最小留白。需要截断内容时，再由用户选择裁剪。</p>
+      <div class="table-wrap wide fit">
+        <table aria-label="背景工具首版设计边界">
+          <thead><tr><th scope="col">输出事项</th><th scope="col">方案与校验</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">画布与色彩</th><td>内容按比例放入画布。原图像素在常用尺寸内可按 1:1 放置。合成前检查画布像素总数，避免大屏图加背景后跨过上限。选区标注已有 sRGB 路径，窗口图带来的透明度和颜色要单独验证。<small class="file-ref">Screenshots/CaptureMarkup.swift:102、123、169</small></td></tr>
+            <tr><th scope="row">透明窗口</th><td>透明结果用支持 alpha 的格式。JPEG 预览采用明确的实色底，检查角落和阴影。已有窗口截图的阴影与背景工具的阴影需要按来源去重。<span class="refs"><a href="#src-imageio" title="Apple Developer · CGImageDestination" aria-label="Apple Developer · CGImageDestination">[16]</a></span><small class="file-ref">Screenshots/ScreenshotTool.swift:21、29 · Screenshots/CaptureMarkup.swift:135</small></td></tr>
+            <tr><th scope="row">样式预设</th><td>先提供一套文档样式，采样三张同场景截图确认比例和留白可重复。确有演示或品牌场景后再扩展自定义色、图片预设和自动对齐。</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="overlay" aria-labelledby="overlay-title">
+      <h2 id="overlay-title"><span class="no">5</span>快捷浮层 · 截完就能拖出去</h2>
+      <div class="split">
+        <div>
+          <h3>产品差距</h3>
+          <p>CleanShot X 的小浮层能接住刚完成的图，支持拖放、复制、保存、标注、重新打开及多屏配置。XTools 当前的 lastFile 只在保存成功时更新。先保存 A、再复制 B 后，「在 Finder 中显示」仍会使用 A 的路径。这是源码可推导的复现顺序。<span class="refs"><a href="#src-overlay" title="CleanShot X · Quick Access Overlay" aria-label="CleanShot X · Quick Access Overlay">[3]</a><a href="#src-system" title="Apple · 在 Mac 上截取屏幕" aria-label="Apple · 在 Mac 上截取屏幕">[10]</a></span></p>
+          <small class="file-ref">Screenshots/ScreenshotTool.swift:82、245、286、368</small>
+        </div>
+        <div>
+          <h3>首版结果卡</h3>
+          <ul>
+            <li>成功后显示一张缩略图，附上方法与状态，例如「选区 · 已复制」或「窗口 · 已保存」。优先放复制和拖出，保存、加背景、钉图放在可触达的次级操作。</li>
+            <li>从窗口截图、主屏或选区获得同样的结果对象。只有本次有可用文件时出现「在 Finder 中显示」。保存文件已移动时给出说明，内存中的可用图像仍可另存。</li>
+            <li>浮层首版建议显示 8 秒，指针悬停或拖动时暂停，可关闭。选菜单项才激活 XTools。贴图、粘贴和输入焦点默认交还原应用。</li>
+          </ul>
+        </div>
+      </div>
+      <h3 class="subhead">交付动作与失败处理</h3>
+      <div class="table-wrap wide">
+        <table aria-label="快捷浮层交付动作">
+          <thead><tr><th scope="col">对象</th><th scope="col">设计与验收</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">复制的截图</th><td>选区继续输出 PNG/TIFF。窗口和主屏先核对现有粘贴的兼容性。文件型目标由 AppKit 文件承诺或按需生成私有临时副本支持。用 Safari/Chrome 附件区、Finder、XTools 自己的合成接收窗口检验不同表示，拖放取消与浮层关闭不会提前释放本次拖动的数据。<span class="refs"><a href="#src-promise" title="Apple Developer · 拖放与文件承诺" aria-label="Apple Developer · 拖放与文件承诺">[13]</a></span><small class="file-ref">Screenshots/ScreenshotTool.swift:29、63、245</small></td></tr>
+            <tr><th scope="row">保存的截图</th><td>先跑通已存在文件的 Finder 拖放。结果卡记住本次路径和配套缩略图。权限不足、目标目录失效、编码失败时里外状态一致，选区编辑仍能尝试改用复制。<small class="file-ref">Screenshots/AreaCaptureEditor.swift:198 · Screenshots/ScreenshotTool.swift:43、154、286</small></td></tr>
+            <tr><th scope="row">连拍及焦点</th><td>新结果替换上一张，已经开始的拖动持有原图直到完成。回到浏览器、Finder 或终端后立即试空格、回车、⌘V。取消、重复热键、失焦和睡眠都只收尾一次。<small class="file-ref">Screenshots/AreaCaptureEditor.swift:63、81、326 · Screenshots/ScreenshotTool.swift:174、212、229</small></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="notes">临时副本采用独立私有目录和生命周期，卡片消失与拖动完成是两个时点。交付状态随本次结果走。会话历史若有需求单独论证保存期限。</p>
+    </section>
+
+    <section id="capture" aria-labelledby="capture-title">
+      <h2 id="capture-title"><span class="no">6</span>截图 · 先把已有模式选准、拍一致</h2>
+      <div class="split">
+        <div>
+          <h3>产品差距</h3>
+          <p>CleanShot X 的截屏覆盖选区、窗口、全屏、倒计时和滚动，并提供十字、放大镜和冻结。官方还展示比例锁定和重复上次区域。XTools 已有三种模式，选区松手才取屏幕位图，重选会清掉这次标注。窗口与主屏仍由系统截图工具完成。<span class="refs"><a href="#src-screens" title="CleanShot X · Screenshots" aria-label="CleanShot X · Screenshots">[4]</a><a href="#src-workflow" title="CleanShot X · Screenshot workflows" aria-label="CleanShot X · Screenshot workflows">[6]</a><a href="#src-changelog" title="CleanShot X · Changelog" aria-label="CleanShot X · Changelog">[7]</a></span></p>
+          <small class="file-ref">Screenshots/ScreenshotTool.swift:5、17、244、261 · Screenshots/AreaCaptureEditor.swift:134、186</small>
+        </div>
+        <div>
+          <h3>先减少反复框同一区域</h3>
+          <ul>
+            <li>沿用一枚已设置的全局截图键和工作台「开始框选」入口。菜单栏可追加「重复上次选区」，按同一屏幕布局核对以后取新的画面。</li>
+            <li>框选显示宽高，以屏幕坐标点作为移动单位，以输出像素显示成品尺寸。选择和调整在标注前完成，标注后重新选区明确提示将结束当前草稿。</li>
+            <li>记录会话中的选区坐标与对应屏幕布局。更换显示器、缩放或坐标时回到手动选取。延时和窗口去阴影沿用原设置。</li>
+          </ul>
+        </div>
+      </div>
+      <h3 class="subhead">扩展到复杂截图的顺序</h3>
+      <div class="table-wrap wide">
+        <table aria-label="截图增强功能的试验范围">
+          <thead><tr><th scope="col">能力</th><th scope="col">先验证的情形</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">主屏与指定屏</th><td>先固定覆盖主屏、外接屏选区和跨屏选区。只有窗口归档与多屏切换反复需要一键取指定屏时扩充模式。1× 与 2× 混合时沿用当前拼接逻辑复核像素方向和尺寸。<span class="refs"><a href="#src-sc" title="Apple Developer · SCContentFilter" aria-label="Apple Developer · SCContentFilter">[14]</a></span><small class="file-ref">Screenshots/ScreenshotTool.swift:19 · Screenshots/CaptureMarkup.swift:110、147、163</small></td></tr>
+            <tr><th scope="row">提前冻结与放大</th><td>仅为动画、瞬时菜单或小图标等明确需求试验。冻结前要拿到用户当时看到的帧，放大视图与最终成品的像素位置对应。在选区确认后取图的现有路径上优先测延迟和取消。<small class="file-ref">Screenshots/AreaCaptureEditor.swift:40、134 · Screenshots/CaptureMarkup.swift:169</small></td></tr>
+            <tr><th scope="row">滚动长截图</th><td>厂商覆盖横纵滚动并公开自动滚动控制。XTools 先验证手动滚动的一块纵向容器。用固定顶栏、内嵌滚动区、异步加载三类样本，拼接低置信度时暂停并预览。能连续通过后再讨论横向或自动滚动。<span class="refs"><a href="#src-screens" title="CleanShot X · Screenshots" aria-label="CleanShot X · Screenshots">[4]</a><a href="#src-api" title="CleanShot X · URL scheme API" aria-label="CleanShot X · URL scheme API">[8]</a><a href="#src-shottr" title="Shottr · 截图工作流" aria-label="Shottr · 截图工作流">[11]</a></span><small class="file-ref">Screenshots/ScreenshotTool.swift:5、212 · Screenshots/CaptureMarkup.swift:163</small></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="notes">文档归档的现有模式、格式、保存目录、延时和阴影来自同一组用户设置。七日记录中确有频繁切换时，再提供少量可命名的交付预设。升级沿用已有配置，新动作只影响本次快照。</p>
+      <small class="file-ref">Screenshots/ScreenshotTool.swift:84、105、220 · Screenshots/Tests/Comparison/README.md:10、12</small>
+    </section>
+
+    <section id="pin" aria-labelledby="pin-title">
+      <h2 id="pin-title"><span class="no">7</span>钉图 · 参考图留在工作旁边</h2>
+      <div class="split">
+        <div>
+          <h3>适用场景</h3>
+          <p>CleanShot X 的钉图常驻在应用上方，可移动、缩放、调透明度，锁定后可操作下方应用。典型例子是把改动前的布局留在浏览器旁，一边改一边看。XTools 的选区浮层只活到本次截图结束，窗口、主屏也没有参考图面板。<span class="refs"><a href="#src-pin" title="CleanShot X · Floating Screenshots" aria-label="CleanShot X · Floating Screenshots">[5]</a><a href="#src-shottr" title="Shottr · 截图工作流" aria-label="Shottr · 截图工作流">[11]</a></span></p>
+          <small class="file-ref">Screenshots/AreaCaptureEditor.swift:40、57、83 · Screenshots/ScreenshotTool.swift:229</small>
+        </div>
+        <div>
+          <h3>首版主动钉住成品</h3>
+          <ul>
+            <li>结果卡点「钉图」后出现独立的参考窗口，支持拖移、等比缩放、复制、关闭。建议会话内最多三张，并能从工作台关闭全部。</li>
+            <li>普通桌面切应用时保留置顶。显示器拔除时移到可见屏的工作区。全屏和跨桌面的显示行为先按系统实测确定，再对用户承诺。</li>
+            <li>下一次截图须处理 XTools 自身浮层。选区抓取走进程排除，主屏系统截图需专门隐藏参考图窗口，结束后恢复原顺序。<span class="refs"><a href="#src-panel" title="Apple Developer · NSPanel" aria-label="Apple Developer · NSPanel">[15]</a><a href="#src-sc" title="Apple Developer · SCContentFilter" aria-label="Apple Developer · SCContentFilter">[14]</a></span></li>
+          </ul>
+        </div>
+      </div>
+      <p class="example"><strong>设计验收</strong>　钉住 A，在另一个应用改界面，再截 B。确认 B 不包含 XTools 的参考图，A 的位置和尺寸恢复，常规键盘输入继续流向编辑器。透明度和鼠标穿透按对照频率开启，届时还要提供一条确定的关闭与解锁入口。</p>
+      <p class="notes">目前隐藏窗口的条件是带标题且可当主窗口，系统主屏抓取没有 ScreenCaptureKit 的进程过滤。未来仅加置顶面板就有被系统截图拍进去的可能，应在引入时把隐藏、恢复、取消与拔屏一起验收。</p>
+      <small class="file-ref">Screenshots/ScreenshotTool.swift:224、233、261 · Screenshots/CaptureMarkup.swift:163、182</small>
+    </section>
+
+    <section id="evidence" aria-labelledby="evidence-title">
+      <h2 id="evidence-title"><span class="no">8</span>验证结果与发布门槛</h2>
+      <div class="stack">
+        <article class="paper">
+          <h3>本机已验证 · 合成窗口与输出像素</h3>
+          <p>Apple M5 Max（Mac17,7）、macOS 27.0.1。当前源码的截图专项检查通过，包括设置恢复和目录异常、受控窗口抓取、ScreenCaptureKit 局部截图方向、合成的负坐标混合缩放、PNG/JPEG/TIFF 和私有剪贴板的脱敏像素，以及 AppKit 富文本粘贴。受控局部抓取输出 120 × 70 像素。</p>
+          <small class="file-ref">test.sh:22 · Screenshots/Tests/main.swift:5、53、111、144、180</small>
+        </article>
+        <div class="metrics" aria-label="当前截图夹具计时">
+          <div class="card"><strong>128.3 ms</strong><p>XTools 窗口归档，5/5</p><small>固定窗口 + 保存 + 校验中位</small></div>
+          <div class="card"><strong>127.8 ms</strong><p>macOS 窗口归档，5/5</p><small>同一窗口 + PNG 校验中位</small></div>
+          <div class="card"><strong>32.0 ms</strong><p>XTools 合成订单脱敏，5/5</p><small>区域位图 + 实心遮盖 + 校验中位</small></div>
+        </div>
+        <p class="notes">2026-12-10 按仓库的对照夹具重跑，预热一轮后各五次。时长覆盖机器处理与产物检查。人工框选、标注、拖放和浏览器交付未计入。CleanShot X 的行为与版本根据官方资料核对，未安装计时。<small class="file-ref">Screenshots/Tests/Comparison/main.swift:16、53、81、93 · Screenshots/Tests/Comparison/README.md:7、10、21</small></p>
+        <article class="paper">
+          <h3>相关输出验证 · 已遮盖图像的本地取字</h3>
+          <p>为了检查后续读取图片的边界，另用 Apple Vision 的 VNRecognizeTextRequest（revision 3）测试。两张合成图都包含简体中文、英文报错和测试订单号。未遮盖的对照可以识别订单号。现有实心遮盖渲染后，640 × 320 和 1280 × 640 分别 5/5 保留可见文字且未识别被盖的测试编号，中位为 40.4 和 56.7 ms，空白对照返回无文字。这里测的是图像识别本身，样本规模用于确认路径可行。<span class="refs"><a href="#src-vision" title="Apple Developer · Apple Vision 取字" aria-label="Apple Developer · Apple Vision 取字">[17]</a></span></p>
+          <small class="file-ref">Screenshots/CaptureMarkup.swift:23、123</small>
+        </article>
+      </div>
+
+      <h3 class="subhead">原型和真机验收</h3>
+      <div class="table-wrap wide check">
+        <table aria-label="截图升级原型与真机验收">
+          <thead><tr><th scope="col">场景</th><th scope="col">测试步骤</th><th scope="col">通过条件</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">本次结果</th><td>归档窗口 A，再复制选区 B，再取消 C。拖放 B 时测试发起新截图 D。另测保存一张图后文件被移动的情况。</td><td>B 的操作指向 B，取消 C 无新结果，拖动中的文件字节属于 B。目录和路径异常能恢复或提示。</td></tr>
+            <tr><th scope="row">注释与遮盖</th><td>两种缩放、三种文件格式；遮盖合成口令后复制、保存、拖出、加背景、钉住。用中文输入法测试文字和撤销重做。</td><td>所有新出口均看不到合成口令。PNG/TIFF 校验不透明像素，JPEG 校验允许压缩误差。标注位置、步骤序号和中文输入正确。</td></tr>
+            <tr><th scope="row">页面交付</th><td>由截图结果卡把 PNG 拖到 Finder、Safari/Chrome 测试上传表单，另测普通粘贴与目标目录失败。每条任务先做一次练习，再同机配对做五次。</td><td>目标出现可读附件。对比当前「保存 → 找文件 → 拖附件」路径，预设目标为中位至少少两次交互，再按用户实测决定默认是否开浮层。</td></tr>
+            <tr><th scope="row">背景与尺寸</th><td>1×、2× 及混合屏上用透明窗口、横图、竖图、超过像素预算的图测试原图和 16:9。切换焦点及「减少透明度」。</td><td>预览与输出尺寸一致，留白达到设定值，16:9 不误裁内容。超限有可恢复反馈，显示模式和辅助设置变化时控件仍清晰。</td></tr>
+            <tr><th scope="row">焦点、多屏与钉图</th><td>正常完成、Esc、失焦、连按热键和睡眠分别测。双屏设置钉图，拔外屏及再次截图。至少覆盖当前 macOS 27 和最低支持的 macOS 14 真机环境。</td><td>回到原应用可立即用 ⌘V、空格、回车。成品没有自己的浮层，面板恢复或回到可见屏，无遗留临时文件。</td></tr>
+            <tr><th scope="row">性能</th><td>在 M5 Max 的合成夹具上测区域确认至可交付，同时记录编码、缩略图和总时长。大图按 64M 像素上限、2× 外屏分别测。</td><td>以原流程作配对基线。常见小图可把结果卡建议目标定为交付后 200 ms 内出现，并用至少 20 次测 P95。大图可取消且内存及时释放。</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p class="notes">6400 万像素的 32 位位图单缓冲已约 244 MiB，捕获、画布、编码、钉图同时持有时会叠加。沿用像素上限再给缩略图、画布和置顶参考图设各自资源预算。源码最低目标 macOS 14，当前实测集中在 macOS 27.0.1。<small class="file-ref">Screenshots/CaptureMarkup.swift:102、169 · build.sh:6、26</small></p>
+    </section>
+
+    <section id="roadmap" aria-labelledby="roadmap-title">
+      <h2 id="roadmap-title"><span class="no">9</span>分三步推进</h2>
+      <div class="phase">
+        <article class="card"><h3>Phase 0 · 交付打底</h3><p>先核对当前截图身份、取消和焦点归还。建立一次提交后的安全图像与保存去向，跑通遮盖和失败测试。</p></article>
+        <article class="card"><h3>Phase 1 · 五项收口</h3><p>先上结果卡和拖放，再补文字、序号与一套文档背景。已有三种截图加尺寸及重复选区，最后接可移可缩的钉图并复测再次截屏。</p></article>
+        <article class="card"><h3>Phase 2 · 按复用深化</h3><p>用真实工单、文档和改版对照决定预设、裁剪、临时恢复与钉图透明度。长截图以可验证的垂直滚动容器为起点。</p></article>
+      </div>
+
+      <h3 class="subhead">应沿用的 XTools 设计</h3>
+      <div class="two keep">
+        <article class="card"><h3>框选后就在原地做完</h3><p>保留箭头、矩形、实心遮盖、撤销及复制/保存的快捷路径。表面样式沿用当前玻璃与减少透明度处理。</p><small class="file-ref">Screenshots/AreaCaptureEditor.swift:248、261、326</small></article>
+        <article class="card"><h3>权限与热键稳定性</h3><p>继续通过截图设置申请屏幕录制权限，复用已注册热键和冲突查询。结果卡与钉图保持局部 UI，持续工作时避免常驻轮询。</p><small class="file-ref">Screenshots/ScreenshotTool.swift:125、187、354 · Screenshots/CaptureHotKey.swift:18</small></article>
+      </div>
+
+      <h3 class="subhead">待拍板</h3>
+      <div class="two decisions">
+        <article class="card"><h3>结果卡默认多久</h3><p>推荐首版一张、8 秒，悬停和拖动暂停。首轮工单交付实测后再确定默认时长。</p></article>
+        <article class="card"><h3>背景优先用于哪里</h3><p>推荐先做「原图／文档样式」，用于工单、说明和文档截图统一。需要品牌图时再定主题预设。</p></article>
+        <article class="card"><h3>钉图需要几张</h3><p>建议会话内最多三张，先让改版前后对照与写文档两条流程能稳定完成。</p></article>
+        <article class="card"><h3>什么时候试长截图</h3><p>推荐从日常肯定会用的一个应用和一种纵向内容起步。固定栏、漏行和动态加载都通过后再扩覆盖。</p></article>
+      </div>
+    </section>
+
+    <section id="sources" aria-labelledby="sources-title">
+      <h2 id="sources-title"><span class="no">10</span>出处与复核方式</h2>
+      <p class="intro">公开资料核对日为 2026-12-10。CleanShot X 官网当日最新条目为 5.0.4（11 月 24 日），同一日志把 macOS 27 下 OCR 修复列在 5.0.2（10 月 26 日）。竞品条目是官方披露的能力，XTools 结论按源码及上述夹具分层。<span class="refs"><a href="#src-changelog" title="CleanShot X · Changelog" aria-label="CleanShot X · Changelog">[7]</a><a href="#src-faq" title="CleanShot X · FAQ" aria-label="CleanShot X · FAQ">[9]</a></span></p>
+      <details class="sourcebox" id="source-details">
+        <summary>17 条官方、系统和社区来源</summary>
+        <ul class="source-list">
+<li id="src-annotate"><strong>[1] CleanShot X · Annotate</strong><p>核对裁切、文字、序号、形状、遮挡、画笔、强调和可编辑项目。</p><code>https://cleanshot.com/features#annotate</code></li>
+<li id="src-background"><strong>[2] CleanShot X · Background tool</strong><p>核对画布、边距、对齐、比例、背景素材、预设与 Auto Balance。</p><code>https://cleanshot.com/features#bgtool</code></li>
+<li id="src-overlay"><strong>[3] CleanShot X · Quick Access Overlay</strong><p>核对复制、保存、拖放、重新打开、自动收起和多屏。</p><code>https://cleanshot.com/features#quickaccess</code></li>
+<li id="src-screens"><strong>[4] CleanShot X · Screenshots</strong><p>核对截图类型、窗口背景和阴影、滚动、放大镜与冻结。</p><code>https://cleanshot.com/features#screenshots</code></li>
+<li id="src-pin"><strong>[5] CleanShot X · Floating Screenshots</strong><p>核对置顶、缩放、透明度、精确位置和允许操作下方应用的锁定模式。</p><code>https://cleanshot.com/features#floating</code></li>
+<li id="src-workflow"><strong>[6] CleanShot X · Screenshot workflows</strong><p>核对可重复选区、窗口实例、标注、样式及截图交付流程。</p><code>https://cleanshot.com/screenshots</code></li>
+<li id="src-changelog"><strong>[7] CleanShot X · Changelog</strong><p>核对 5.0.4、5.0.3、5.0.2 的发布日期、修复及功能归属。</p><code>https://cleanshot.com/changelog</code></li>
+<li id="src-api"><strong>[8] CleanShot X · URL scheme API</strong><p>核对公开的截图后动作、指定区域、滚动和钉图入口。</p><code>https://cleanshot.com/docs-api</code></li>
+<li id="src-faq"><strong>[9] CleanShot X · FAQ</strong><p>核对 macOS 兼容范围及云服务的使用条件。</p><code>https://cleanshot.com/faq</code></li>
+<li id="src-system"><strong>[10] Apple · 在 Mac 上截取屏幕</strong><p>核对系统自带的模式、选项和可拖动的浮动缩略图。</p><code>https://support.apple.com/en-euro/guide/mac-help/mh26782/27/mac/27</code></li>
+<li id="src-shottr"><strong>[11] Shottr · 截图工作流</strong><p>旁证钉图、拖放之外的参考流程，以及选区微调、标注、长截图。</p><code>https://shottr.cc/</code></li>
+<li id="src-jiemo"><strong>[12] V2EX · 截墨 Jiemo</strong><p>中文社区开发者描述的原地标注、松手复制与预览卡用例。</p><code>https://www.v2ex.com/t/1260804</code></li>
+<li id="src-promise"><strong>[13] Apple Developer · 拖放与文件承诺</strong><p>核对 AppKit 支持同时提供文件承诺和图像类型，接收端可选择其支持的表示。</p><code>https://developer.apple.com/documentation/AppKit/supporting-table-view-drag-and-drop-through-file-promises</code></li>
+<li id="src-sc"><strong>[14] Apple Developer · SCContentFilter</strong><p>核对按屏、应用或窗口筛选采集内容，以及点和像素的区别。</p><code>https://developer.apple.com/documentation/screencapturekit/sccontentfilter</code></li>
+<li id="src-panel"><strong>[15] Apple Developer · NSPanel</strong><p>浮动面板与激活行为的公共接口。</p><code>https://developer.apple.com/documentation/appkit/nspanel</code></li>
+<li id="src-imageio"><strong>[16] Apple Developer · CGImageDestination</strong><p>核对类型编码、元数据和输出图像配置接口。</p><code>https://developer.apple.com/documentation/imageio/cgimagedestination</code></li>
+<li id="src-vision"><strong>[17] Apple Developer · Apple Vision 取字</strong><p>核对取字请求与按系统和版本查询可用语言的方法。</p><code>https://developer.apple.com/documentation/vision/recognizing-text-in-images?changes=lates_7</code></li>
+        </ul>
+      </details>
+      <p class="notes">点击正文编号可定位资料。网址可复制。工程证据行号固定到 <code>4f30480</code>。已有手工验收记录台位于 <code>Screenshots/Tests/Comparison/index.html</code>。</p>
+      <pre>xcrun swiftc -swift-version 5 -warnings-as-errors \
+  Gestures/ShortcutChord.swift Gestures/ShortcutCaptureSession.swift \
+  Screenshots/*.swift Screenshots/Tests/main.swift -o /tmp/xtools-capture-check
+/tmp/xtools-capture-check
+bash Screenshots/Tests/Comparison/run-automated.sh</pre>
+    </section>
+    <footer>XTools · 2026-12-10 · 截图产品调研和升级建议</footer>
+  </main>
+  <script>
+    const group = document.getElementById('group');
+    const stage = document.getElementById('stage');
+    const rows = Array.from(document.querySelectorAll('#proposals tbody tr'));
+    const sourceDetails = document.getElementById('source-details');
+    function filterProposals() {
+      let visible = 0;
+      for (const row of rows) {
+        row.hidden = Boolean((group.value && row.dataset.group !== group.value)
+          || (stage.value && row.dataset.stage !== stage.value));
+        if (!row.hidden) visible += 1;
+      }
+      document.getElementById('count').textContent = '显示 ' + visible + ' / ' + rows.length + ' 个建议';
+      document.getElementById('empty').hidden = visible !== 0;
+    }
+    document.getElementById('controls').hidden = false;
+    group.addEventListener('change', filterProposals);
+    stage.addEventListener('change', filterProposals);
+    document.getElementById('reset').addEventListener('click', () => {
+      group.value = '';
+      stage.value = '';
+      filterProposals();
+      group.focus();
+    });
+    document.addEventListener('click', event => {
+      if (event.target.closest('a[href^="#src-"]')) sourceDetails.open = true;
+    });
+    if (location.hash.startsWith('#src-')) {
+      sourceDetails.open = true;
+      document.getElementById(location.hash.slice(1))?.scrollIntoView();
+    }
+    filterProposals();
+  </script>
+</body>
+</html>
