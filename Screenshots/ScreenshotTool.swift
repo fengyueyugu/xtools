@@ -360,13 +360,13 @@ enum CaptureOutput {
                     let initial = region?.rect(for: displays)
                     let guidance = region != nil && initial == nil ? "显示器布局已变化，请重新框选。" : nil
                     var seed: (CGImage, CaptureRegion)?
-                    let deliver: (CGImage, CaptureRegion, CaptureDestination) throws -> Void = { [weak self] image, region, destination in
+                    let deliver: (CGImage, CaptureRegion, CaptureDestination, String) throws -> Void = { [weak self] image, region, destination, format in
                         guard let self, self.work?.isCancelled == false else { throw CancellationError() }
                         let board = destination == .clipboard ? self.pasteboard() : nil
-                        let file = try CaptureOutput.deliverEdited(image, format: options.format, folder: folder, board: board)
+                        let file = try CaptureOutput.deliverEdited(image, format: format, folder: folder, board: board)
                         let screen = CaptureDisplay.containingMost(of: region.rect, in: region.displays)
                         self.lastRegion = region
-                        delivered = CaptureResult(image: image, mode: captureMode, format: options.format, file: file, displayID: screen)
+                        delivered = CaptureResult(image: image, mode: captureMode, format: format, file: file, displayID: screen)
                         if options.sound {
                             let url = URL(fileURLWithPath: "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system/Screen Capture.aif")
                             NSSound(contentsOf: url, byReference: true)?.play()
@@ -374,6 +374,7 @@ enum CaptureOutput {
                     }
                     let editor = AreaCaptureEditor(initialSelection: initial, initialMessage: guidance,
                                                    choosesScrollRegion: captureMode == .scroll,
+                                                   fileFormat: options.format,
                                                    snapshot: snapshot) { [weak self] image, _, destination in
                         guard let editor = self?.areaEditor else { throw CancellationError() }
                         let selection = CaptureRegion(rect: editor.selection, displays: displays)
@@ -382,7 +383,7 @@ enum CaptureOutput {
                             guard image.width >= 32, image.height >= 32 else { throw ScrollAreaError.small }
                             guard image.width <= VerticalCapture.maxPixels / image.height else { throw AreaCaptureError.largeImage }
                             seed = (image, selection)
-                        } else { try deliver(image, selection, destination) }
+                        } else { try deliver(image, selection, destination, editor.fileFormat) }
                     }
                     areaEditor = editor
                     try await editor.run()
@@ -392,7 +393,7 @@ enum CaptureOutput {
                             previousApp?.activate()
                         }
                         let session = try ScrollingCaptureSession(first: first, region: region, snapshot: snapshot) { image, destination in
-                            try deliver(image, region, destination)
+                            try deliver(image, region, destination, options.format)
                         }
                         seed = nil
                         scrolling = session

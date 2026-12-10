@@ -189,43 +189,34 @@ import SwiftUI
         let visible = display.visibleFrame
         let width = Double(image.width), height = Double(image.height)
         let scale = min(1, 460 / width, 350 / height, 0.7 * visible.width / width, 0.7 * visible.height / height)
-        let bounds = CGRect(x: 0, y: 0, width: width * scale, height: height * scale)
-        let window = CapturePassivePanel(contentRect: bounds, styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
+        let bounds = CapturePinView.frameSize(for: CGSize(width: width * scale, height: height * scale))
+        let frame = CGRect(origin: .zero, size: bounds)
+        let window = CapturePassivePanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
                                          backing: .buffered, defer: false, screen: display)
         configure(window)
         window.title = "截图参考"
-        window.contentAspectRatio = CGSize(width: width, height: height)
-        let minimumScale = min(scale, max(60 / width, 50 / height))
-        window.contentMinSize = CGSize(width: width * minimumScale, height: height * minimumScale)
-        window.isMovableByWindowBackground = true
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = true
+        window.acceptsMouseMovedEvents = true
         window.delegate = self
-        let view = CaptureReferenceImage(frame: bounds)
-        view.imageScaling = .scaleProportionallyUpOrDown
-        view.image = NSImage(cgImage: image, size: .zero)
-        view.setAccessibilityLabel("钉住的截图")
+        let view = CapturePinView(frame: frame, image: image) { [weak self] in
+            guard let self else { return false }
+            do {
+                try self.copy(result)
+                return true
+            } catch {
+                self.reportError(error.localizedDescription)
+                return false
+            }
+        }
         window.contentView = view
-        let accessory = NSTitlebarAccessoryViewController()
-        let copyButton = NSButton(image: NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: "复制钉图")!,
-                                  target: self, action: #selector(copyPin(_:)))
-        copyButton.bezelStyle = .accessoryBarAction
-        copyButton.toolTip = "复制钉图"
-        copyButton.setAccessibilityLabel("复制钉图")
-        copyButton.frame.size = CGSize(width: 29, height: 23)
-        accessory.view = copyButton
-        accessory.layoutAttribute = .trailing
-        window.addTitlebarAccessoryViewController(accessory)
         let offset = CGFloat(pins.count) * 26
         window.setFrameTopLeftPoint(CGPoint(x: visible.maxX - window.frame.width - 20 - offset, y: visible.maxY - 26 - offset))
+        window.constrainFrameToVisible(visible)
         pins.append(Pin(window: window, result: result))
         pinnedChanged(pins.count)
         if !suspended { window.orderFrontRegardless() }
-    }
-
-    @objc private func copyPin(_ sender: NSButton) {
-        if let pin = pins.first(where: { $0.window === sender.window }) {
-            do { try copy(pin.result) }
-            catch { reportError(error.localizedDescription) }
-        }
     }
 
     func closePins() {
@@ -284,10 +275,6 @@ import SwiftUI
 @MainActor private final class CapturePassivePanel: NSPanel {
     override var canBecomeMain: Bool { false }
     override var canBecomeKey: Bool { false }
-}
-
-@MainActor private final class CaptureReferenceImage: NSImageView {
-    override var mouseDownCanMoveWindow: Bool { true }
 }
 
 @MainActor private final class CaptureCardView: NSView {

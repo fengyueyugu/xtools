@@ -226,6 +226,34 @@ private func checkRepeatedAndScrollingCapture() throws {
                     == rect.offsetBy(dx: 1, dy: -1))
     precondition(CaptureGeometry.nudge(rect, by: CGVector(dx: 4, dy: 0), resizing: true, within: frames)?.width == 104)
     precondition(CaptureGeometry.nudge(rect, by: CGVector(dx: -101, dy: 0), resizing: true, within: frames) == nil)
+    let clipped = CaptureGeometry.resize(rect, corner: .topLeft, by: CGVector(dx: 250, dy: -250), within: frames)
+    precondition(clipped.width == 3 && clipped.height == 3 && clipped.maxX == rect.maxX && clipped.minY == rect.minY)
+    let tiny = CGRect(x: 0, y: 0, width: 16, height: 16)
+    precondition(CaptureGeometry.corner(at: CGPoint(x: 8, y: 8), in: tiny) == nil)
+    precondition(CaptureGeometry.corner(at: CGPoint(x: -5, y: 17), in: tiny) == .topLeft)
+
+    let frozen = bitmap(width: 40, height: 40, color: CGColor(srgbRed: 0.9, green: 0.1, blue: 0.1, alpha: 1))
+    let fresh = bitmap(width: 60, height: 60, color: CGColor(srgbRed: 0.1, green: 0.2, blue: 0.9, alpha: 1))
+    let original = CGRect(x: 11, y: 12, width: 20, height: 20)
+    let expanded = CGRect(x: 6, y: 7, width: 30, height: 30)
+    let resized = try CaptureRaster.reframe(frozen, from: original, to: expanded, adding: fresh)
+    precondition(pixel(resized, x: 3, bottomY: 3)[2] > 200 && pixel(resized, x: 14, bottomY: 14)[0] > 200,
+                 "Expansion should keep the frozen overlap and use new pixels around it")
+    let cropped = try CaptureRaster.reframe(resized, from: expanded, to: original, adding: nil)
+    precondition(cropped.width == frozen.width && cropped.height == frozen.height
+                    && pixel(cropped, x: 6, bottomY: 6) == pixel(frozen, x: 6, bottomY: 6))
+    let p3 = CGColorSpace(name: CGColorSpace.displayP3)!
+    let canvas = try CaptureRaster.context(width: 40, height: 40, colorSpace: p3)
+    canvas.setFillColor(CGColor(colorSpace: p3, components: [0.9, 0.15, 0.1, 1])!)
+    canvas.fill(CGRect(x: 0, y: 20, width: 40, height: 20))
+    canvas.setFillColor(CGColor(colorSpace: p3, components: [0.1, 0.2, 0.9, 1])!)
+    canvas.fill(CGRect(x: 0, y: 0, width: 40, height: 20))
+    let wideColor = canvas.makeImage()!
+    let upperHalf = CGRect(x: original.minX, y: original.midY, width: original.width, height: original.height / 2)
+    let upperCrop = try CaptureRaster.reframe(wideColor, from: original, to: upperHalf, adding: nil)
+    let wideExpanded = try CaptureRaster.reframe(wideColor, from: original, to: expanded, adding: fresh)
+    precondition(upperCrop.colorSpace?.name == p3.name && wideExpanded.colorSpace?.name == p3.name)
+    precondition(pixel(upperCrop, x: 4, bottomY: 4)[0] > 200)
 
     let first = try scrollingFixture(offset: 0)
     var capture = try VerticalCapture(first)
@@ -360,6 +388,21 @@ try checkRepeatedAndScrollingCapture()
     try await Task.sleep(nanoseconds: 100_000_000)
     precondition(editor.phase == .editing && editor.image != nil)
     let initialRect = editor.selection
+    for corner in CaptureGeometry.Corner.allCases {
+        let handle = corner.point(in: initialRect)
+        let x: CGFloat = corner.isLeft ? -12 : 12
+        let y: CGFloat = corner.isTop ? 10 : -10
+        let start = CGPoint(x: handle.x + (x < 0 ? -4 : 4), y: handle.y)
+        precondition(editor.corner(at: start) == corner)
+        drag(start, CGPoint(x: start.x + x, y: start.y + y))
+        try await Task.sleep(for: .milliseconds(65))
+        precondition(editor.selection.width == initialRect.width + 12 && editor.selection.height == initialRect.height + 10)
+        precondition(editor.image?.width == Int((initialRect.width + 12) * 2))
+        let end = corner.point(in: editor.selection)
+        drag(end, handle)
+        try await Task.sleep(for: .milliseconds(65))
+        precondition(editor.selection == initialRect && editor.imageRegion == initialRect)
+    }
     func arrowKey(_ code: UInt16, _ flags: NSEvent.ModifierFlags = []) {
         let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
                                    windowNumber: panel.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "",
@@ -375,15 +418,25 @@ try checkRepeatedAndScrollingCapture()
     try await Task.sleep(for: .milliseconds(160))
     precondition(editor.selection == initialRect && editor.image?.width == Int(initialRect.width * 2))
     let box = button("画矩形框 (R)", in: canvas)!
+    let firstCopy = button("复制到剪贴板 (Return)", in: canvas)!
+    let toolbarRect = panel.convertToScreen(canvas.convert(firstCopy.bounds, from: firstCopy))
+    precondition(toolbarRect.maxY < editor.selection.minY && rect.contains(toolbarRect))
+    box.performClick(nil)
+    drag(CGPoint(x: start.x+12, y: start.y+15), CGPoint(x:start.x+115, y:start.y+58))
+    precondition(editor.marks.count == 1 && button("撤销上一次标注 (⌘Z)", in: canvas)!.isEnabled)
+    let marker = editor.marks[0].start
+    let lower = CaptureGeometry.Corner.bottomLeft.point(in: initialRect)
+    drag(lower, CGPoint(x: lower.x - 8, y: lower.y - 6))
+    try await Task.sleep(for: .milliseconds(65))
+    precondition(editor.marks.first?.start == CGPoint(x: marker.x + 8, y: marker.y + 6))
+    let widened = CaptureGeometry.Corner.bottomLeft.point(in: editor.selection)
+    drag(widened, lower)
+    try await Task.sleep(for: .milliseconds(65))
+    precondition(editor.marks.first?.start == marker && editor.selection == initialRect)
     let arrow = button("画箭头 (A)", in: canvas)!
     let undo = button("撤销上一次标注 (⌘Z)", in: canvas)!
     let redo = button("重做上一次标注 (⇧⌘Z)", in: canvas)!
     let copy = button("复制到剪贴板 (Return)", in: canvas)!
-    let toolbarRect = panel.convertToScreen(canvas.convert(copy.bounds, from: copy))
-    precondition(toolbarRect.maxY < editor.selection.minY && rect.contains(toolbarRect))
-    box.performClick(nil)
-    drag(CGPoint(x: start.x+12, y: start.y+15), CGPoint(x:start.x+115, y:start.y+58))
-    precondition(editor.marks.count == 1 && undo.isEnabled)
     undo.performClick(nil)
     precondition(editor.marks.isEmpty && !undo.isEnabled)
     redo.performClick(nil)
@@ -392,13 +445,16 @@ try checkRepeatedAndScrollingCapture()
     arrow.performClick(nil)
     drag(CGPoint(x:start.x+20, y:start.y+8), CGPoint(x:start.x+110, y:start.y+8))
     button("步骤序号 (N)", in: canvas)!.performClick(nil)
+    precondition(editor.placementHint == "序号 1 · 点按画面放置")
     drag(CGPoint(x:start.x+130, y:start.y+52), CGPoint(x:start.x+130, y:start.y+52))
     drag(CGPoint(x:start.x+162, y:start.y+70), CGPoint(x:start.x+162, y:start.y+70))
     precondition(editor.marks.filter { $0.tool == .number }.map(\.caption) == ["1", "2"])
     undo.performClick(nil)
     drag(CGPoint(x:start.x+168, y:start.y+73), CGPoint(x:start.x+168, y:start.y+73))
     precondition(editor.marks.filter { $0.tool == .number }.map(\.caption) == ["1", "2"] && !redo.isEnabled)
+    precondition(editor.placementHint == "序号 3 · 点按画面放置")
     button("文字 (T)", in: canvas)!.performClick(nil)
+    precondition(editor.placementHint == "文字 · 点按画面输入")
     drag(CGPoint(x:start.x+192, y:start.y+30), CGPoint(x:start.x+192, y:start.y+30))
     guard let field = canvas.subviews.compactMap({ $0 as? NSTextField }).first,
           let fieldEditor = field.currentEditor() as? NSTextView else { throw AreaCaptureError.image }
@@ -420,7 +476,7 @@ try checkRepeatedAndScrollingCapture()
     let image = CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithData(png as CFData, nil)!, 0, nil)!
     precondition(action == .clipboard && isRed(pixel(image, x: 128, bottomY: 16)))
     precondition(!panel.isVisible)
-    print("Native toolbar placement, arrow, rectangle, sequential numbers, undo/redo and Chinese composition with separate Return passed")
+    print("Four corners, frozen resize, anchored annotations, toolbar feedback and Chinese composition passed in native editor")
 }
 
 @MainActor private func checkResultWindows() async throws {
@@ -481,11 +537,16 @@ try checkRepeatedAndScrollingCapture()
 
     tool.captureArea()
     let first = try await selectArea()
+    try await press("保存格式", in: first)
+    try await press("JPEG", in: first)
     try await press("保存到设置的目录 (⌘S)", in: first)
     try await wait("First capture did not complete") { !tool.busy }
     let firstID = tool.recent?.id
     let firstFile = tool.recent!.availableFile!
-    let moved = folder.appendingPathComponent("moved.png")
+    precondition(firstFile.pathExtension == "jpg" && tool.format == "png")
+    let savedSource = CGImageSourceCreateWithURL(firstFile as CFURL, nil)!
+    precondition((CGImageSourceGetType(savedSource) as String?) == "public.jpeg")
+    let moved = folder.appendingPathComponent("moved.jpg")
     try FileManager.default.moveItem(at: firstFile, to: moved)
     let firstCard = activeWindow("截图结果")!.contentView!
     try await press("Finder", in: firstCard)
@@ -503,7 +564,26 @@ try checkRepeatedAndScrollingCapture()
     try await press("钉图", in: card.contentView!)
     let pin = activeWindow("截图参考")!
     let originalFrame = pin.frame
-    precondition(tool.pinnedCount == 1 && !pin.canBecomeKey)
+    precondition(tool.pinnedCount == 1 && !pin.canBecomeKey && !pin.styleMask.contains(.titled))
+    precondition(pin.contentView is CapturePinView)
+    let pinView = pin.contentView!
+    func pinEvent(_ type: NSEvent.EventType, _ point: CGPoint) -> NSEvent {
+        NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                           timestamp: 0, windowNumber: pin.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+    }
+    let pinGrip = CGPoint(x: pinView.bounds.maxX - 7, y: 7)
+    pinView.mouseDown(with: pinEvent(.leftMouseDown, pinGrip))
+    pinView.mouseDragged(with: pinEvent(.leftMouseDragged, CGPoint(x: pinGrip.x - 28, y: pinGrip.y + 18)))
+    pinView.mouseUp(with: pinEvent(.leftMouseUp, pinGrip))
+    let reducedPin = pin.frame
+    precondition(reducedPin.width < originalFrame.width && abs(reducedPin.maxY - originalFrame.maxY) < 2)
+    let leftGrip = CGPoint(x: 7, y: 7)
+    pinView.mouseDown(with: pinEvent(.leftMouseDown, leftGrip))
+    pinView.mouseDragged(with: pinEvent(.leftMouseDragged, CGPoint(x: -30, y: -22)))
+    pinView.mouseUp(with: pinEvent(.leftMouseUp, leftGrip))
+    let resizedPin = pin.frame
+    precondition(resizedPin.width > reducedPin.width && abs(resizedPin.maxX - reducedPin.maxX) < 2)
+    precondition(abs(resizedPin.width / resizedPin.height - originalFrame.width / originalFrame.height) < 0.04)
     let selected = tool.lastRegion?.rect
     let beforeRepeat = frameIndex
     tool.repeatArea()
@@ -512,7 +592,7 @@ try checkRepeatedAndScrollingCapture()
     precondition(lastRect == selected && !pin.isVisible && activeWindow("截图结果") == nil)
     tool.cancel()
     try await wait("Cancellation did not restore windows") { !tool.busy }
-    precondition(pin.isVisible && pin.frame == originalFrame && tool.recent?.id == secondID && board.changeCount == pendingBoard)
+    precondition(pin.isVisible && pin.frame == resizedPin && tool.recent?.id == secondID && board.changeCount == pendingBoard)
 
     try await press("背景…", in: activeWindow("截图结果")!.contentView!)
     let background = activeWindow("截图背景")!

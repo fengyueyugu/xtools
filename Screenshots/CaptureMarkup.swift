@@ -14,6 +14,12 @@ struct CaptureMark {
     var end: CGPoint
     var caption = ""
 
+    func translated(x: CGFloat, y: CGFloat) -> Self {
+        Self(tool: tool,
+             start: CGPoint(x: start.x + x, y: start.y + y),
+             end: CGPoint(x: end.x + x, y: end.y + y), caption: caption)
+    }
+
     var isVisible: Bool {
         switch tool {
         case .arrow: return hypot(end.x - start.x, end.y - start.y) >= 4
@@ -28,6 +34,7 @@ struct CaptureMark {
         let path = CGMutablePath()
         switch tool {
         case .text, .number:
+            guard bounds.contains(start) else { return }
             drawCaption(in: context, bounds: bounds)
             return
         case .cover:
@@ -127,6 +134,58 @@ struct CaptureRegion {
 }
 
 enum CaptureGeometry {
+    enum Corner: CaseIterable {
+        case topLeft, topRight, bottomLeft, bottomRight
+
+        var isLeft: Bool { self == .topLeft || self == .bottomLeft }
+        var isTop: Bool { self == .topLeft || self == .topRight }
+
+        func point(in rect: CGRect) -> CGPoint {
+            CGPoint(x: isLeft ? rect.minX : rect.maxX, y: isTop ? rect.maxY : rect.minY)
+        }
+
+        var cursor: NSCursor {
+            if #available(macOS 15.0, *) {
+                let position: NSCursor.FrameResizePosition
+                switch self {
+                case .topLeft: position = .topLeft
+                case .topRight: position = .topRight
+                case .bottomLeft: position = .bottomLeft
+                case .bottomRight: position = .bottomRight
+                }
+                return .frameResize(position: position, directions: .all)
+            }
+            return .crosshair
+        }
+    }
+
+    static func corner(at location: CGPoint, in rect: CGRect) -> Corner? {
+        guard !rect.isEmpty else { return nil }
+        let hitRadius: CGFloat = 13
+        let insideX = min(9, rect.width / 3), insideY = min(9, rect.height / 3)
+        let ranked: [(Corner, CGFloat)] = Corner.allCases.compactMap { corner in
+            let point = corner.point(in: rect)
+            let dx = location.x - point.x, dy = location.y - point.y
+            guard (corner.isLeft ? dx : -dx) <= insideX, (corner.isTop ? -dy : dy) <= insideY else { return nil }
+            return (corner, hypot(dx, dy))
+        }
+        guard let nearest = ranked.min(by: { $0.1 < $1.1 }), nearest.1 <= hitRadius else { return nil }
+        return nearest.0
+    }
+
+    static func resize(_ rect: CGRect, corner: Corner, by delta: CGVector, within frames: [CGRect]) -> CGRect {
+        let bounds = frames.reduce(CGRect.null) { $0.union($1) }
+        guard !bounds.isNull else { return rect }
+        let old = corner.point(in: rect)
+        let proposed = CGPoint(x: (old.x + delta.dx).rounded(), y: (old.y + delta.dy).rounded())
+        let minX = corner.isLeft ? max(bounds.minX, min(rect.maxX - 3, proposed.x)) : rect.minX
+        let maxX = corner.isLeft ? rect.maxX : min(bounds.maxX, max(rect.minX + 3, proposed.x))
+        let minY = corner.isTop ? rect.minY : max(bounds.minY, min(rect.maxY - 3, proposed.y))
+        let maxY = corner.isTop ? min(bounds.maxY, max(rect.minY + 3, proposed.y)) : rect.maxY
+        let resized = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+        return frames.contains(where: { $0.intersects(resized) }) ? resized : rect
+    }
+
     static func rect(between a: CGPoint, and b: CGPoint) -> CGRect {
         CGRect(x: min(a.x,b.x), y: min(a.y,b.y), width: abs(a.x-b.x), height: abs(a.y-b.y))
     }
@@ -182,10 +241,10 @@ enum AreaCaptureError: LocalizedError {
 enum CaptureRaster {
     static let maxPixels = 64_000_000
 
-    static func context(width: Int, height: Int) throws -> CGContext {
+    static func context(width: Int, height: Int, colorSpace: CGColorSpace? = nil) throws -> CGContext {
         guard width > 0, height > 0, width <= maxPixels / height else { throw AreaCaptureError.largeImage }
         guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
-            bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bytesPerRow: 0, space: colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw AreaCaptureError.image }
         return context
     }
@@ -213,6 +272,30 @@ enum CaptureRaster {
         for mark in marks { mark.draw(in: ctx, bounds: frame) }
         guard let rendered = ctx.makeImage() else { throw AreaCaptureError.image }
         return rendered
+    }
+
+    static func reframe(_ frozen: CGImage, from original: CGRect, to selection: CGRect, adding fresh: CGImage?) throws -> CGImage {
+        if original == selection { return frozen }
+        if let fresh, !original.intersects(selection) { return fresh }
+        if fresh == nil {
+            let scaleX = CGFloat(frozen.width) / original.width, scaleY = CGFloat(frozen.height) / original.height
+            let x = (selection.minX - original.minX) * scaleX, y = (original.maxY - selection.maxY) * scaleY
+            let w = selection.width * scaleX, h = selection.height * scaleY
+            if [x, y, w, h].allSatisfy({ abs($0 - $0.rounded()) < 0.0001 }),
+               let crop = frozen.cropping(to: CGRect(x: x.rounded(), y: y.rounded(), width: w.rounded(), height: h.rounded())) {
+                return crop
+            }
+        }
+        let width = fresh?.width ?? Int((selection.width * CGFloat(frozen.width) / original.width).rounded())
+        let height = fresh?.height ?? Int((selection.height * CGFloat(frozen.height) / original.height).rounded())
+        let space = frozen.colorSpace.flatMap { $0.model == .rgb ? $0 : nil }
+        let ctx = try context(width: width, height: height, colorSpace: space)
+        ctx.scaleBy(x: CGFloat(width) / selection.width, y: CGFloat(height) / selection.height)
+        if let fresh { ctx.draw(fresh, in: CGRect(origin: .zero, size: selection.size)) }
+        ctx.setBlendMode(.copy)
+        ctx.draw(frozen, in: original.offsetBy(dx: -selection.minX, dy: -selection.minY))
+        guard let reframed = ctx.makeImage() else { throw AreaCaptureError.image }
+        return reframed
     }
 
     static func encode(_ image: CGImage, format: String) throws -> Data {
