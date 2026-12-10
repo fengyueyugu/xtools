@@ -375,26 +375,30 @@ struct GatheredAppItem: Identifiable, Equatable {
         }
         if running.isHidden { running.unhide() }
 
-        if AXIsProcessTrusted(), let axWindow = WindowGatherAX.primaryWindow(for: pid, preferredTitle: item.preferredTitle) {
-            let needsRefit: Bool
-            if let current = WindowGatherAX.frame(of: axWindow) {
-                needsRefit = abs(current.minX - activeStageAXFrame.minX) > 4
-                    || abs(current.minY - activeStageAXFrame.minY) > 4
-                    || abs(current.width - activeStageAXFrame.width) > 8
-                    || abs(current.height - activeStageAXFrame.height) > 8
-                    || WindowGatherAX.isMinimized(axWindow)
-                    || WindowGatherAX.isFullscreen(axWindow)
-            } else {
-                needsRefit = true
+        if AXIsProcessTrusted() {
+            WindowGatherAX.bringApplicationToFront(pid: pid)
+            if let axWindow = WindowGatherAX.primaryWindow(for: pid, preferredTitle: item.preferredTitle) {
+                let needsRefit: Bool
+                if let current = WindowGatherAX.frame(of: axWindow) {
+                    needsRefit = abs(current.minX - activeStageAXFrame.minX) > 4
+                        || abs(current.minY - activeStageAXFrame.minY) > 4
+                        || abs(current.width - activeStageAXFrame.width) > 8
+                        || abs(current.height - activeStageAXFrame.height) > 8
+                        || WindowGatherAX.isMinimized(axWindow)
+                        || WindowGatherAX.isFullscreen(axWindow)
+                } else {
+                    needsRefit = true
+                }
+                if needsRefit {
+                    WindowGatherAX.setFrame(activeStageAXFrame, on: axWindow)
+                }
+                WindowGatherAX.raise(axWindow)
             }
-            if needsRefit {
-                WindowGatherAX.setFrame(activeStageAXFrame, on: axWindow)
-            }
-            WindowGatherAX.raise(axWindow)
         }
 
         running.activate()
         activePID = pid
+        switcherWindow?.orderFrontRegardless()
     }
 
     func realignAllGatheredWindows() {
@@ -462,14 +466,17 @@ struct GatheredAppItem: Identifiable, Equatable {
             )
             panel.title = "XTools 窗口切换条"
             panel.identifier = NSUserInterfaceItemIdentifier("XToolsGatherSwitcher")
+            panel.isFloatingPanel = true
+            panel.hidesOnDeactivate = false
+            panel.becomesKeyOnlyIfNeeded = true
             panel.isOpaque = false
             panel.backgroundColor = .clear
             panel.hasShadow = true
             panel.isReleasedWhenClosed = false
             panel.level = .floating
-            panel.isMovableByWindowBackground = true
+            panel.isMovableByWindowBackground = false
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-            panel.contentView = NSHostingView(rootView: GatherSwitcherBarView(controller: self))
+            panel.contentView = FirstMouseHostingView(rootView: GatherSwitcherBarView(controller: self))
             switcherWindow = panel
         }
         layoutSwitcherWindow()
@@ -493,8 +500,13 @@ struct GatheredAppItem: Identifiable, Equatable {
     }
 }
 
+private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+}
+
 private final class GatherSwitcherWindow: NSPanel {
-    override var canBecomeKey: Bool { false }
+    override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 }
 
@@ -599,6 +611,7 @@ private struct GatherSwitcherBarView: View {
                         }
                         .scaleEffect(hovered ? 1.06 : 1.0)
                         .animation(.easeOut(duration: 0.12), value: hovered)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .onHover { isOver in hoveredPID = isOver ? item.pid : (hoveredPID == item.pid ? nil : hoveredPID) }
