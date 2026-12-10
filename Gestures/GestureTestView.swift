@@ -180,7 +180,7 @@ struct GestureTestView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("手势测试").font(.system(size: 26, weight: .semibold))
-                    Text("在此窗口试做手势，或选择示范后跟练。").foregroundStyle(.secondary)
+                    Text("在此窗口试做手势，或选择示范后跟练。").workbenchSecondaryText()
                 }
                 Spacer()
                 Button(model.paused ? "继续测试" : "暂停测试") { model.togglePause?() }
@@ -230,16 +230,16 @@ struct GestureTestView: View {
                     }
                     Text(lessonText(lesson)).font(.callout)
                 }
-                Text(lesson.target.instruction).font(.caption).foregroundStyle(.secondary)
+                Text(lesson.target.instruction).font(.caption).workbenchSecondaryText()
             } else {
                 HStack {
                     Text(model.points.isEmpty ? model.status : "\(model.points.count) 个触点")
                     Spacer()
                     Text("仅预览动作")
-                }.font(.callout).foregroundStyle(.secondary)
+                }.font(.callout).workbenchSecondaryText()
             }
             if model.lesson == nil || model.lesson?.target == .fourDoubleTap {
-                Text(model.progressText).font(.caption).foregroundStyle(.secondary)
+                Text(model.progressText).font(.caption).workbenchSecondaryText()
             }
             Divider()
             Picker("预览与采用范围", selection: $model.target) {
@@ -249,9 +249,9 @@ struct GestureTestView: View {
                 VStack(alignment:.leading,spacing:3) {
                     Text(model.adoptable?.label ?? model.last.label).font(.headline)
                     if let match {
-                        Text(match.scope.label + " · " + match.action.label).font(.callout).foregroundStyle(.secondary)
+                        Text(match.scope.label + " · " + match.action.label).font(.callout).workbenchSecondaryText()
                     } else if model.adoptable != nil {
-                        Text("此范围还没有匹配规则").font(.callout).foregroundStyle(.secondary)
+                        Text("此范围还没有匹配规则").font(.callout).workbenchSecondaryText()
                     }
                 }
                 Spacer()

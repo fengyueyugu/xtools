@@ -9,13 +9,53 @@ enum WorkbenchColors {
     static func controlTint(for scheme: ColorScheme) -> Color {
         scheme == .dark ? Color(red: 0.56, green: 0.25, blue: 0.16) : accent(for: scheme)
     }
+
+    static func secondaryText(for scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Color {
+        let opacity: Double
+        if contrast == .increased {
+            opacity = scheme == .dark ? 0.90 : 0.86
+        } else {
+            opacity = scheme == .dark ? 0.78 : 0.72
+        }
+        return Color(nsColor: .labelColor).opacity(opacity)
+    }
+
+    static func tertiaryText(for scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Color {
+        let opacity: Double
+        if contrast == .increased {
+            opacity = scheme == .dark ? 0.72 : 0.68
+        } else {
+            opacity = scheme == .dark ? 0.56 : 0.50
+        }
+        return Color(nsColor: .labelColor).opacity(opacity)
+    }
+}
+
+enum WorkbenchSurfaceProminence {
+    case standard
+    case floating
 }
 
 struct WorkbenchSurface: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
     var radius: CGFloat = 16
     var tint: Color? = nil
+    var prominence: WorkbenchSurfaceProminence = .standard
+
+    private var scrimOpacity: Double {
+        switch (prominence, scheme == .dark, contrast == .increased) {
+        case (.standard, false, false): 0.44
+        case (.standard, true, false): 0.36
+        case (.standard, false, true): 0.62
+        case (.standard, true, true): 0.54
+        case (.floating, false, false): 0.58
+        case (.floating, true, false): 0.50
+        case (.floating, false, true): 0.74
+        case (.floating, true, true): 0.68
+        }
+    }
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius)
@@ -24,15 +64,23 @@ struct WorkbenchSurface: ViewModifier {
                 if opaque {
                     shape.fill(Color(nsColor: .controlBackgroundColor))
                 } else if #available(macOS 26.0, *) {
-                    shape.fill(.clear).glassEffect(.regular.tint(tint), in: shape)
-                        .accessibilityHidden(true)
-                        .allowsHitTesting(false)
+                    ZStack {
+                        shape.fill(.clear).glassEffect(.regular.tint(tint), in: shape)
+                        shape.fill(Color(nsColor: .windowBackgroundColor).opacity(scrimOpacity))
+                    }
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
                 } else {
-                    shape.fill(.regularMaterial)
+                    ZStack {
+                        shape.fill(.regularMaterial)
+                        shape.fill(Color(nsColor: .windowBackgroundColor).opacity(scrimOpacity * 0.55))
+                    }
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
                 }
             }
             .overlay {
-                shape.strokeBorder(.primary.opacity(contrast == .increased ? 0.27 : 0.10))
+                shape.strokeBorder(.primary.opacity(contrast == .increased ? 0.28 : 0.13))
                     .allowsHitTesting(false)
             }
     }
@@ -68,15 +116,38 @@ private struct GlassButtonTreatment: ViewModifier {
     }
 }
 
+private struct WorkbenchTextTone: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    let tertiary: Bool
+
+    func body(content: Content) -> some View {
+        content.foregroundStyle(
+            tertiary
+                ? WorkbenchColors.tertiaryText(for: scheme, contrast: contrast)
+                : WorkbenchColors.secondaryText(for: scheme, contrast: contrast)
+        )
+    }
+}
+
 extension View {
     func workbenchGlassButton(prominent: Bool = false) -> some View {
         modifier(GlassButtonTreatment(prominent: prominent))
+    }
+
+    func workbenchSecondaryText() -> some View {
+        modifier(WorkbenchTextTone(tertiary: false))
+    }
+
+    func workbenchTertiaryText() -> some View {
+        modifier(WorkbenchTextTone(tertiary: true))
     }
 }
 
 struct WorkbenchBackdrop: View {
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         if opaque {
@@ -84,18 +155,28 @@ struct WorkbenchBackdrop: View {
         } else {
             ZStack {
                 WindowVibrancy()
+                Color(nsColor: .windowBackgroundColor).opacity(baseVeilOpacity)
                 LinearGradient(colors: wash, startPoint: .topLeading, endPoint: .bottomTrailing)
             }
         }
     }
 
+    private var baseVeilOpacity: Double {
+        if contrast == .increased {
+            return scheme == .dark ? 0.50 : 0.56
+        }
+        return scheme == .dark ? 0.24 : 0.30
+    }
+
     private var wash: [Color] {
         if scheme == .dark {
-            return [Color(red: 0.18, green: 0.15, blue: 0.14).opacity(0.70),
-                    Color(red: 0.10, green: 0.14, blue: 0.17).opacity(0.60), .clear]
+            return [Color(red: 0.18, green: 0.15, blue: 0.14).opacity(0.68),
+                    Color(red: 0.10, green: 0.14, blue: 0.17).opacity(0.58),
+                    Color(nsColor: .windowBackgroundColor).opacity(0.36)]
         }
-        return [Color(red: 0.96, green: 0.87, blue: 0.80).opacity(0.56),
-                Color(red: 0.88, green: 0.94, blue: 0.96).opacity(0.52), .clear]
+        return [Color(red: 0.96, green: 0.87, blue: 0.80).opacity(0.54),
+                Color(red: 0.88, green: 0.94, blue: 0.96).opacity(0.50),
+                Color(nsColor: .windowBackgroundColor).opacity(0.40)]
     }
 }
 

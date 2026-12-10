@@ -387,6 +387,7 @@ import SwiftUI
         } else if #available(macOS 26, *) {
             let glass = NSGlassEffectView(frame: bounds)
             glass.cornerRadius = 15
+            glass.tintColor = NSColor.windowBackgroundColor.withAlphaComponent(0.32)
             material = glass
         } else {
             let effect = NSVisualEffectView(frame: bounds)
@@ -409,8 +410,8 @@ import SwiftUI
         title.font = .systemFont(ofSize: 14, weight: .semibold)
         title.frame = CGRect(x: 106, y: 87, width: 163, height: 21)
         content.addSubview(title)
-        detail.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        detail.textColor = .secondaryLabelColor
+        detail.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
+        detail.textColor = NSColor.labelColor.withAlphaComponent(0.76)
         detail.lineBreakMode = .byTruncatingTail
         detail.frame = CGRect(x: 106, y: 57, width: 198, height: 22)
         detail.stringValue = "\(result.image.width) × \(result.image.height) · 拖动缩略图"

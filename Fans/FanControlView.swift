@@ -40,12 +40,12 @@ struct FanControlView: View {
                         }
                         ThermalTrace(points: controller.thermalHistory)
                         Text("CPU/GPU 可读测点最高值 · \(sample.sensorCount ?? 0) 个测点 · 约每 2.5 秒更新")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.caption).workbenchSecondaryText()
                     }.padding(14).modifier(WorkbenchSurface(radius: 14))
                 } else {
                     HStack {
                         Text(sample.custom ? "温度采样暂时不可用" : "当前设备未提供已验证的芯片温度读数")
-                            .font(.callout).foregroundStyle(.secondary)
+                            .font(.callout).workbenchSecondaryText()
                         if sample.custom { Button("重新读取测点", action: controller.retryObservation) }
                     }
                 }
@@ -54,16 +54,16 @@ struct FanControlView: View {
                 } else {
                     ForEach(sample.fans) { fan in
                         HStack(spacing: 12) {
-                            Image(systemName: "fanblades").font(.title2).foregroundStyle(.secondary)
+                            Image(systemName: "fanblades").font(.title2).workbenchSecondaryText()
                             VStack(alignment: .leading, spacing: 3) {
                                 Text("风扇 \(fan.id + 1)").font(.headline)
-                                Text(fan.modeLabel).font(.caption).foregroundStyle(.secondary)
+                                Text(fan.modeLabel).font(.caption).workbenchSecondaryText()
                             }
                             Spacer()
                             VStack(alignment: .trailing, spacing: 3) {
                                 Text(fan.rpm >= 0 ? "实测 \(fan.rpm) RPM" : "实测转速未知")
                                     .font(.system(.title3, design: .rounded, weight: .semibold)).monospacedDigit()
-                                if fan.target >= 0 { Text("固件目标 \(fan.target) RPM").font(.caption).foregroundStyle(.secondary).monospacedDigit() }
+                                if fan.target >= 0 { Text("固件目标 \(fan.target) RPM").font(.caption).workbenchSecondaryText().monospacedDigit() }
                             }
                         }
                         .padding(.horizontal, 14).padding(.vertical, 11)

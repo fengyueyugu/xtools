@@ -355,10 +355,10 @@ private struct MenuBarExpansionView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Image(systemName: "menubar.rectangle").foregroundStyle(.secondary).accessibilityHidden(true)
+                Image(systemName: "menubar.rectangle").workbenchSecondaryText().accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("菜单栏图标").font(.system(size: 14, weight: .semibold)).accessibilityAddTraits(.isHeader)
-                    Text(state.displayName).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    Text(state.displayName).font(.caption).workbenchSecondaryText().lineLimit(1)
                 }
                 Spacer()
                 if case .items = state.phase {
@@ -372,28 +372,28 @@ private struct MenuBarExpansionView: View {
                 Button(action: workbench) {
                     Label("工作台", systemImage: "arrow.up.right.square")
                 }.workbenchGlassButton().font(.callout)
-            }.padding(.horizontal, 15).frame(height: 42)
+            }.padding(.horizontal, 15).frame(height: 44)
             Divider().padding(.horizontal, 12)
             if let notice = state.notice {
-                Text(notice).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(notice).font(.caption).workbenchSecondaryText().lineLimit(1)
                     .frame(maxWidth: .infinity, minHeight: 29, alignment: .leading).padding(.horizontal, 15)
             }
             switch state.phase {
             case .loading:
                 HStack(spacing: 9) {
                     ProgressView().controlSize(.small)
-                    Text("正在读取菜单栏…").foregroundStyle(.secondary)
+                    Text("正在读取菜单栏…").workbenchSecondaryText()
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             case .permission:
                 VStack(spacing: 8) {
-                    Text("开启辅助功能后，可在这里打开菜单栏图标。").foregroundStyle(.secondary)
+                    Text("开启辅助功能后，可在这里打开菜单栏图标。").workbenchSecondaryText()
                     Button("授权辅助功能", action: requestAccess).workbenchGlassButton(prominent: true)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             case .items:
                 let items = state.entries
                 if items.isEmpty {
                     Text(state.scope == .hidden ? "这块屏幕上未发现被挡住或挤出的图标。" : "当前未找到可操作的菜单栏图标。")
-                        .foregroundStyle(.secondary)
+                        .workbenchSecondaryText()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     ScrollView {
@@ -408,7 +408,7 @@ private struct MenuBarExpansionView: View {
         }
         .font(.callout)
         .tint(WorkbenchColors.controlTint(for: scheme))
-        .modifier(WorkbenchSurface(radius: 20))
+        .modifier(WorkbenchSurface(radius: 20, prominence: .floating))
         .clipShape(RoundedRectangle(cornerRadius: 20))
     }
 }
@@ -425,7 +425,7 @@ private struct MenuBarExpansionTile: View {
                     .accessibilityHidden(true)
                 Text(entry.title).font(.system(size: 11, weight: .medium)).lineLimit(1)
             }.frame(maxWidth: .infinity).frame(height: 59)
-                .background(.primary.opacity(hovered ? 0.09 : 0.035), in: RoundedRectangle(cornerRadius: 8))
+                .background(.primary.opacity(hovered ? 0.12 : 0.055), in: RoundedRectangle(cornerRadius: 8))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
             .onHover { hovered = $0 }

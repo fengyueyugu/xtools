@@ -53,14 +53,14 @@ struct ControlCenter: View {
                 Image(nsImage: Brand.mark(size: 43)).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("XTools").font(.system(size: 22, weight: .semibold, design: .rounded))
-                    Text("v" + model.version).font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
+                    Text("v" + model.version).font(.system(size: 11, weight: .medium, design: .monospaced)).workbenchSecondaryText()
                 }
             }.padding(.leading, 6).padding(.bottom, 15)
             ScrollView {
                 nav(.overview)
                 ForEach(groups, id: \.0) { group in
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(group.0).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                        Text(group.0).font(.system(size: 11.5, weight: .semibold)).workbenchSecondaryText()
                             .padding(.leading, 12)
                         ForEach(group.1) { nav($0) }
                     }.padding(.top, 8)
@@ -88,7 +88,7 @@ struct ControlCenter: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text(model.page == .overview ? "工作台" : model.page.title)
                     .font(.system(size: 28, weight: .semibold, design: .rounded)).accessibilityAddTraits(.isHeader)
-                if model.page != .overview { Text(model.page.summary).font(.callout).foregroundStyle(.secondary) }
+                if model.page != .overview { Text(model.page.summary).font(.callout).workbenchSecondaryText() }
             }
             Spacer()
             if [.gestures, .selection].contains(model.page) {
@@ -124,9 +124,9 @@ struct ControlCenter: View {
                 }.id(model.page)
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background { shape.fill(Color(nsColor: .windowBackgroundColor).opacity(reduceTransparency ? 1 : 0.78)) }
+            .background { shape.fill(Color(nsColor: .windowBackgroundColor).opacity(reduceTransparency ? 1 : (scheme == .dark ? 0.84 : 0.86))) }
             .clipShape(shape)
-            .overlay { shape.strokeBorder(.primary.opacity(0.09)).allowsHitTesting(false) }
+            .overlay { shape.strokeBorder(.primary.opacity(0.12)).allowsHitTesting(false) }
     }
 
     private func nav(_ page: ToolPage) -> some View {
@@ -135,17 +135,20 @@ struct ControlCenter: View {
         } label: {
             HStack(spacing: 11) {
                 Image(systemName: page.icon).font(.system(size: 14, weight: .medium)).frame(width: 20)
-                Text(page.title).font(.system(size: 13, weight: model.page == page ? .semibold : .regular))
+                Text(page.title).font(.system(size: 13, weight: model.page == page ? .semibold : .medium))
                 Spacer()
             }.padding(.horizontal, 11).frame(height: 30)
                 .background {
                     if model.page == page {
                         if #available(macOS 26.0, *), !reduceTransparency {
-                            Capsule().fill(.clear)
-                                .glassEffect(.regular.tint(accent.opacity(0.20)), in: Capsule())
-                                .matchedGeometryEffect(id:"rail",in:selectionRail)
+                            ZStack {
+                                Capsule().fill(.clear)
+                                    .glassEffect(.regular.tint(accent.opacity(scheme == .dark ? 0.26 : 0.18)), in: Capsule())
+                                Capsule().fill(accent.opacity(scheme == .dark ? 0.18 : 0.12))
+                            }
+                            .matchedGeometryEffect(id:"rail",in:selectionRail)
                         } else {
-                            Capsule().fill(accent.opacity(0.12))
+                            Capsule().fill(accent.opacity(0.14))
                                 .matchedGeometryEffect(id:"rail",in:selectionRail)
                         }
                     }

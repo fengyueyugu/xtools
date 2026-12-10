@@ -21,14 +21,14 @@ struct PermissionPanel: View {
             VStack(alignment: .leading, spacing: 7) {
                 Text("当前运行副本").font(.headline)
                 Text(model.identity.path).textSelection(.enabled)
-                Text(model.identity.signer).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(model.identity.signer).workbenchSecondaryText().textSelection(.enabled)
                 if !model.identity.certificateFingerprint.isEmpty {
                     Text("证书 SHA-256 前缀  " + model.identity.certificateFingerprint)
-                        .font(.system(.caption,design:.monospaced)).foregroundStyle(.secondary)
+                        .font(.system(.caption,design:.monospaced)).workbenchSecondaryText()
                 }
                 if !model.identity.shortHash.isEmpty {
                     Text("v" + model.version + "  ·  构建 " + model.identity.shortHash)
-                        .font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
+                        .font(.system(.caption, design: .monospaced)).workbenchSecondaryText()
                 }
             }.padding(13).frame(maxWidth: .infinity, alignment: .leading).modifier(WorkbenchSurface(radius: 14))
             HStack {
@@ -46,7 +46,7 @@ struct PermissionPanel: View {
                 .foregroundStyle(allowed ? Color.teal : .secondary)
             VStack(alignment: .leading, spacing: 4) {
                 Text(title + (allowed ? " · 已授权" : " · 待授权")).font(.headline)
-                Text(detail).font(.caption).foregroundStyle(.secondary)
+                Text(detail).font(.caption).workbenchSecondaryText()
             }
             Spacer()
             Button(allowed || alreadyAsked ? "系统设置" : "申请" + title, action: allowed || alreadyAsked ? settings : request)

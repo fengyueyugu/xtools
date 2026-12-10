@@ -31,25 +31,31 @@ struct WorkbenchHome: View {
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     Label("截图与标注", systemImage: "viewfinder").font(.system(size: 22, weight: .semibold))
+                        .shadow(color: .black.opacity(0.32), radius: 2, y: 1)
                     Text("框选后画箭头或线框，直接复制到剪贴板。")
-                        .font(.callout).foregroundStyle(.white.opacity(0.88)).fixedSize(horizontal:false,vertical:true)
+                        .font(.callout).foregroundStyle(.white.opacity(0.95)).fixedSize(horizontal:false,vertical:true)
+                        .shadow(color: .black.opacity(0.28), radius: 1.5, y: 1)
                     Button(action:model.screenshots.captureArea) {
                         Label("开始框选",systemImage:"plus.viewfinder")
                             .font(.callout.weight(.semibold))
-                    }.workbenchGlassButton(prominent: true).tint(.white).foregroundStyle(.black).padding(.top, 6)
+                            .foregroundStyle(Color.black.opacity(0.92))
+                    }.workbenchGlassButton(prominent: true).tint(.white).padding(.top, 6)
                 }
                 .foregroundStyle(.white).padding(18).frame(width: 260, alignment:.leading)
                 .background {
                     if opaque { RoundedRectangle(cornerRadius:14).fill(Color(white:0.14)) }
                     else if #available(macOS 26.0, *) {
-                        RoundedRectangle(cornerRadius:14).fill(.black.opacity(0.34))
-                            .glassEffect(.clear.tint(.black.opacity(0.12)), in: RoundedRectangle(cornerRadius:14))
+                        ZStack {
+                            RoundedRectangle(cornerRadius:14).fill(.clear)
+                                .glassEffect(.clear.tint(.black.opacity(0.24)), in: RoundedRectangle(cornerRadius:14))
+                            RoundedRectangle(cornerRadius:14).fill(.black.opacity(0.52))
+                        }
                     } else {
                         RoundedRectangle(cornerRadius:14).fill(.ultraThinMaterial).environment(\.colorScheme,.dark)
-                        RoundedRectangle(cornerRadius:14).fill(.black.opacity(0.22))
+                        RoundedRectangle(cornerRadius:14).fill(.black.opacity(0.38))
                     }
                 }
-                .overlay { RoundedRectangle(cornerRadius:14).strokeBorder(.white.opacity(0.24)) }
+                .overlay { RoundedRectangle(cornerRadius:14).strokeBorder(.white.opacity(0.28)) }
                 .padding(17)
             }.frame(height: 185).clipShape(RoundedRectangle(cornerRadius:19))
             HStack(alignment:.top,spacing:12) {
@@ -64,7 +70,7 @@ struct WorkbenchHome: View {
                 }.padding(16).frame(maxWidth:.infinity,minHeight:120,alignment:.topLeading).modifier(WorkbenchSurface())
                 VStack(alignment:.leading,spacing:12) {
                     Label("触控板手势",systemImage:"hand.tap").font(.headline)
-                    Text("\(rules.bindings.filter(\.enabled).count) 条已启用规则").font(.callout).foregroundStyle(.secondary)
+                    Text("\(rules.bindings.filter(\.enabled).count) 条已启用规则").font(.callout).workbenchSecondaryText()
                     HStack { Button("测试手势", action:model.showTest); Button("编辑规则") { model.page = .gestures } }
                         .controlSize(.small).workbenchGlassButton()
                 }.padding(16).frame(maxWidth:.infinity,minHeight:120,alignment:.topLeading).modifier(WorkbenchSurface())
@@ -75,8 +81,8 @@ struct WorkbenchHome: View {
                         Image(systemName:"menubar.rectangle").frame(width:22)
                         Text("菜单栏图标").font(.body.weight(.medium))
                         Spacer()
-                        Text("展开").font(.caption).foregroundStyle(.secondary)
-                        Image(systemName:"chevron.right").font(.caption2).foregroundStyle(.tertiary)
+                        Text("展开").font(.caption).workbenchSecondaryText()
+                        Image(systemName:"chevron.right").font(.caption2).workbenchTertiaryText()
                     }.padding(.horizontal,16).padding(.vertical,10).contentShape(Rectangle())
                 }.buttonStyle(WorkbenchPress()).accessibilityLabel("展开菜单栏图标")
                 Divider().padding(.leading,50)
@@ -87,8 +93,8 @@ struct WorkbenchHome: View {
                             Text(item.title).font(.body.weight(.medium))
                             Spacer()
                             Text(item == .fans ? "查看转速" : model.status(for:item))
-                                .font(.caption).foregroundStyle(.secondary)
-                            Image(systemName:"chevron.right").font(.caption2).foregroundStyle(.tertiary)
+                                .font(.caption).workbenchSecondaryText()
+                            Image(systemName:"chevron.right").font(.caption2).workbenchTertiaryText()
                         }.padding(.horizontal,16).padding(.vertical,10).contentShape(Rectangle())
                     }.buttonStyle(WorkbenchPress())
                     if item != .fans { Divider().padding(.leading,50) }

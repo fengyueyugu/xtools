@@ -34,11 +34,11 @@ struct MenuBarSettingsView: View {
                     if selected { Image(systemName: "checkmark.circle.fill").foregroundStyle(WorkbenchColors.accent(for: scheme)) }
                 }.accessibilityHidden(true)
                 Text(display.name).font(.callout.weight(.semibold)).lineLimit(1)
-                Text(display.sizeLabel).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                Text(display.sizeLabel).font(.caption.monospacedDigit()).workbenchSecondaryText()
                 if let area = display.rightOfNotch {
-                    Text("刘海右侧 \(Int(area.width.rounded())) 点").font(.caption).foregroundStyle(.secondary)
+                    Text("刘海右侧 \(Int(area.width.rounded())) 点").font(.caption).workbenchSecondaryText()
                 } else {
-                    Text(preferences.settings(for: display.id).scope.title).font(.caption).foregroundStyle(.secondary)
+                    Text(preferences.settings(for: display.id).scope.title).font(.caption).workbenchSecondaryText()
                 }
             }
             .padding(12).frame(maxWidth: .infinity, alignment: .leading)
@@ -68,7 +68,7 @@ struct MenuBarSettingsView: View {
                 }
                 .pickerStyle(.segmented)
             Text("仅当前不可见会显示这块屏幕上被遮挡或挤出的图标。全部图标包括系统可读取的项目。")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).workbenchSecondaryText()
             if #available(macOS 27.0, *) {
                 Divider()
                 let title = "用 XTools 接管系统双箭头"
@@ -85,10 +85,10 @@ struct MenuBarSettingsView: View {
                         .toggleStyle(.switch).labelsHidden().accessibilityLabel(title)
                 }
                 Text("单击打开或收起 XTools 面板。按住 ⌥ 点击可使用 macOS 展开。")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).workbenchSecondaryText()
                 if trusted && preferences.settings(for: display.id).replacesSystemOverflow && !preferences.systemOverflowInputActive {
                     Text("当前双箭头使用 macOS 展开。可用「在此屏幕预览」打开 XTools 面板。")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).workbenchSecondaryText()
                 }
             }
             if !trusted {
