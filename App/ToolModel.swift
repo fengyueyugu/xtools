@@ -5,12 +5,13 @@ import FinderSync
 import ServiceManagement
 
 enum ToolPage: String, CaseIterable, Identifiable {
-    case overview, menuBar, gestures, shortcuts, finder, selection, screenshots, fans
+    case overview, windowGather, menuBar, gestures, shortcuts, finder, selection, screenshots, fans
     var id: Self { self }
 
     var title: String {
         switch self {
         case .overview: "工具概览"
+        case .windowGather: "窗口汇聚"
         case .menuBar: "菜单栏设置"
         case .shortcuts: "快捷键查询"
         case .screenshots: "截图设置"
@@ -24,6 +25,7 @@ enum ToolPage: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .overview: "square.grid.2x2"
+        case .windowGather: "macwindow.on.rectangle"
         case .menuBar: "menubar.rectangle"
         case .shortcuts: "keyboard"
         case .screenshots: "viewfinder"
@@ -44,6 +46,7 @@ enum ToolPage: String, CaseIterable, Identifiable {
     @Published var querySeed: ShortcutChord?
     let screenshots = ScreenshotTool()
     let menuBarPreferences = MenuBarPreferences()
+    let windowGather = WindowGatherController()
     var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.1" }
 
     func query(_ seed: ShortcutChord?) {
@@ -136,6 +139,8 @@ enum ToolPage: String, CaseIterable, Identifiable {
     func status(for tool: ToolPage) -> String {
         switch tool {
         case .overview, .menuBar, .shortcuts, .screenshots, .fans: return ""
+        case .windowGather:
+            return windowGather.isActive ? "已汇聚 \(windowGather.gatheredApps.count) 个应用" : "单屏窗口调度"
         case .finder: return finderEnabled ? "已启用扩展" : "Finder 服务可用"
         case .selection:
             return wantsSelection ? (trusted ? "已开启" : "等待授权") : "已关闭"
@@ -177,6 +182,7 @@ enum ToolPage: String, CaseIterable, Identifiable {
     }
 
     func stop() {
+        windowGather.stop()
         screenshots.cancel()
         gestureController.stop()
         selectionController.setEnabled(false)

@@ -86,7 +86,7 @@ struct WorkbenchHome: View {
                     }.padding(.horizontal,16).padding(.vertical,10).contentShape(Rectangle())
                 }.buttonStyle(WorkbenchPress()).accessibilityLabel("展开菜单栏图标")
                 Divider().padding(.leading,50)
-                ForEach([ToolPage.finder,.selection,.fans]) { item in
+                ForEach([ToolPage.windowGather, .finder, .selection, .fans]) { item in
                     Button { model.page = item } label: {
                         HStack(spacing:12) {
                             Image(systemName:item.icon).frame(width:22)

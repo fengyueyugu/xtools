@@ -9,6 +9,7 @@ import SwiftUI
     private var window: NSWindow?
     private var launched = false
     private var activationObserver: NSObjectProtocol?
+    private var activeStatusMenuScreen: NSScreen?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installApplicationMenu()
@@ -27,9 +28,18 @@ import SwiftUI
         model.toggleMenuBar = { [weak self] in self?.toggleMenuBar() }
         model.previewMenuBar = { [weak self] in self?.menuBarExpansion.preview($0) }
         model.menuBarPreferences.onChange = { [weak self] in self?.menuBarExpansion.preferencesChanged() }
-        menuBarExpansion.openWorkbench = { [weak self] in self?.showPanel() }
-        menuBarExpansion.openSettings = { [weak self] in self?.openMenuBarSettings(displayID: $0) }
+        menuBarExpansion.openWorkbench = { [weak self] display in
+            self?.presentPanel(on: self?.screen(for: display))
+        }
+        menuBarExpansion.openSettings = { [weak self] display in
+            self?.openMenuBarSettings(display: display)
+        }
         menuBarExpansion.requestAccessibility = { [weak self] in self?.model.requestAccessibility() }
+        model.windowGather.onOpenWorkbench = { [weak self] display in
+            guard let self else { return }
+            self.model.page = .windowGather
+            self.presentPanel(on: self.screen(for: display))
+        }
         model.showGestureBindings = { [weak self] in self?.showPanel() }
         model.screenshots.onNeedsAttention = { [weak self] in
             guard let self else { return }
@@ -95,7 +105,8 @@ import SwiftUI
             item.target = self
             return item
         }
-        _ = add("打开 XTools 工具面板", #selector(showPanel))
+        _ = add("打开 XTools 工具面板", #selector(showPanelFromMenu))
+        _ = add("窗口汇聚…", #selector(showWindowGather))
         _ = add("展开菜单栏图标", #selector(toggleMenuBar))
         _ = add("菜单栏设置…", #selector(showMenuBarSettings))
         menu.addItem(.separator())
@@ -120,7 +131,29 @@ import SwiftUI
         _ = add("退出 XTools", #selector(quit), "q")
     }
 
+    private func screenAtPoint(_ point: CGPoint) -> NSScreen? {
+        NSScreen.screens.first { $0.frame.insetBy(dx: -1, dy: -1).contains(point) }
+    }
+
+    private func screen(for display: MenuBarDisplay?) -> NSScreen? {
+        guard let display else { return nil }
+        return NSScreen.screens.first { MenuBarDisplay(screen: $0)?.id == display.id }
+    }
+
+    private func currentInteractionScreen() -> NSScreen? {
+        activeStatusMenuScreen ?? screenAtPoint(NSEvent.mouseLocation) ?? NSScreen.main ?? NSScreen.screens.first
+    }
+
     @objc private func showPanel() {
+        presentPanel(on: currentInteractionScreen())
+    }
+
+    @objc private func showPanelFromMenu() {
+        presentPanel(on: currentInteractionScreen())
+    }
+
+    private func presentPanel(on targetScreen: NSScreen?) {
+        let resolvedScreen = targetScreen ?? currentInteractionScreen()
         if window == nil {
             let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1048, height: 710),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
@@ -130,11 +163,20 @@ import SwiftUI
             panel.isReleasedWhenClosed = false
             panel.contentView = NSHostingView(rootView: ControlCenter(model: model))
             panel.contentMinSize = NSSize(width: 808, height: 568)
-            panel.center()
-            panel.setFrameAutosaveName("XToolsControlCenter")
             panel.delegate = self
             window = panel
         }
+        if let panel = window, let screen = resolvedScreen {
+            let visible = screen.visibleFrame
+            let targetSize = CGSize(
+                width: min(max(panel.frame.width, panel.contentMinSize.width), visible.width),
+                height: min(max(panel.frame.height, panel.contentMinSize.height), visible.height)
+            )
+            let origin = WindowGatherGeometry.centeredWindowOrigin(windowSize: targetSize, visibleFrame: visible)
+            panel.setFrame(NSRect(origin: origin, size: targetSize), display: true)
+            model.windowGather.updateTargetScreen(screen)
+        }
+        activeStatusMenuScreen = nil
         model.refresh()
         NSApp.activate()
         if window?.isMiniaturized == true { window?.deminiaturize(nil) }
@@ -176,6 +218,15 @@ import SwiftUI
 
     func windowDidBecomeKey(_ notification: Notification) {
         model.refresh()
+        if let screen = window?.screen {
+            model.windowGather.updateTargetScreen(screen)
+        }
+    }
+
+    func windowDidChangeScreen(_ notification: Notification) {
+        if let screen = window?.screen {
+            model.windowGather.updateTargetScreen(screen)
+        }
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -195,27 +246,39 @@ import SwiftUI
     func applicationDidChangeScreenParameters(_ notification: Notification) {
         menuBarExpansion.close()
         model.menuBarPreferences.refreshDisplays()
+        model.windowGather.refreshDiscovery()
+        if model.windowGather.isActive {
+            model.windowGather.layoutSwitcherWindow()
+        }
     }
 
     @objc private func statusItemClicked(_ button: NSStatusBarButton) {
         let event = NSApp.currentEvent
+        let clickPoint = NSEvent.mouseLocation
+        activeStatusMenuScreen = screenAtPoint(clickPoint) ?? button.window?.screen
         if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
             menuBarExpansion.close()
-            statusMenu?.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+            statusMenu?.popUp(positioning: nil, at: clickPoint, in: nil)
         } else {
+            activeStatusMenuScreen = nil
             menuBarExpansion.toggle(statusButton: button, event: event)
         }
     }
 
-    @objc private func toggleMenuBar() { menuBarExpansion.toggle(on: window?.screen) }
+    @objc private func toggleMenuBar() { menuBarExpansion.toggle(on: currentInteractionScreen()) }
+    @objc private func showWindowGather() {
+        model.page = .windowGather
+        presentPanel(on: currentInteractionScreen())
+    }
     @objc private func showMenuBarSettings() {
-        openMenuBarSettings(displayID: window?.screen.flatMap(MenuBarDisplay.init(screen:))?.id)
+        let screen = currentInteractionScreen()
+        openMenuBarSettings(display: screen.flatMap(MenuBarDisplay.init(screen:)), explicitScreen: screen)
     }
 
-    private func openMenuBarSettings(displayID: String?) {
-        if let displayID { model.menuBarPreferences.selectedDisplay = displayID }
+    private func openMenuBarSettings(display: MenuBarDisplay?, explicitScreen: NSScreen? = nil) {
+        if let display { model.menuBarPreferences.selectedDisplay = display.id }
         model.page = .menuBar
-        showPanel()
+        presentPanel(on: explicitScreen ?? screen(for: display) ?? currentInteractionScreen())
     }
     @objc private func toggleGestures() { model.enable(.gestures, !model.wantsGestures) }
     @objc private func toggleSelection() { model.enable(.selection, !model.wantsSelection) }

@@ -40,8 +40,8 @@ struct MenuBarExpansionLayout {
     private var generation = 0
     private var localMonitor: Any?
     private var globalMonitor: Any?
-    var openWorkbench: (() -> Void)?
-    var openSettings: ((String?) -> Void)?
+    var openWorkbench: ((MenuBarDisplay?) -> Void)?
+    var openSettings: ((MenuBarDisplay?) -> Void)?
     var requestAccessibility: (() -> Void)?
 
     init(preferences: MenuBarPreferences) {
@@ -188,17 +188,19 @@ struct MenuBarExpansionLayout {
             },
             settings: { [weak self] in
                 guard let self else { return }
-                let displayID = self.placement?.display.id
+                let display = self.placement?.display
                 self.close()
-                self.openSettings?(displayID)
+                self.openSettings?(display)
             },
             requestAccess: { [weak self] in
                 self?.close()
                 self?.requestAccessibility?()
             },
             workbench: { [weak self] in
-                self?.close()
-                self?.openWorkbench?()
+                guard let self else { return }
+                let display = self.placement?.display
+                self.close()
+                self.openWorkbench?(display)
             }))
         return window
     }

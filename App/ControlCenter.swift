@@ -5,6 +5,7 @@ private extension ToolPage {
     var summary: String {
         switch self {
         case .overview: ""
+        case .windowGather: "将多屏应用平铺到当前显示器的指定窗口区域，并在顶部悬浮切换。"
         case .menuBar: "为每块显示器选择图标范围与双箭头联动。"
         case .gestures: "编辑触控板手势、适用应用和快捷键。"
         case .shortcuts: "默认查看运行中的程序，系统快捷键单独列出。"
@@ -24,7 +25,7 @@ struct ControlCenter: View {
     @Namespace private var selectionRail
 
     private let groups: [(String, [ToolPage])] = [
-        ("输入与交互", [.menuBar, .gestures, .shortcuts, .selection]),
+        ("输入与交互", [.windowGather, .menuBar, .gestures, .shortcuts, .selection]),
         ("文件与图像", [.finder, .screenshots]),
         ("设备", [.fans])
     ]
@@ -162,6 +163,8 @@ struct ControlCenter: View {
         switch model.page {
         case .overview:
             WorkbenchHome(model:model)
+        case .windowGather:
+            WindowGatherView(controller: model.windowGather, trusted: model.trusted, authorize: model.requestAccessibility)
         case .menuBar:
             MenuBarSettingsView(preferences: model.menuBarPreferences, trusted: model.trusted,
                                 authorize: model.requestAccessibility, preview: { model.previewMenuBar?($0) })
