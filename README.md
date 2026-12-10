@@ -43,9 +43,11 @@ XTools 是一个原生 macOS 工具箱。菜单栏提供快捷入口，Dock 和 
 ./Scripts/install.sh
 ```
 
-安装位置为 `~/Applications/XTools.app`。本机已配置 XTools 专用签名，后续构建自动复用同一身份。私钥在用户专用钥匙串，解锁凭据在用户默认钥匙串。另一台 Mac 可用 `python3 Scripts/local-signing.py setup` 建立该机器的自用身份；有个人开发证书时可通过 `CODE_SIGN_IDENTITY` 显式指定。本地签名用于自用，分发需另行签名及公证。
+构建产物是 `build/XTools.zip`。安装器解包校验后覆盖 `~/Applications/XTools.app`，通常直接运行 `./build.sh && ./Scripts/install.sh` 即可。需要安装已有的包时，使用 `./Scripts/install.sh --from <XTools.zip 或 XTools.app 的路径>`。
 
-安装器会验证旧包备份的实际可还原签名，并检查新包是否符合旧版指定签名要求。安装脚本不修改系统授权记录。从 ad hoc 迁移至证书身份时，需要由用户向 macOS 确认新身份。使用 `Scripts/access-status.sh` 在应用自己的进程中读取两项授权；`Scripts/verify-permission-upgrades.py A.app B.app C.app` 在专用测试路径顺序安装三份真实构建，复核证书、哈希、版本及两项系统授权。
+本机开发自动复用已配置的 XTools 专用签名。在另一台 Mac 上可运行一次 `python3 Scripts/local-signing.py setup` 创建自用身份。私钥由用户专用钥匙串保存，有开发证书时可通过 `CODE_SIGN_IDENTITY` 显式指定。安装器检查新包是否满足旧版的指定签名要求，并验证旧版的回滚备份。沿用同一签名身份原地升级时可以保留已授予的辅助功能和屏幕录制权限。从 ad hoc 或本机自用证书迁移至另一签名身份时，首次运行可能需要重新授权。
+
+对外分发的版本使用同一 Apple Developer Team 的 Developer ID Application 身份和同一 Bundle ID，并按 Apple 要求启用 Hardened Runtime、加安全时间戳和完成公证。发布前用上一版和候选版核对指定签名要求，再验证两项系统授权能否继承。可运行 `Scripts/access-status.sh` 查询当前安装版，或用 `Scripts/verify-permission-upgrades.py A B C` 在隔离路径验证三份不同的 ZIP 或应用包。
 
 
 ## 版本

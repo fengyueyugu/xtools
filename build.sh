@@ -28,9 +28,15 @@ xcrun swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos14.0" \
     -o "$app/Contents/MacOS/XTools"
 bash Scripts/sign-code.sh "$app"
 codesign --verify --deep --strict "$app"
-if [[ -d build/XTools.app ]]; then mv build/XTools.app "$stage/old.app"; fi
-if ! mv "$app" build/XTools.app; then
-    if [[ -d "$stage/old.app" ]]; then mv "$stage/old.app" build/XTools.app; fi
-    exit 1
+archive="$PWD/build/XTools.zip"
+[[ ! -d "$archive" ]] || { echo "目录占用了构建产物路径 $archive" >&2; exit 1; }
+ditto -c -k --keepParent "$app" "$stage/XTools.zip"
+mv -f "$stage/XTools.zip" "$archive"
+
+# Retire the unpacked build product used before builds were archived.
+legacy="$PWD/build/XTools.app"
+if [[ -d "$legacy" && ! -L "$legacy" &&
+    "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$legacy/Contents/Info.plist" 2>/dev/null)" == local.xtools.app ]]; then
+    mv "$legacy" "$stage/previous.bundle"
 fi
-printf '已构建 %s/build/XTools.app\n' "$PWD"
+printf '已构建 %s\n' "$archive"

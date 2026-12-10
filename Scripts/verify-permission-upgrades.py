@@ -35,13 +35,18 @@ def verify(bundles):
         app = pathlib.Path(tmp)/"XTools.app"
         try:
             for i, source in enumerate(bundles):
-                version = plistlib.loads((source/"Contents/Info.plist").read_bytes())["CFBundleShortVersionString"]
-                expected_hash = stamp(source)
+                staged = pathlib.Path(tmp)/"incoming.app"
+                if source.is_dir():
+                    run("/usr/bin/ditto",source,staged)
+                else:
+                    with tempfile.TemporaryDirectory(prefix=".incoming-", dir=tmp) as incoming:
+                        run("/usr/bin/ditto","-x","-k",source,incoming)
+                        (pathlib.Path(incoming)/"XTools.app").rename(staged)
+                version = plistlib.loads((staged/"Contents/Info.plist").read_bytes())["CFBundleShortVersionString"]
+                expected_hash = stamp(staged)
                 if expected_hash in builds: raise SystemExit("验收必须使用不同代码哈希的构建。")
                 builds.add(expected_hash)
-                run("python3",ROOT/"Scripts/signing-continuity.py",installed,source)
-                staged = pathlib.Path(tmp)/"incoming.app"
-                run("/usr/bin/ditto",source,staged)
+                run("python3",ROOT/"Scripts/signing-continuity.py",installed,staged)
                 if app.exists():
                     run("python3",ROOT/"Scripts/signing-continuity.py",app,staged)
                     run("bash",ROOT/"Scripts/backup-update.sh",app,staged,pathlib.Path(tmp)/"rollback")
@@ -60,5 +65,5 @@ def verify(bundles):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 4: raise SystemExit("Usage: verify-permission-upgrades.py A.app B.app C.app")
+    if len(sys.argv) != 4: raise SystemExit("Usage: verify-permission-upgrades.py A B C (.zip or .app)")
     verify([pathlib.Path(p).resolve() for p in sys.argv[1:]])
