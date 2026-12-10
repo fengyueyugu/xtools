@@ -51,9 +51,6 @@ struct SpaceCreationResult {
         }
 
         let bounds = targetDisplay.bounds
-        // Top-center y = minY + 12 is inside the collapsed Spaces strip while staying far away from Hot Corners.
-        let expandStripPoint = CGPoint(x: bounds.midX, y: bounds.minY + 12)
-        let safeCenter = CGPoint(x: bounds.midX, y: bounds.midY)
 
         // Open Mission Control cleanly without touching any screen corner (avoids triggering Hot Corners).
         let config = NSWorkspace.OpenConfiguration()
@@ -64,30 +61,19 @@ struct SpaceCreationResult {
             postKeyCombo(keyCode: 126, flags: .maskControl)
         }
 
-        try? await Task.sleep(nanoseconds: 450_000_000)
-
-        // Move pointer into the top-CENTER collapsed Spaces bar to expand it on targetDisplay.
-        CGWarpMouseCursorPosition(expandStripPoint)
-        postMouseMove(to: expandStripPoint)
-        try? await Task.sleep(nanoseconds: 280_000_000)
-
-        var snapshot = inspectMissionControlSpaces(hosts: missionControlHosts, displayBounds: bounds)
-
-        if snapshot.addButton == nil {
-            // Retry once with pointer nudged gently rightward along the top strip (still far from right corner).
-            let retryPoint = CGPoint(x: bounds.midX + min(180, bounds.width * 0.2), y: bounds.minY + 16)
-            CGWarpMouseCursorPosition(retryPoint)
-            postMouseMove(to: retryPoint)
-            try? await Task.sleep(nanoseconds: 300_000_000)
+        // Poll up to ~1s for WindowManager's mc.display -> mc.spaces -> mc.spaces.add tree to populate.
+        var snapshot = MissionControlSpacesSnapshot(spaceButtons: [], selectedIndex: nil, addButton: nil)
+        for _ in 0..<8 {
+            try? await Task.sleep(nanoseconds: 140_000_000)
             snapshot = inspectMissionControlSpaces(hosts: missionControlHosts, displayBounds: bounds)
+            if snapshot.addButton != nil {
+                break
+            }
         }
 
-        let addButton = snapshot.addButton ?? probeAddDesktopButtonByPosition(displayBounds: bounds)
-
-        guard let addButton else {
+        guard let addButton = snapshot.addButton else {
             postKeyCombo(keyCode: 53, flags: []) // Exit Mission Control cleanly
-            CGWarpMouseCursorPosition(safeCenter)
-            try? await Task.sleep(nanoseconds: 280_000_000)
+            try? await Task.sleep(nanoseconds: 250_000_000)
             return SpaceCreationResult(
                 created: false,
                 stepsFromPreviousSpace: 0,
@@ -98,45 +84,37 @@ struct SpaceCreationResult {
         let beforeCount = snapshot.spaceButtons.count
         let previousIndex = snapshot.selectedIndex ?? max(0, beforeCount - 1)
 
-        // Trigger '+' strictly via AXPress (only click verified frame if AXPress fails).
+        // Trigger mc.spaces.add strictly via AXPress (zero mouse warping, zero corner clicks).
         let pressStatus = AXUIElementPerformAction(addButton, kAXPressAction as CFString)
-        if pressStatus != .success, let rect = WindowGatherAX.frame(of: addButton),
-           rect.midX < bounds.maxX - 6, rect.midY > bounds.minY + 4 {
-            postClick(at: CGPoint(x: rect.midX, y: rect.midY))
-        }
 
-        // Wait until the new Space appears in the Spaces bar.
+        // Wait until the new Space appears in mc.spaces.list.
         var afterSnapshot = snapshot
-        for _ in 0..<10 {
-            try? await Task.sleep(nanoseconds: 140_000_000)
+        for _ in 0..<12 {
+            try? await Task.sleep(nanoseconds: 130_000_000)
             afterSnapshot = inspectMissionControlSpaces(hosts: missionControlHosts, displayBounds: bounds)
             if afterSnapshot.spaceButtons.count > beforeCount {
                 break
             }
         }
 
-        let created = afterSnapshot.spaceButtons.count > beforeCount || pressStatus == .success
+        let created = afterSnapshot.spaceButtons.count > beforeCount
         let newCount = afterSnapshot.spaceButtons.count
         let targetSpaceIndex = max(0, newCount - 1)
         let stepsFromPrevious = max(1, targetSpaceIndex - previousIndex)
 
         // Switch directly to the newly created rightmost blank Space (also exits Mission Control).
-        if let newestSpace = afterSnapshot.spaceButtons.last {
-            let switchStatus = AXUIElementPerformAction(newestSpace, kAXPressAction as CFString)
-            if switchStatus != .success, let rect = WindowGatherAX.frame(of: newestSpace) {
-                postClick(at: CGPoint(x: rect.midX, y: rect.midY))
-            }
+        if created, let newestSpace = afterSnapshot.spaceButtons.last {
+            _ = AXUIElementPerformAction(newestSpace, kAXPressAction as CFString)
         } else {
             postKeyCombo(keyCode: 53, flags: [])
         }
 
-        CGWarpMouseCursorPosition(safeCenter)
-        try? await Task.sleep(nanoseconds: 520_000_000)
+        try? await Task.sleep(nanoseconds: 550_000_000)
 
         return SpaceCreationResult(
             created: created,
             stepsFromPreviousSpace: stepsFromPrevious,
-            message: created ? nil : "未能确认新桌面创建成功，已在当前桌面为您完成汇聚并开启顶部悬浮切换条。"
+            message: created ? nil : (pressStatus == .success ? "新桌面未在预期时间内出现，已在当前桌面为您完成汇聚。" : "无法触发新建桌面动作，已在当前桌面为您完成汇聚。")
         )
     }
 
@@ -229,25 +207,6 @@ struct SpaceCreationResult {
         return pids.map { AXUIElementCreateApplication($0) }
     }
 
-    private static func probeAddDesktopButtonByPosition(displayBounds: CGRect) -> AXUIElement? {
-        let systemWide = AXUIElementCreateSystemWide()
-        let xOffsets: [CGFloat] = [28, 44, 64, 88]
-        let yOffsets: [CGFloat] = [28, 48, 68, 92]
-        for yOff in yOffsets {
-            for xOff in xOffsets {
-                let x = Float(displayBounds.maxX - xOff)
-                let y = Float(displayBounds.minY + yOff)
-                var hit: AXUIElement?
-                guard AXUIElementCopyElementAtPosition(systemWide, x, y, &hit) == .success,
-                      let element = hit else { continue }
-                if isAddDesktopElement(element) {
-                    return element
-                }
-            }
-        }
-        return nil
-    }
-
     private static func isAddDesktopElement(_ element: AXUIElement) -> Bool {
         let identifier = (stringAttr(element, "AXIdentifier") + " " + stringAttr(element, kAXSubroleAttribute as String)).lowercased()
         let description = stringAttr(element, kAXDescriptionAttribute as String).lowercased()
@@ -261,104 +220,81 @@ struct SpaceCreationResult {
     }
 
     private static func inspectMissionControlSpaces(hosts: [AXUIElement], displayBounds: CGRect) -> MissionControlSpacesSnapshot {
-        var allButtons: [(element: AXUIElement, frame: CGRect, identifier: String, description: String, title: String, selected: Bool)] = []
+        // Primary path (macOS 15–27 WindowManager): match mc.display by exact display bounds, then read mc.spaces directly.
         for host in hosts {
-            collectTopStripButtons(element: host, displayBounds: displayBounds, depth: 0, into: &allButtons)
-        }
-
-        var addButton: AXUIElement?
-        var spaceButtons: [(element: AXUIElement, frame: CGRect, selected: Bool)] = []
-
-        for item in allButtons {
-            let lowerID = item.identifier.lowercased()
-            let lowerDesc = item.description.lowercased()
-            let lowerTitle = item.title.lowercased()
-
-            let isAdd = lowerID.contains("add")
-                || lowerDesc.contains("add desktop")
-                || lowerDesc.contains("添加桌面")
-                || lowerDesc.contains("新建桌面")
-                || lowerTitle == "+"
-                || lowerDesc == "+"
-            if isAdd {
-                addButton = item.element
-                continue
-            }
-
-            let isSpace = lowerID.contains("space")
-                || lowerDesc.contains("desktop")
-                || lowerDesc.contains("桌面")
-                || lowerTitle.contains("desktop")
-                || lowerTitle.contains("桌面")
-            if isSpace {
-                spaceButtons.append((item.element, item.frame, item.selected))
+            if let displayGroup = findMissionControlDisplayGroup(in: host, matching: displayBounds),
+               let spacesGroup = firstChild(of: displayGroup, identifier: "mc.spaces") {
+                let addButton = firstChild(of: spacesGroup, identifier: "mc.spaces.add")
+                    ?? children(of: spacesGroup).first(where: isAddDesktopElement)
+                let listGroup = firstChild(of: spacesGroup, identifier: "mc.spaces.list")
+                let rawButtons = listGroup.map(children(of:)) ?? []
+                let spaceButtons = rawButtons.filter {
+                    stringAttr($0, kAXRoleAttribute as String) == (kAXButtonRole as String)
+                }
+                let selectedIndex = spaceButtons.firstIndex { element in
+                    var selectedRaw: CFTypeRef?
+                    return AXUIElementCopyAttributeValue(element, kAXSelectedAttribute as CFString, &selectedRaw) == .success
+                        && ((selectedRaw as? Bool) == true)
+                }
+                if addButton != nil || !spaceButtons.isEmpty {
+                    return MissionControlSpacesSnapshot(
+                        spaceButtons: spaceButtons,
+                        selectedIndex: selectedIndex,
+                        addButton: addButton
+                    )
+                }
             }
         }
-
-        spaceButtons.sort { $0.frame.minX < $1.frame.minX }
-
-        // Fallback: if "+" wasn't matched by localized label, look for a compact button to the right of the spaces strip.
-        if addButton == nil, let rightmostSpace = spaceButtons.last {
-            addButton = allButtons.first { candidate in
-                candidate.frame.minX >= rightmostSpace.frame.maxX - 8
-                    && candidate.frame.width <= 90
-                    && candidate.frame.height <= 90
-            }?.element
-        }
-
-        let selectedIndex = spaceButtons.firstIndex(where: \.selected)
-        return MissionControlSpacesSnapshot(
-            spaceButtons: spaceButtons.map(\.element),
-            selectedIndex: selectedIndex,
-            addButton: addButton
-        )
+        return MissionControlSpacesSnapshot(spaceButtons: [], selectedIndex: nil, addButton: nil)
     }
 
-    private static func collectTopStripButtons(
-        element: AXUIElement,
-        displayBounds: CGRect,
-        depth: Int,
-        into results: inout [(element: AXUIElement, frame: CGRect, identifier: String, description: String, title: String, selected: Bool)]
-    ) {
-        if depth > 14 { return }
-        var roleRaw: CFTypeRef?
-        let role = (AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &roleRaw) == .success)
-            ? (roleRaw as? String ?? "")
-            : ""
-        let subrole = stringAttr(element, kAXSubroleAttribute as String)
-
-        if (role == kAXButtonRole as String || subrole.lowercased().contains("adddesktop")),
-           let frame = WindowGatherAX.frame(of: element) {
-            let center = CGPoint(x: frame.midX, y: frame.midY)
-            // Mission Control's Spaces bar sits within the top ~240pt of the target display.
-            if center.x >= displayBounds.minX && center.x <= displayBounds.maxX
-                && center.y >= displayBounds.minY - 10 && center.y <= displayBounds.minY + 240 {
-                let identifier = stringAttr(element, "AXIdentifier") + " " + subrole
-                let description = stringAttr(element, kAXDescriptionAttribute as String)
-                let title = stringAttr(element, kAXTitleAttribute as String)
-                var selectedRaw: CFTypeRef?
-                let selected = (AXUIElementCopyAttributeValue(element, kAXSelectedAttribute as CFString, &selectedRaw) == .success)
-                    ? ((selectedRaw as? Bool) ?? false)
-                    : false
-                results.append((element, frame, identifier, description, title, selected))
-            }
+    private static func findMissionControlDisplayGroup(in root: AXUIElement, matching displayBounds: CGRect) -> AXUIElement? {
+        var displayGroups: [(element: AXUIElement, frame: CGRect)] = []
+        collectDisplayGroups(element: root, depth: 0, into: &displayGroups)
+        guard !displayGroups.isEmpty else { return nil }
+        // Exact / closest bounds match (handles multi-monitor layouts reliably).
+        if let exact = displayGroups.first(where: {
+            abs($0.frame.minX - displayBounds.minX) <= 4
+                && abs($0.frame.minY - displayBounds.minY) <= 4
+                && abs($0.frame.width - displayBounds.width) <= 4
+                && abs($0.frame.height - displayBounds.height) <= 4
+        }) {
+            return exact.element
         }
+        let targetCenter = CGPoint(x: displayBounds.midX, y: displayBounds.midY)
+        return displayGroups.min { a, b in
+            hypot(a.frame.midX - targetCenter.x, a.frame.midY - targetCenter.y)
+                < hypot(b.frame.midX - targetCenter.x, b.frame.midY - targetCenter.y)
+        }?.element
+    }
 
-        var childrenRaw: CFTypeRef?
-        if AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &childrenRaw) == .success,
-           let children = childrenRaw as? [AXUIElement], !children.isEmpty {
-            for child in children {
-                collectTopStripButtons(element: child, displayBounds: displayBounds, depth: depth + 1, into: &results)
-            }
+    private static func collectDisplayGroups(
+        element: AXUIElement,
+        depth: Int,
+        into results: inout [(element: AXUIElement, frame: CGRect)]
+    ) {
+        if depth > 4 { return }
+        if stringAttr(element, "AXIdentifier") == "mc.display",
+           let frame = WindowGatherAX.frame(of: element) {
+            results.append((element, frame))
             return
         }
-        var visibleRaw: CFTypeRef?
-        if AXUIElementCopyAttributeValue(element, kAXVisibleChildrenAttribute as CFString, &visibleRaw) == .success,
-           let visibleChildren = visibleRaw as? [AXUIElement] {
-            for child in visibleChildren {
-                collectTopStripButtons(element: child, displayBounds: displayBounds, depth: depth + 1, into: &results)
-            }
+        for child in children(of: element) {
+            collectDisplayGroups(element: child, depth: depth + 1, into: &results)
         }
+    }
+
+    private static func firstChild(of element: AXUIElement, identifier: String) -> AXUIElement? {
+        children(of: element).first { stringAttr($0, "AXIdentifier") == identifier }
+    }
+
+    private static func children(of element: AXUIElement) -> [AXUIElement] {
+        var raw: CFTypeRef?
+        if AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &raw) == .success,
+           let list = raw as? [AXUIElement] {
+            return list
+        }
+        return []
     }
 
     private static func stringAttr(_ element: AXUIElement, _ name: String) -> String {
@@ -370,23 +306,10 @@ struct SpaceCreationResult {
 
     // MARK: - CGEvent Helpers
 
-    private static func postMouseMove(to point: CGPoint) {
-        let source = CGEventSource(stateID: .combinedSessionState)
-        CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?
-            .post(tap: .cghidEventTap)
-    }
-
     private static func postMouseEvent(_ type: CGEventType, at point: CGPoint) {
         let source = CGEventSource(stateID: .combinedSessionState)
         CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?
             .post(tap: .cghidEventTap)
-    }
-
-    private static func postClick(at point: CGPoint) {
-        CGWarpMouseCursorPosition(point)
-        postMouseEvent(.leftMouseDown, at: point)
-        usleep(60_000)
-        postMouseEvent(.leftMouseUp, at: point)
     }
 
     private static func postKeyCombo(keyCode: CGKeyCode, flags: CGEventFlags) {
