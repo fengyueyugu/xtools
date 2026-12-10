@@ -3,7 +3,9 @@ import SwiftUI
 import ImageIO
 
 enum CaptureMode: String, CaseIterable {
-    case area = "选区", window = "窗口", display = "主屏幕"
+    case area = "选区", window = "窗口", display = "主屏幕", scroll = "长截图"
+
+    var usesSelection: Bool { self == .area || self == .scroll }
 }
 
 struct CaptureOptions {
@@ -17,7 +19,7 @@ struct CaptureOptions {
     func arguments(to output: URL) -> [String] {
         var args = ["-T", "0", "-t", format]
         switch mode {
-        case .area: args += ["-i", "-s"]
+        case .area, .scroll: args += ["-i", "-s"]
         case .window: args += ["-i", "-w"]; if !shadow { args.append("-o") }
         case .display: args.append("-m"); if cursor { args.append("-C") }
         }
@@ -27,19 +29,27 @@ struct CaptureOptions {
 }
 
 enum CaptureOutput {
+    static func copy(_ image: CGImage, to board: NSPasteboard) throws {
+        let png = try CaptureRaster.encode(image, format: "png")
+        let item = NSPasteboardItem()
+        guard item.setData(png, forType: .png) else { throw CocoaError(.fileWriteUnknown) }
+        // TIFF and PNG cover native rich-text editors, browsers and messaging clients.
+        if let tiff = NSBitmapImageRep(cgImage: image).tiffRepresentation {
+            item.setData(tiff, forType: .tiff)
+        }
+        board.clearContents()
+        guard board.writeObjects([item]) else { throw CocoaError(.fileWriteUnknown) }
+    }
+
     static func deliverEdited(_ image: CGImage, format: String, folder: URL, board: NSPasteboard?) throws -> URL? {
         if let board {
-            let png = try CaptureRaster.encode(image, format: "png")
-            let item = NSPasteboardItem()
-            guard item.setData(png, forType: .png) else { throw CocoaError(.fileWriteUnknown) }
-            // TIFF and PNG cover native rich-text editors, browsers and messaging clients.
-            if let tiff = NSBitmapImageRep(cgImage: image).tiffRepresentation {
-                item.setData(tiff, forType: .tiff)
-            }
-            board.clearContents()
-            guard board.writeObjects([item]) else { throw CocoaError(.fileWriteUnknown) }
+            try copy(image, to: board)
             return nil
         }
+        return try save(image, format: format, folder: folder)
+    }
+
+    static func save(_ image: CGImage, format: String, folder: URL) throws -> URL {
         let bytes = try CaptureRaster.encode(image, format: format)
         let fm = FileManager.default
         let staging = folder.appendingPathComponent(".xtools-capture-" + UUID().uuidString, isDirectory: true)
@@ -60,16 +70,27 @@ enum CaptureOutput {
         return folder.appendingPathComponent(String(name)).appendingPathExtension(ext)
     }
 
-    static func deliver(_ file: URL, folder: URL, board: NSPasteboard?) throws -> URL? {
-        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil), CGImageSourceGetCount(source) > 0 else {
+    static func deliver(_ file: URL, folder: URL, board: NSPasteboard?, decoded: CGImage? = nil) throws -> URL? {
+        let image = try decoded ?? readImage(file)
+        if let board { try copy(image, to: board); return nil }
+        return try saveCapturedFile(file, folder: folder)
+    }
+
+    static func readImage(_ file: URL) throws -> CGImage {
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = props[kCGImagePropertyPixelWidth] as? Int,
+              let height = props[kCGImagePropertyPixelHeight] as? Int else {
             throw CocoaError(.fileReadCorruptFile)
         }
-        if let board {
-            guard let image = NSImage(contentsOf: file), image.isValid else { throw CocoaError(.fileReadCorruptFile) }
-            board.clearContents()
-            guard board.writeObjects([image]) else { throw CocoaError(.fileWriteUnknown) }
-            return nil
+        guard width > 0, height > 0, width <= CaptureRaster.maxPixels / height else { throw AreaCaptureError.largeImage }
+        guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            throw CocoaError(.fileReadCorruptFile)
         }
+        return image
+    }
+
+    static func saveCapturedFile(_ file: URL, folder: URL) throws -> URL {
         let destination = outputURL(folder: folder, ext: file.pathExtension)
         try FileManager.default.moveItem(at: file, to: destination)
         return destination
@@ -79,7 +100,9 @@ enum CaptureOutput {
 @MainActor final class ScreenshotTool: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var status = ""
-    @Published private(set) var lastFile: URL?
+    @Published private(set) var recent: CaptureResult?
+    @Published private(set) var lastRegion: CaptureRegion?
+    @Published private(set) var pinnedCount = 0
     @Published private(set) var needsPermission = false
     @Published var mode: CaptureMode { didSet { prefs.set(mode.rawValue, forKey: "capture.mode") } }
     @Published var format: String { didSet { prefs.set(format, forKey: "capture.format") } }
@@ -89,6 +112,12 @@ enum CaptureOutput {
     @Published var shadow: Bool { didSet { prefs.set(shadow, forKey: "capture.shadow") } }
     @Published var cursor: Bool { didSet { prefs.set(cursor, forKey: "capture.cursor") } }
     @Published var directory: URL { didSet { prefs.set(directory.path, forKey: "capture.directory") } }
+    @Published var showsResultCard: Bool {
+        didSet {
+            prefs.set(showsResultCard, forKey: "capture.showResultCard")
+            if !showsResultCard { presentation.dismissCard() }
+        }
+    }
 
     @Published private(set) var hotKey: ShortcutChord?
     @Published private(set) var hotKeyError = ""
@@ -96,14 +125,30 @@ enum CaptureOutput {
     @Published private(set) var hotKeyIsActive = false
     private let hotKeyRegistration = CaptureHotKey()
     private let prefs: UserDefaults
+    private let pasteboard: () -> NSPasteboard
+    private let snapshot: (CGRect) async throws -> CGImage
     private var work: Task<Void, Never>?
     private var process: Process?
     private var areaEditor: AreaCaptureEditor?
+    private var scrolling: ScrollingCaptureSession?
     private var requestedScreenAccess = false
     var onNeedsAttention: (() -> Void)?
+    private lazy var presentation = CapturePresentation(
+        copy: { [weak self] in try self?.copy($0) },
+        save: { [weak self] in try self?.save($0) },
+        reveal: { [weak self] in try self?.reveal($0) },
+        background: { [weak self] in self?.editBackground(of: $0) },
+        pinnedChanged: { [weak self] in self?.pinnedCount = $0 },
+        reportError: { [weak self] in self?.status = $0 }
+    )
 
-    init(prefs: UserDefaults = .standard) {
+    init(prefs: UserDefaults = .standard, pasteboard: @escaping () -> NSPasteboard = { .general },
+         snapshot: @escaping (CGRect) async throws -> CGImage = {
+             try await CaptureRaster.capture($0, excludingApp: ProcessInfo.processInfo.processIdentifier)
+         }) {
         self.prefs = prefs
+        self.pasteboard = pasteboard
+        self.snapshot = snapshot
         mode = CaptureMode(rawValue: prefs.string(forKey: "capture.mode") ?? "") ?? .area
         let savedFormat = prefs.string(forKey: "capture.format") ?? "png"
         format = ["png", "jpg", "tiff"].contains(savedFormat) ? savedFormat : "png"
@@ -114,12 +159,14 @@ enum CaptureOutput {
         cursor = prefs.bool(forKey: "capture.cursor")
         directory = prefs.string(forKey: "capture.directory").map { URL(fileURLWithPath: $0) }
             ?? FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask)[0]
+        showsResultCard = (prefs.object(forKey: "capture.showResultCard") as? Bool) ?? true
         hotKeyRegistration.pressed = { [weak self] in self?.capture() }
         if let data = prefs.data(forKey: "capture.shortcut"),
            let saved = try? JSONDecoder().decode(ShortcutChord.self, from: data) {
             hotKey = saved
             setHotKey(saved)
         }
+        DispatchQueue.global(qos: .utility).async { CaptureDragFile.removeExpired() }
     }
 
     func setHotKey(_ chord: ShortcutChord?) {
@@ -174,6 +221,7 @@ enum CaptureOutput {
     func cancel() {
         work?.cancel()
         areaEditor?.cancel()
+        scrolling?.cancel()
         if process?.isRunning == true { process?.terminate() }
     }
 
@@ -204,12 +252,68 @@ enum CaptureOutput {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
     }
 
+    func showRecentResult() {
+        guard !busy, let recent else { return }
+        presentation.showCard(for: recent)
+    }
+
+    func closePins() { presentation.closePins() }
+
+    func showSavedCapture() {
+        if let recent {
+            do { try reveal(recent) }
+            catch { status = error.localizedDescription }
+        }
+    }
+
+    private func reveal(_ result: CaptureResult) throws {
+        guard let file = result.availableFile else {
+            throw NSError(domain: "XTools.Capture", code: 2,
+                          userInfo: [NSLocalizedDescriptionKey: "本次截图的保存文件已移动或不可用，可重新保存。"])
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([file])
+    }
+
+    private func copy(_ result: CaptureResult) throws {
+        try CaptureOutput.copy(result.image, to: pasteboard())
+        status = "已复制截图"
+    }
+
+    private func save(_ result: CaptureResult) throws {
+        let file = try CaptureOutput.save(result.image, format: result.format, folder: verifiedDirectory())
+        status = "已保存 " + file.lastPathComponent
+        if recent?.id == result.id {
+            let updated = result.saving(to: file)
+            recent = updated
+            presentation.updateCard(for: updated)
+        }
+    }
+
+    private func editBackground(of result: CaptureResult) {
+        presentation.showBackground(of: result) { [weak self] image, destination in
+            guard let self else { return }
+            switch destination {
+            case .clipboard:
+                try CaptureOutput.copy(image, to: self.pasteboard())
+                self.status = "已复制排版截图"
+            case .file:
+                let file = try CaptureOutput.save(image, format: result.format, folder: self.verifiedDirectory())
+                self.status = "已保存 " + file.lastPathComponent
+            }
+        }
+    }
+
     func capture() { capture(using: mode) }
 
     /// Quick action for the workbench. Keep the user's preferred capture mode intact.
     func captureArea() { capture(using: .area) }
+    func captureScrollingArea() { capture(using: .scroll) }
 
-    private func capture(using captureMode: CaptureMode) {
+    func repeatArea() {
+        capture(using: .area, repeating: lastRegion)
+    }
+
+    private func capture(using captureMode: CaptureMode, repeating region: CaptureRegion? = nil) {
         guard !busy else { return }
         guard CGPreflightScreenCaptureAccess() else {
             status = "需要屏幕录制权限才能截图。"
@@ -225,37 +329,76 @@ enum CaptureOutput {
         needsPermission = false
         busy = true
         status = options.delay == 0 ? "准备截屏…" : "\(options.delay) 秒后截屏…"
+        presentation.suspendForCapture()
         hidden.forEach { $0.orderOut(nil) }
         work = Task { [self] in
             var returnToPreviousApp = true
+            var delivered: CaptureResult?
             let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("xtools-" + UUID().uuidString, isDirectory: true)
+            let workspace = NSWorkspace.shared.notificationCenter
+            let sleepObserver = workspace.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.cancel() }
+            }
             defer {
+                workspace.removeObserver(sleepObserver)
                 try? FileManager.default.removeItem(at: temporary)
                 busy = false
                 process = nil
                 areaEditor = nil
+                scrolling = nil
                 work = nil
                 for window in hidden.reversed() { window.orderFront(nil) }
                 if returnToPreviousApp, previousApp?.processIdentifier != ProcessInfo.processInfo.processIdentifier, NSApp.isActive {
                     previousApp?.activate()
                 }
+                presentation.resumeAfterCapture(showing: showsResultCard ? delivered : nil, replaced: delivered != nil)
             }
             do {
                 try await Task.sleep(nanoseconds: UInt64(options.delay) * 1_000_000_000 + 220_000_000)
-                if options.mode == .area {
-                    let editor = AreaCaptureEditor { [weak self] image, _, destination in
-                        let board: NSPasteboard? = destination == .clipboard ? .general : nil
-                        if let file = try CaptureOutput.deliverEdited(image, format: options.format, folder: folder, board: board) {
-                            self?.lastFile = file
-                            self?.status = "已保存 " + file.lastPathComponent
-                        } else { self?.status = "标注截图已复制，可直接粘贴" }
+                if options.mode.usesSelection {
+                    let displays = CaptureDisplay.current
+                    let initial = region?.rect(for: displays)
+                    let guidance = region != nil && initial == nil ? "显示器布局已变化，请重新框选。" : nil
+                    var seed: (CGImage, CaptureRegion)?
+                    let deliver: (CGImage, CaptureRegion, CaptureDestination) throws -> Void = { [weak self] image, region, destination in
+                        guard let self, self.work?.isCancelled == false else { throw CancellationError() }
+                        let board = destination == .clipboard ? self.pasteboard() : nil
+                        let file = try CaptureOutput.deliverEdited(image, format: options.format, folder: folder, board: board)
+                        let screen = CaptureDisplay.containingMost(of: region.rect, in: region.displays)
+                        self.lastRegion = region
+                        delivered = CaptureResult(image: image, mode: captureMode, format: options.format, file: file, displayID: screen)
                         if options.sound {
                             let url = URL(fileURLWithPath: "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system/Screen Capture.aif")
                             NSSound(contentsOf: url, byReference: true)?.play()
                         }
                     }
+                    let editor = AreaCaptureEditor(initialSelection: initial, initialMessage: guidance,
+                                                   choosesScrollRegion: captureMode == .scroll,
+                                                   snapshot: snapshot) { [weak self] image, _, destination in
+                        guard let editor = self?.areaEditor else { throw CancellationError() }
+                        let selection = CaptureRegion(rect: editor.selection, displays: displays)
+                        if captureMode == .scroll {
+                            guard displays.contains(where: { $0.frame.contains(selection.rect) }) else { throw ScrollAreaError.acrossDisplays }
+                            guard image.width >= 32, image.height >= 32 else { throw ScrollAreaError.small }
+                            guard image.width <= VerticalCapture.maxPixels / image.height else { throw AreaCaptureError.largeImage }
+                            seed = (image, selection)
+                        } else { try deliver(image, selection, destination) }
+                    }
                     areaEditor = editor
                     try await editor.run()
+                    areaEditor = nil
+                    if let (first, region) = seed {
+                        if previousApp?.processIdentifier != ProcessInfo.processInfo.processIdentifier, NSApp.isActive {
+                            previousApp?.activate()
+                        }
+                        let session = try ScrollingCaptureSession(first: first, region: region, snapshot: snapshot) { image, destination in
+                            try deliver(image, region, destination)
+                        }
+                        seed = nil
+                        scrolling = session
+                        try await session.run()
+                    }
+                    if let delivered { accept(delivered) }
                     return
                 }
                 try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
@@ -283,10 +426,14 @@ enum CaptureOutput {
                     return
                 }
                 guard exitCode == 0 else { status = "系统未能完成截图"; return }
-                if let saved = try CaptureOutput.deliver(file, folder: folder, board: toBoard ? .general : nil) {
-                    lastFile = saved
-                    status = "已保存 " + saved.lastPathComponent
-                } else { status = "截图已复制" }
+                let image = try CaptureOutput.readImage(file)
+                let saved = try CaptureOutput.deliver(file, folder: folder, board: toBoard ? pasteboard() : nil, decoded: image)
+                let mouse = NSEvent.mouseLocation
+                let screen = captureMode == .display ? CGMainDisplayID()
+                    : NSScreen.screens.first { $0.frame.contains(mouse) }.flatMap(CaptureDisplay.id(of:))
+                let result = CaptureResult(image: image, mode: captureMode, format: options.format, file: saved, displayID: screen)
+                delivered = result
+                accept(result)
             } catch is CancellationError { status = "已取消截图" }
             catch {
                 needsPermission = !CGPreflightScreenCaptureAccess()
@@ -297,6 +444,11 @@ enum CaptureOutput {
                 }
             }
         }
+    }
+
+    private func accept(_ result: CaptureResult) {
+        recent = result
+        status = result.file.map { "已保存 " + $0.lastPathComponent } ?? "截图已复制"
     }
 }
 
@@ -311,8 +463,8 @@ struct ScreenshotSettingsView: View {
             Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 15) {
                 GridRow {
                     Text("输出").foregroundStyle(.secondary)
-                    if tool.mode == .area {
-                        Text("框选后标注，再复制或保存文件。")
+                    if tool.mode.usesSelection {
+                        Text(tool.mode == .scroll ? "框选后手动滚动并拼接，再复制或保存。" : "框选后标注，再复制或保存文件。")
                     } else {
                         Picker("输出", selection: $tool.clipboard) {
                             Text("保存文件").tag(false); Text("复制到剪贴板").tag(true)
@@ -328,7 +480,7 @@ struct ScreenshotSettingsView: View {
                         Button("选择…", action: tool.chooseFolder)
                     }
                 }
-                if tool.mode == .area || !tool.clipboard {
+                if tool.mode.usesSelection || !tool.clipboard {
                     GridRow {
                         Text("文件格式").foregroundStyle(.secondary)
                         Picker("文件格式", selection: $tool.format) {
@@ -360,13 +512,17 @@ struct ScreenshotSettingsView: View {
                 }
             }
             Toggle("播放截图声音", isOn: $tool.sound)
+            Toggle("截图后显示结果卡", isOn: $tool.showsResultCard)
             if tool.mode == .window { Toggle("保留窗口阴影", isOn: $tool.shadow) }
             if tool.mode == .display { Toggle("包含鼠标指针", isOn: $tool.cursor) }
             HStack {
                 Button(action: tool.capture) { Label("开始截图", systemImage: "camera") }.buttonStyle(.borderedProminent).disabled(tool.busy)
                 if tool.busy { Button("取消", action: tool.cancel) }
-                if let file = tool.lastFile { Button("在 Finder 中显示") { NSWorkspace.shared.activateFileViewerSelecting([file]) } }
+                if tool.lastRegion != nil { Button("重复上次选区", action: tool.repeatArea).disabled(tool.busy) }
+                if tool.recent != nil { Button("上次截图", action: tool.showRecentResult).disabled(tool.busy) }
+                if tool.recent?.availableFile != nil { Button("在 Finder 中显示", action: tool.showSavedCapture).disabled(tool.busy) }
             }
+            if tool.pinnedCount > 0 { Button("关闭全部钉图", action: tool.closePins) }
             if !tool.status.isEmpty { Text(tool.status).font(.callout).foregroundStyle(.secondary) }
             if tool.needsPermission {
                 HStack {

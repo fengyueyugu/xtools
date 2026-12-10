@@ -16,25 +16,39 @@ enum CaptureDestination { case clipboard, file }
     private(set) var draft: CaptureMark?
     private(set) var tool: MarkupTool = .arrow
     private(set) var message: String?
+    private var undone: [CaptureMark] = []
     private var anchor: CGPoint?
     private var panels: [CaptureScreenPanel] = []
     private var toolbar: NSView?
     private var toolButtons: [MarkupTool: NSButton] = [:]
     private var undoButton: NSButton?
+    private var redoButton: NSButton?
+    private var textField: NSTextField?
+    private var textPoint: CGPoint?
     private var snapshotTask: Task<Void, Never>?
     private var observations: [(NotificationCenter, NSObjectProtocol)] = []
     private var completion: CheckedContinuation<Void, Error>?
     private let surfaces: () -> [(NSScreen, CGRect)]
     private let snapshot: (CGRect) async throws -> CGImage
     private let deliver: (CGImage, CGSize, CaptureDestination) throws -> Void
+    private let initialSelection: CGRect?
+    private let choosesScrollRegion: Bool
+    var editingText: Bool { textField != nil }
+    var canAdjustSelection: Bool { phase != .selecting && marks.isEmpty && undone.isEmpty && draft == nil && !editingText }
 
     init(surfaces: @escaping () -> [(NSScreen, CGRect)] = { NSScreen.screens.map { ($0, $0.frame) } },
+         initialSelection: CGRect? = nil,
+         initialMessage: String? = nil,
+         choosesScrollRegion: Bool = false,
          snapshot: @escaping (CGRect) async throws -> CGImage = {
         try await CaptureRaster.capture($0, excludingApp: ProcessInfo.processInfo.processIdentifier)
     }, deliver: @escaping (CGImage, CGSize, CaptureDestination) throws -> Void) {
         self.surfaces = surfaces
         self.snapshot = snapshot
         self.deliver = deliver
+        self.initialSelection = initialSelection
+        self.choosesScrollRegion = choosesScrollRegion
+        self.message = initialMessage
     }
 
     func run() async throws {
@@ -67,9 +81,14 @@ enum CaptureDestination { case clipboard, file }
             watch(.default, NSApplication.didResignActiveNotification) { [weak self] in self?.cancel() }
             NSApp.activate()
             for panel in panels { panel.orderFrontRegardless() }
-            let focus = panels.first { $0.frame.contains(initial) } ?? panels[0]
+            let focusPoint = initialSelection.map { CGPoint(x: $0.midX, y: $0.midY) } ?? initial
+            let focus = panels.first { $0.frame.contains(focusPoint) } ?? panels[0]
             focus.makeKeyAndOrderFront(nil)
             focus.makeFirstResponder(focus.contentView)
+            if let initialSelection {
+                selection = initialSelection
+                fetch(near: focusPoint)
+            }
         }
     }
 
@@ -87,17 +106,20 @@ enum CaptureDestination { case clipboard, file }
         snapshotTask = nil
         for (center, token) in observations { center.removeObserver(token) }
         observations.removeAll()
+        finishText(commit: false)
         clearToolbar()
         for panel in panels { panel.orderOut(nil); panel.contentView = nil; panel.close() }
         panels.removeAll()
         image = nil
         marks.removeAll()
+        undone.removeAll()
         completion.resume(with: result)
     }
 
     private func refresh() {
         panels.forEach { $0.contentView?.needsDisplay = true }
         undoButton?.isEnabled = !marks.isEmpty
+        redoButton?.isEnabled = !undone.isEmpty
     }
 
     func beginDrag(_ p: CGPoint) {
@@ -106,8 +128,15 @@ enum CaptureDestination { case clipboard, file }
         if phase == .selecting {
             anchor = p
             selection = .zero
-        } else if selection.contains(p) {
+        } else if !choosesScrollRegion, selection.contains(p) {
+            guard finishText(commit: true) else { return }
             let local = localPoint(p)
+            if tool == .text { beginText(at: p); return }
+            if tool == .number {
+                let number = marks.lazy.filter { $0.tool == .number }.count + 1
+                append(CaptureMark(tool: .number, start: local, end: local, caption: String(number)))
+                return
+            }
             draft = CaptureMark(tool: tool, start: local, end: local)
         }
         refresh()
@@ -138,28 +167,91 @@ enum CaptureDestination { case clipboard, file }
             guard selection.width >= 3 && selection.height >= 3 else {
                 selection = .zero; refresh(); return
             }
-            phase = .fetching
-            refresh()
-            let rect = selection
-            snapshotTask = Task { [weak self, snapshot] in
-                do {
-                    let bitmap = try await snapshot(rect)
-                    guard let self, !Task.isCancelled, self.completion != nil else { return }
-                    self.image = bitmap
-                    self.phase = .editing
-                    self.attachToolbar(near: p)
-                    self.refresh()
-                } catch {
-                    guard let self, !Task.isCancelled else { return }
-                    self.finish(.failure(error))
-                }
-            }
+            fetch(near: p)
         } else if phase == .editing, draft != nil {
             drag(p)
-            if let mark = draft, mark.isVisible { marks.append(mark) }
+            let mark = draft
             draft = nil
-            refresh()
+            if let mark, mark.isVisible { append(mark) }
+            else { refresh() }
         }
+    }
+
+    private func fetch(near point: CGPoint, debounced: Bool = false) {
+        snapshotTask?.cancel()
+        phase = .fetching
+        image = nil
+        clearToolbar()
+        refresh()
+        let rect = selection
+        snapshotTask = Task { [weak self, snapshot] in
+            do {
+                if debounced { try await Task.sleep(for: .milliseconds(24)) }
+                let bitmap = try await snapshot(rect)
+                guard let self, !Task.isCancelled, self.completion != nil else { return }
+                self.image = bitmap
+                self.phase = .editing
+                self.attachToolbar(near: point)
+                self.refresh()
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                self.finish(.failure(error))
+            }
+        }
+    }
+
+    func adjust(by delta: CGVector, resizing: Bool) {
+        guard canAdjustSelection else { return }
+        guard let rect = CaptureGeometry.nudge(selection, by: delta, resizing: resizing, within: panels.map(\.frame)) else { return }
+        selection = rect
+        fetch(near: CGPoint(x: rect.midX, y: rect.midY), debounced: true)
+    }
+
+    private func append(_ mark: CaptureMark) {
+        undone.removeAll()
+        marks.append(mark)
+        refresh()
+    }
+
+    private func beginText(at point: CGPoint) {
+        guard let panel = panels.first(where: { $0.frame.contains(point) }), let canvas = panel.contentView else { return }
+        let landed = panel.convertPoint(fromScreen: point)
+        let width = min(238, canvas.bounds.width - 12)
+        let height: CGFloat = 26
+        let field = NSTextField(frame: CGRect(x: min(landed.x, canvas.bounds.width - width - 6),
+                                              y: min(max(6, landed.y - height / 2), canvas.bounds.height - height - 6),
+                                              width: width, height: height))
+        field.placeholderString = "输入文字，回车确认"
+        field.font = .systemFont(ofSize: 14, weight: .medium)
+        field.usesSingleLineMode = true
+        field.delegate = self
+        field.setAccessibilityLabel("截图标注文字")
+        canvas.addSubview(field)
+        textPoint = localPoint(point)
+        textField = field
+        panel.makeKeyAndOrderFront(nil)
+        panel.makeFirstResponder(field)
+    }
+
+    @discardableResult
+    private func finishText(commit: Bool) -> Bool {
+        guard let field = textField, let point = textPoint else { return true }
+        if commit, (field.currentEditor() as? NSTextView)?.hasMarkedText() == true {
+            message = "请先确认正在输入的文字。"
+            refresh()
+            return false
+        }
+        let value = (field.currentEditor()?.string ?? field.stringValue).trimmingCharacters(in: .whitespacesAndNewlines)
+        textField = nil
+        textPoint = nil
+        field.delegate = nil
+        field.window?.makeFirstResponder(field.superview)
+        field.removeFromSuperview()
+        message = nil
+        if commit, !value.isEmpty {
+            append(CaptureMark(tool: .text, start: point, end: point, caption: String(value.prefix(100))))
+        } else { refresh() }
+        return true
     }
 
     private func localPoint(_ p: CGPoint) -> CGPoint {
@@ -168,6 +260,7 @@ enum CaptureDestination { case clipboard, file }
     }
 
     func setTool(_ newTool: MarkupTool) {
+        guard finishText(commit: true) else { return }
         tool = newTool
         for (kind, button) in toolButtons {
             button.state = kind == tool ? .on : .off
@@ -179,14 +272,25 @@ enum CaptureDestination { case clipboard, file }
     @objc private func arrow() { setTool(.arrow) }
     @objc private func rectangle() { setTool(.rectangle) }
     @objc private func cover() { setTool(.cover) }
+    @objc private func text() { setTool(.text) }
+    @objc private func number() { setTool(.number) }
     @objc func undo() {
-        guard !marks.isEmpty else { return }
-        marks.removeLast(); message = nil; refresh()
+        guard let mark = marks.popLast() else { return }
+        undone.append(mark)
+        message = nil
+        refresh()
+    }
+    @objc func redo() {
+        guard let mark = undone.popLast() else { return }
+        marks.append(mark)
+        message = nil
+        refresh()
     }
     @objc private func reselect() {
         guard phase == .editing else { return }
+        finishText(commit: false)
         clearToolbar()
-        marks.removeAll(); draft = nil; image = nil; selection = .zero; message = nil
+        marks.removeAll(); undone.removeAll(); draft = nil; image = nil; selection = .zero; message = nil
         phase = .selecting
         refresh()
     }
@@ -197,6 +301,7 @@ enum CaptureDestination { case clipboard, file }
 
     func complete(_ destination: CaptureDestination) {
         guard phase == .editing, draft == nil, let image else { return }
+        guard finishText(commit: true) else { return }
         do {
             let result = try CaptureRaster.render(image: image, size: selection.size, marks: marks)
             try deliver(result, selection.size, destination)
@@ -213,6 +318,7 @@ enum CaptureDestination { case clipboard, file }
         toolbar = nil
         toolButtons.removeAll()
         undoButton = nil
+        redoButton = nil
     }
 
     private func attachToolbar(near point: CGPoint) {
@@ -245,18 +351,27 @@ enum CaptureDestination { case clipboard, file }
             line.heightAnchor.constraint(equalToConstant: 18).isActive = true
             stack.addArrangedSubview(line)
         }
-        toolButtons[.arrow] = control("画箭头 (A)", "arrow.up.right", #selector(arrow))
-        toolButtons[.rectangle] = control("画矩形框 (R)", "rectangle", #selector(rectangle))
-        toolButtons[.cover] = control("实心遮盖 (B)", "rectangle.fill", #selector(cover))
-        for button in toolButtons.values { button.setButtonType(.toggle) }
-        undoButton = control("撤销上一次标注 (⌘Z)", "arrow.uturn.backward", #selector(undo))
-        divider()
+        if !choosesScrollRegion {
+            toolButtons[.arrow] = control("画箭头 (A)", "arrow.up.right", #selector(arrow))
+            toolButtons[.rectangle] = control("画矩形框 (R)", "rectangle", #selector(rectangle))
+            toolButtons[.cover] = control("实心遮盖 (B)", "rectangle.fill", #selector(cover))
+            toolButtons[.text] = control("文字 (T)", "textformat", #selector(text))
+            toolButtons[.number] = control("步骤序号 (N)", "1.circle", #selector(number))
+            for button in toolButtons.values { button.setButtonType(.toggle) }
+            undoButton = control("撤销上一次标注 (⌘Z)", "arrow.uturn.backward", #selector(undo))
+            redoButton = control("重做上一次标注 (⇧⌘Z)", "arrow.uturn.forward", #selector(redo))
+            divider()
+        }
         _ = control("重新框选", "viewfinder", #selector(reselect))
         _ = control("取消 (Esc)", "xmark", #selector(cancelButton))
-        _ = control("保存到设置的目录 (⌘S)", "square.and.arrow.down", #selector(saveButton), text: "保存")
-        divider()
-        let copy = control("复制到剪贴板 (Return)", "checkmark", #selector(copyButton), text: "复制")
-        copy.contentTintColor = .systemMint
+        if choosesScrollRegion {
+            _ = control("开始长截图 (Return)", "rectangle.portrait.on.rectangle.portrait", #selector(copyButton), text: "开始长截图")
+        } else {
+            _ = control("保存到设置的目录 (⌘S)", "square.and.arrow.down", #selector(saveButton), text: "保存")
+            divider()
+            let copy = control("复制到剪贴板 (Return)", "checkmark", #selector(copyButton), text: "复制")
+            copy.contentTintColor = .systemMint
+        }
         let bar: NSView
         if NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
             let solid = NSView()
@@ -301,6 +416,23 @@ enum CaptureDestination { case clipboard, file }
     }
 }
 
+extension AreaCaptureEditor: NSTextFieldDelegate {
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+        guard !textView.hasMarkedText() else { return false }
+        switch command {
+        case #selector(NSResponder.insertNewline(_:)): finishText(commit: true)
+        case #selector(NSResponder.cancelOperation(_:)): finishText(commit: false)
+        default: return false
+        }
+        return true
+    }
+
+    func controlTextDidEndEditing(_ notification: Notification) {
+        guard let field = notification.object as? NSTextField, field === textField else { return }
+        finishText(commit: true)
+    }
+}
+
 @MainActor private final class RegionCanvas: NSView {
     private weak var editor: AreaCaptureEditor?
     private let origin: CGPoint
@@ -324,10 +456,14 @@ enum CaptureDestination { case clipboard, file }
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard let editor, event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .function]) == .command else {
+        guard let editor, !editor.editingText else { return super.performKeyEquivalent(with: event) }
+        let modifiers = event.modifierFlags.intersection([.control, .command, .option, .shift])
+        let key = event.charactersIgnoringModifiers?.lowercased()
+        if modifiers == [.command, .shift], key == "z" { editor.redo(); return true }
+        guard modifiers == .command else {
             return super.performKeyEquivalent(with: event)
         }
-        switch event.charactersIgnoringModifiers?.lowercased() {
+        switch key {
         case "c": editor.complete(.clipboard)
         case "s": editor.complete(.file)
         case "z": editor.undo()
@@ -337,8 +473,12 @@ enum CaptureDestination { case clipboard, file }
     }
 
     override func keyDown(with event: NSEvent) {
-        guard let editor else { return }
+        guard let editor, !editor.editingText else { super.keyDown(with: event); return }
         let modifiers = event.modifierFlags.intersection([.control, .command, .option, .shift])
+        if modifiers.subtracting([.option, .shift]).isEmpty, let delta = arrowDelta(for: event.keyCode, largeStep: modifiers.contains(.shift)) {
+            editor.adjust(by: delta, resizing: modifiers.contains(.option))
+            return
+        }
         guard modifiers.isEmpty else { super.keyDown(with: event); return }
         switch event.keyCode {
         case 53: editor.cancel()
@@ -346,7 +486,20 @@ enum CaptureDestination { case clipboard, file }
         case 0: editor.setTool(.arrow)
         case 15: editor.setTool(.rectangle)
         case 11: editor.setTool(.cover)
+        case 17: editor.setTool(.text)
+        case 45: editor.setTool(.number)
         default: super.keyDown(with: event)
+        }
+    }
+
+    private func arrowDelta(for key: UInt16, largeStep: Bool) -> CGVector? {
+        let step: CGFloat = largeStep ? 10 : 1
+        switch key {
+        case 123: return CGVector(dx: -step, dy: 0)
+        case 124: return CGVector(dx: step, dy: 0)
+        case 125: return CGVector(dx: 0, dy: -step)
+        case 126: return CGVector(dx: 0, dy: step)
+        default: return nil
         }
     }
 
@@ -362,8 +515,9 @@ enum CaptureDestination { case clipboard, file }
             ctx.clip(to: local)
             if let image = editor.image { ctx.draw(image, in: local) }
             ctx.translateBy(x: local.minX, y: local.minY)
-            editor.marks.forEach { $0.draw(in: ctx) }
-            editor.draft?.draw(in: ctx)
+            let imageBounds = CGRect(origin: .zero, size: local.size)
+            editor.marks.forEach { $0.draw(in: ctx, bounds: imageBounds) }
+            editor.draft?.draw(in: ctx, bounds: imageBounds)
             ctx.restoreGState()
             let frame = NSBezierPath(rect: local.insetBy(dx: 0.5, dy: 0.5))
             NSColor(srgbRed: 0.35, green: 0.96, blue: 0.77, alpha: 1).setStroke()
@@ -373,6 +527,10 @@ enum CaptureDestination { case clipboard, file }
         let text: String?
         if let error = editor.message { text = error }
         else if editor.phase == .fetching { text = "正在抓取选区…" }
+        else if let image = editor.image, bounds.intersects(local) {
+            let size = "\(image.width) × \(image.height) px"
+            text = editor.canAdjustSelection ? size + "　·　方向键移动　⌥方向键调整尺寸" : size
+        }
         else if editor.phase == .selecting && !local.isEmpty {
             text = "\(Int(local.width)) × \(Int(local.height)) pt"
         } else if editor.phase == .selecting && bounds.contains(NSEvent.mouseLocation.offsetFrom(origin)) {

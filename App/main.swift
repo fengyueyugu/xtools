@@ -105,6 +105,12 @@ import SwiftUI
         _ = add("快捷键查询…", #selector(showShortcuts))
         _ = add("Finder 扩展…", #selector(showFinder))
         _ = add(model.screenshots.busy ? "取消截图" : "开始截图", #selector(capture))
+        if !model.screenshots.busy {
+            _ = add("滚动长截图…", #selector(captureScrollingArea))
+            if model.screenshots.lastRegion != nil { _ = add("重复上次选区", #selector(repeatCapture)) }
+            if model.screenshots.recent != nil { _ = add("上次截图", #selector(showRecentCapture)) }
+        }
+        if model.screenshots.pinnedCount > 0 { _ = add("关闭全部钉图", #selector(closeCapturePins)) }
         _ = add("风扇控制…", #selector(showFans))
         _ = add("权限与签名…", #selector(showPermissions))
         if !model.trusted && (model.wantsGestures || model.wantsSelection) {
@@ -221,6 +227,10 @@ import SwiftUI
         if model.screenshots.busy { model.screenshots.cancel() }
         else { model.screenshots.capture() }
     }
+    @objc private func repeatCapture() { model.screenshots.repeatArea() }
+    @objc private func captureScrollingArea() { model.screenshots.captureScrollingArea() }
+    @objc private func showRecentCapture() { model.screenshots.showRecentResult() }
+    @objc private func closeCapturePins() { model.screenshots.closePins() }
     @objc private func showFinder() { model.page = .finder; showPanel() }
     @objc private func quit() { NSApp.terminate(nil) }
 }

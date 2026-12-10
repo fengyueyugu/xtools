@@ -1,0 +1,450 @@
+import AppKit
+import SwiftUI
+
+@MainActor final class CapturePresentation: NSObject, NSWindowDelegate {
+    private struct Pin {
+        let window: NSPanel
+        let result: CaptureResult
+    }
+
+    private let copy: (CaptureResult) throws -> Void
+    private let save: (CaptureResult) throws -> Void
+    private let reveal: (CaptureResult) throws -> Void
+    private let background: (CaptureResult) -> Void
+    private let pinnedChanged: (Int) -> Void
+    private let reportError: (String) -> Void
+    private var card: NSPanel?
+    private var cardResult: CaptureResult?
+    private var pins: [Pin] = []
+    private var activeDrags: [ObjectIdentifier: CaptureDragView] = [:]
+    private var backgroundWindow: NSWindow?
+    private var suspended = false
+    private var hovering = false
+    private var remaining: TimeInterval = 8
+    private var timerStarted: TimeInterval?
+    private var timer: Task<Void, Never>?
+
+    init(copy: @escaping (CaptureResult) throws -> Void, save: @escaping (CaptureResult) throws -> Void,
+         reveal: @escaping (CaptureResult) throws -> Void, background: @escaping (CaptureResult) -> Void,
+         pinnedChanged: @escaping (Int) -> Void, reportError: @escaping (String) -> Void) {
+        self.copy = copy
+        self.save = save
+        self.reveal = reveal
+        self.background = background
+        self.pinnedChanged = pinnedChanged
+        self.reportError = reportError
+        super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
+                                               name: NSApplication.didChangeScreenParametersNotification, object: nil)
+    }
+
+    func suspendForCapture() {
+        suspended = true
+        hovering = false
+        pauseTimer()
+        card?.orderOut(nil)
+        pins.forEach { $0.window.orderOut(nil) }
+    }
+
+    func resumeAfterCapture(showing result: CaptureResult?, replaced: Bool) {
+        suspended = false
+        pins.forEach { $0.window.orderFrontRegardless() }
+        if let result { showCard(for: result) }
+        else if replaced { dismissCard() }
+        else {
+            card?.orderFrontRegardless()
+            hovering = card?.frame.contains(NSEvent.mouseLocation) == true
+            scheduleTimer()
+        }
+    }
+
+    func dismissCard() {
+        pauseTimer()
+        card?.close()
+        card = nil
+        cardResult = nil
+        hovering = false
+    }
+
+    func updateCard(for result: CaptureResult) {
+        if cardResult?.id == result.id { showCard(for: result) }
+    }
+
+    func showCard(for result: CaptureResult) {
+        dismissCard()
+        guard !suspended, let display = screen(for: result) else { return }
+        do {
+            let thumb = try CaptureRaster.preview(result.image, maxSide: 216)
+            let cardView = CaptureCardView(result: result, thumb: thumb)
+            cardView.hoverChanged = { [weak self] hovering in
+                self?.hovering = hovering
+                if hovering { self?.pauseTimer() }
+                else { self?.scheduleTimer() }
+            }
+            cardView.dragView.onBegin = { [weak self] source in
+                self?.activeDrags[ObjectIdentifier(source)] = source
+                self?.pauseTimer()
+            }
+            cardView.dragView.onEnd = { [weak self] source in
+                self?.activeDrags.removeValue(forKey: ObjectIdentifier(source))
+                self?.scheduleTimer()
+            }
+            cardView.dragView.onError = { [weak self, weak cardView] message in
+                cardView?.show(message)
+                self?.reportError(message)
+            }
+            let feedback: (Error) -> Void = { [weak self, weak cardView] error in
+                cardView?.show(error.localizedDescription)
+                self?.reportError(error.localizedDescription)
+            }
+            cardView.copy = { [weak self, weak cardView] in
+                guard let self else { return }
+                do {
+                    try self.copy(result)
+                    cardView?.show("已复制截图")
+                } catch { feedback(error) }
+            }
+            cardView.save = { [weak self, weak cardView] in
+                guard let self, let cardView else { return }
+                let opensFinder = cardView.offersFinder
+                do {
+                    if opensFinder { try self.reveal(result) }
+                    else { try self.save(result) }
+                } catch {
+                    if opensFinder { cardView.offerSaveInstead() }
+                    feedback(error)
+                }
+            }
+            cardView.pin = { [weak self, weak cardView] in
+                guard let self else { return }
+                do {
+                    try self.pin(result)
+                    cardView?.show("已钉图")
+                } catch { feedback(error) }
+            }
+            cardView.background = { [weak self] in self?.background(result) }
+            cardView.dismiss = { [weak self] in self?.dismissCard() }
+            let window = CapturePassivePanel(contentRect: cardView.bounds, styleMask: [.borderless, .nonactivatingPanel],
+                                             backing: .buffered, defer: false, screen: display)
+            window.contentView = cardView
+            window.title = "截图结果"
+            window.isOpaque = false
+            window.backgroundColor = .clear
+            window.hasShadow = true
+            configure(window)
+            let visible = display.visibleFrame
+            window.setFrameOrigin(CGPoint(x: visible.maxX - cardView.bounds.width - 16, y: visible.minY + 16))
+            card = window
+            cardResult = result
+            remaining = 8
+            window.orderFrontRegardless()
+            hovering = window.frame.contains(NSEvent.mouseLocation)
+            scheduleTimer()
+        } catch { reportError(error.localizedDescription) }
+    }
+
+    private func configure(_ window: NSPanel) {
+        window.level = .floating
+        window.hidesOnDeactivate = false
+        window.isReleasedWhenClosed = false
+        window.becomesKeyOnlyIfNeeded = true
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+    }
+
+    private func screen(for result: CaptureResult) -> NSScreen? {
+        NSScreen.screens.first { CaptureDisplay.id(of: $0) == result.displayID } ?? NSScreen.main
+    }
+
+    private func pauseTimer() {
+        if let timerStarted {
+            remaining = max(0, remaining - (ProcessInfo.processInfo.systemUptime - timerStarted))
+        }
+        timerStarted = nil
+        timer?.cancel()
+        timer = nil
+    }
+
+    private func scheduleTimer() {
+        guard card != nil, timer == nil, !suspended, !hovering, activeDrags.isEmpty else { return }
+        timerStarted = ProcessInfo.processInfo.systemUptime
+        let seconds = remaining
+        timer = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(seconds))
+                self?.dismissCard()
+            } catch {}
+        }
+    }
+
+    func pin(_ result: CaptureResult) throws {
+        if let pin = pins.first(where: { $0.result.id == result.id }) {
+            pin.window.orderFrontRegardless()
+            return
+        }
+        guard pins.count < 3 else { throw PinError.limit }
+        let pixels = pins.reduce(result.image.width * result.image.height) { $0 + $1.result.image.width * $1.result.image.height }
+        guard pixels <= 36_000_000 else { throw PinError.size }
+        guard let display = screen(for: result) else { throw AreaCaptureError.displayChanged }
+        let image = try CaptureRaster.preview(result.image, maxSide: 1920)
+        let visible = display.visibleFrame
+        let width = Double(image.width), height = Double(image.height)
+        let scale = min(1, 460 / width, 350 / height, 0.7 * visible.width / width, 0.7 * visible.height / height)
+        let bounds = CGRect(x: 0, y: 0, width: width * scale, height: height * scale)
+        let window = CapturePassivePanel(contentRect: bounds, styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
+                                         backing: .buffered, defer: false, screen: display)
+        configure(window)
+        window.title = "截图参考"
+        window.contentAspectRatio = CGSize(width: width, height: height)
+        let minimumScale = min(scale, max(60 / width, 50 / height))
+        window.contentMinSize = CGSize(width: width * minimumScale, height: height * minimumScale)
+        window.isMovableByWindowBackground = true
+        window.delegate = self
+        let view = CaptureReferenceImage(frame: bounds)
+        view.imageScaling = .scaleProportionallyUpOrDown
+        view.image = NSImage(cgImage: image, size: .zero)
+        view.setAccessibilityLabel("钉住的截图")
+        window.contentView = view
+        let accessory = NSTitlebarAccessoryViewController()
+        let copyButton = NSButton(image: NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: "复制钉图")!,
+                                  target: self, action: #selector(copyPin(_:)))
+        copyButton.bezelStyle = .accessoryBarAction
+        copyButton.toolTip = "复制钉图"
+        copyButton.setAccessibilityLabel("复制钉图")
+        copyButton.frame.size = CGSize(width: 29, height: 23)
+        accessory.view = copyButton
+        accessory.layoutAttribute = .trailing
+        window.addTitlebarAccessoryViewController(accessory)
+        let offset = CGFloat(pins.count) * 26
+        window.setFrameTopLeftPoint(CGPoint(x: visible.maxX - window.frame.width - 20 - offset, y: visible.maxY - 26 - offset))
+        pins.append(Pin(window: window, result: result))
+        pinnedChanged(pins.count)
+        if !suspended { window.orderFrontRegardless() }
+    }
+
+    @objc private func copyPin(_ sender: NSButton) {
+        if let pin = pins.first(where: { $0.window === sender.window }) {
+            do { try copy(pin.result) }
+            catch { reportError(error.localizedDescription) }
+        }
+    }
+
+    func closePins() {
+        let windows = pins.map(\.window)
+        windows.forEach { $0.close() }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if let window = notification.object as? NSWindow {
+            if window === backgroundWindow { backgroundWindow = nil }
+            else if let index = pins.firstIndex(where: { $0.window === window }) {
+                pins.remove(at: index)
+                pinnedChanged(pins.count)
+            }
+        }
+    }
+
+    @objc private func screensChanged() {
+        for pin in pins {
+            let window = pin.window
+            guard let visible = (window.screen ?? screen(for: pin.result))?.visibleFrame else { continue }
+            window.constrainFrameToVisible(visible)
+        }
+        if let card, let cardResult, let visible = screen(for: cardResult)?.visibleFrame {
+            card.setFrameOrigin(CGPoint(x: visible.maxX - card.frame.width - 16, y: visible.minY + 16))
+        }
+    }
+
+    func showBackground(of result: CaptureResult, deliver: @escaping (CGImage, CaptureDestination) throws -> Void) {
+        backgroundWindow?.close()
+        let view = CaptureBackgroundView(image: result.image, deliver: deliver)
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 675, height: 510),
+                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.title = "截图背景"
+        window.contentMinSize = CGSize(width: 420, height: 405)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: view)
+        window.delegate = self
+        backgroundWindow = window
+        window.center()
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    private enum PinError: LocalizedError {
+        case limit, size
+        var errorDescription: String? {
+            switch self {
+            case .limit: return "最多钉住三张截图，请先关闭一张。"
+            case .size: return "参考图占用过大，请先关闭一张或缩小截图。"
+            }
+        }
+    }
+}
+
+@MainActor private final class CapturePassivePanel: NSPanel {
+    override var canBecomeMain: Bool { false }
+    override var canBecomeKey: Bool { false }
+}
+
+@MainActor private final class CaptureReferenceImage: NSImageView {
+    override var mouseDownCanMoveWindow: Bool { true }
+}
+
+@MainActor private final class CaptureCardView: NSView {
+    let dragView: CaptureDragView
+    var hoverChanged: ((Bool) -> Void)?
+    var copy: (() -> Void)?
+    var save: (() -> Void)?
+    var pin: (() -> Void)?
+    var background: (() -> Void)?
+    var dismiss: (() -> Void)?
+    private(set) var offersFinder: Bool
+    private let detail = NSTextField(labelWithString: "")
+    private var fileButton: NSButton?
+    private var area: NSTrackingArea?
+
+    init(result: CaptureResult, thumb: CGImage) {
+        dragView = CaptureDragView(result: result, thumb: thumb)
+        offersFinder = result.availableFile != nil
+        super.init(frame: CGRect(x: 0, y: 0, width: 315, height: 125))
+        let material: NSView
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+            let opaque = NSView(frame: bounds)
+            opaque.wantsLayer = true
+            opaque.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+            opaque.layer?.cornerRadius = 15
+            material = opaque
+        } else if #available(macOS 26, *) {
+            let glass = NSGlassEffectView(frame: bounds)
+            glass.cornerRadius = 15
+            material = glass
+        } else {
+            let effect = NSVisualEffectView(frame: bounds)
+            effect.material = .popover
+            effect.state = .active
+            effect.wantsLayer = true
+            effect.layer?.cornerRadius = 15
+            effect.layer?.masksToBounds = true
+            material = effect
+        }
+        addSubview(material)
+        let content = NSView(frame: bounds)
+        if #available(macOS 26, *), let glass = material as? NSGlassEffectView {
+            glass.contentView = content
+        } else { material.addSubview(content) }
+        dragView.frame = CGRect(x: 11, y: 48, width: 85, height: 64)
+        content.addSubview(dragView)
+        let title = NSTextField(labelWithString: result.mode.rawValue + (result.file == nil ? " · 已复制" : " · 已保存"))
+        title.font = .systemFont(ofSize: 14, weight: .semibold)
+        title.frame = CGRect(x: 106, y: 87, width: 163, height: 21)
+        content.addSubview(title)
+        detail.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        detail.textColor = .secondaryLabelColor
+        detail.lineBreakMode = .byTruncatingTail
+        detail.frame = CGRect(x: 106, y: 57, width: 198, height: 22)
+        detail.stringValue = "\(result.image.width) × \(result.image.height) · 拖动缩略图"
+        content.addSubview(detail)
+        let actions: [(String, Selector, CGFloat)] = [
+            ("复制", #selector(copyClick), 63), (offersFinder ? "Finder" : "保存", #selector(saveClick), 65),
+            ("背景…", #selector(backgroundClick), 69), ("钉图", #selector(pinClick), 63)
+        ]
+        var left: CGFloat = 12
+        for (label, selector, width) in actions {
+            let button = NSButton(title: label, target: self, action: selector)
+            button.bezelStyle = .rounded
+            button.frame = CGRect(x: left, y: 11, width: width, height: 29)
+            content.addSubview(button)
+            if selector == #selector(saveClick) { fileButton = button }
+            left += width + 7
+        }
+        let close = NSButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "关闭截图结果")!,
+                             target: self, action: #selector(dismissClick))
+        close.bezelStyle = .accessoryBarAction
+        close.frame = CGRect(x: 279, y: 85, width: 23, height: 24)
+        content.addSubview(close)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func show(_ message: String) { detail.stringValue = message; detail.toolTip = message }
+
+    func offerSaveInstead() {
+        offersFinder = false
+        fileButton?.title = "保存"
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let area { removeTrackingArea(area) }
+        let tracking = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+        area = tracking
+        addTrackingArea(tracking)
+    }
+
+    override func mouseEntered(with event: NSEvent) { hoverChanged?(true) }
+    override func mouseExited(with event: NSEvent) { hoverChanged?(false) }
+    @objc private func copyClick() { copy?() }
+    @objc private func saveClick() { save?() }
+    @objc private func pinClick() { pin?() }
+    @objc private func backgroundClick() { background?() }
+    @objc private func dismissClick() { dismiss?() }
+}
+
+@MainActor private final class CaptureDragView: NSImageView, NSDraggingSource {
+    private let result: CaptureResult
+    private var start: CGPoint?
+    private var file: CaptureDragFile?
+    var onBegin: ((CaptureDragView) -> Void)?
+    var onEnd: ((CaptureDragView) -> Void)?
+    var onError: ((String) -> Void)?
+
+    init(result: CaptureResult, thumb: CGImage) {
+        self.result = result
+        super.init(frame: .zero)
+        image = NSImage(cgImage: thumb, size: .zero)
+        imageScaling = .scaleProportionallyUpOrDown
+        toolTip = "拖动截图到 Finder 或已打开的应用"
+        setAccessibilityLabel("可拖动的截图")
+    }
+
+    required init?(coder: NSCoder) { nil }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { start = event.locationInWindow }
+    override func mouseUp(with event: NSEvent) { start = nil }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let start, file == nil, hypot(event.locationInWindow.x - start.x, event.locationInWindow.y - start.y) >= 4 else { return }
+        self.start = nil
+        do {
+            let payload = try CaptureDragFile(result: result)
+            file = payload
+            let item = NSDraggingItem(pasteboardWriter: payload.url as NSURL)
+            item.setDraggingFrame(bounds, contents: image)
+            onBegin?(self)
+            beginDraggingSession(with: [item], event: event, source: self)
+        } catch { onError?(error.localizedDescription) }
+    }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        .copy
+    }
+
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        file?.finish(accepted: !operation.isEmpty)
+        file = nil
+        onEnd?(self)
+    }
+}
+
+private extension NSWindow {
+    func constrainFrameToVisible(_ visible: CGRect) {
+        var adjusted = frame
+        if adjusted.width > visible.width || adjusted.height > visible.height {
+            let scale = min(visible.width / adjusted.width, visible.height / adjusted.height)
+            adjusted.size = CGSize(width: adjusted.width * scale, height: adjusted.height * scale)
+        }
+        adjusted.origin.x = min(max(visible.minX, adjusted.minX), visible.maxX - adjusted.width)
+        adjusted.origin.y = min(max(visible.minY, adjusted.minY), visible.maxY - adjusted.height)
+        setFrame(adjusted, display: true)
+    }
+}

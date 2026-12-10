@@ -1,0 +1,105 @@
+import AppKit
+
+struct CaptureResult: Identifiable {
+    let id: UUID
+    let image: CGImage
+    let mode: CaptureMode
+    let format: String
+    let file: URL?
+    let displayID: CGDirectDisplayID?
+    private let fileIdentity: FileIdentity?
+
+    init(id: UUID = UUID(), image: CGImage, mode: CaptureMode, format: String, file: URL?, displayID: CGDirectDisplayID?) {
+        self.id = id
+        self.image = image
+        self.mode = mode
+        self.format = format
+        self.file = file
+        self.displayID = displayID
+        fileIdentity = file.flatMap(FileIdentity.init)
+    }
+
+    var availableFile: URL? {
+        guard let file, let fileIdentity, FileIdentity(file) == fileIdentity else { return nil }
+        return file
+    }
+
+    func saving(to file: URL) -> Self {
+        Self(id: id, image: image, mode: mode, format: format, file: file, displayID: displayID)
+    }
+
+    private struct FileIdentity: Equatable {
+        let volume: NSNumber
+        let inode: NSNumber
+        let size: NSNumber
+        let modified: Date
+
+        init?(_ file: URL) {
+            guard let info = try? FileManager.default.attributesOfItem(atPath: file.path),
+                  info[.type] as? FileAttributeType == .typeRegular,
+                  let volume = info[.systemNumber] as? NSNumber, let inode = info[.systemFileNumber] as? NSNumber,
+                  let size = info[.size] as? NSNumber, let modified = info[.modificationDate] as? Date else { return nil }
+            self.volume = volume
+            self.inode = inode
+            self.size = size
+            self.modified = modified
+        }
+    }
+}
+
+struct CaptureDragFile {
+    private static let retention: TimeInterval = 3_600
+    private static var root: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("xtools-screenshot-drags", isDirectory: true)
+    }
+    let url: URL
+    private let directory: URL
+
+    init(result: CaptureResult) throws {
+        let fs = FileManager.default
+        let parent = Self.root
+        try fs.createDirectory(at: parent, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let properties = try fs.attributesOfItem(atPath: parent.path)
+        guard properties[.type] as? FileAttributeType == .typeDirectory else { throw CocoaError(.fileWriteInvalidFileName) }
+        Self.removeExpired()
+        let dir = parent.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fs.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        do {
+            // A receiver can read the URL much later. Always offer the capture's own pixels.
+            let format = result.file == nil ? "png" : result.format
+            let name = result.file?.lastPathComponent ?? "XTools " + String(result.id.uuidString.prefix(8)) + "." + format
+            let file = dir.appendingPathComponent(name)
+            try CaptureRaster.encode(result.image, format: format).write(to: file, options: .withoutOverwriting)
+            try fs.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            url = file
+            directory = dir
+        } catch {
+            try? fs.removeItem(at: dir)
+            throw error
+        }
+    }
+
+    func finish(accepted: Bool) {
+        if accepted {
+            // Web upload targets can read the URL after the drag has ended.
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + Self.retention) {
+                try? FileManager.default.removeItem(at: directory)
+            }
+        } else {
+            try? FileManager.default.removeItem(at: directory)
+        }
+    }
+
+    static func removeExpired() {
+        let fs = FileManager.default
+        let parent = root
+        guard (try? fs.attributesOfItem(atPath: parent.path)[.type] as? FileAttributeType) == .typeDirectory else { return }
+        guard let entries = try? fs.contentsOfDirectory(at: parent, includingPropertiesForKeys: [.creationDateKey, .isDirectoryKey]) else { return }
+        let cutoff = Date().addingTimeInterval(-retention)
+        for entry in entries where UUID(uuidString: entry.lastPathComponent) != nil {
+            guard let attrs = try? entry.resourceValues(forKeys: [.creationDateKey, .isDirectoryKey]),
+                  attrs.isDirectory == true, let date = attrs.creationDate, date < cutoff else { continue }
+            try? fs.removeItem(at: entry)
+        }
+    }
+}

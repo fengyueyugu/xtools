@@ -1,0 +1,261 @@
+import AppKit
+
+struct VerticalCapture {
+    enum Match: Equatable { case added(Int), unchanged, uncertain }
+    static let maxPixels = 32_000_000
+    private var sections: [CGImage]
+    private var previous: Fingerprint
+    let width: Int
+    private(set) var height: Int
+    var count: Int { sections.count }
+
+    init(_ first: CGImage) throws {
+        guard first.width >= 32, first.height >= 32 else { throw ScrollAreaError.small }
+        guard first.width <= Self.maxPixels / first.height else { throw AreaCaptureError.largeImage }
+        previous = try Fingerprint(first)
+        width = first.width
+        height = first.height
+        sections = [first]
+    }
+
+    mutating func append(_ image: CGImage) throws -> Match {
+        guard image.width == width, image.height == previous.height else { throw AreaCaptureError.displayChanged }
+        let next = try Fingerprint(image)
+        if next.pixels == previous.pixels { return .unchanged }
+        guard let offset = previous.shift(to: next) else { return .uncertain }
+        guard sections.count < 24, height + offset <= Self.maxPixels / width else { throw AreaCaptureError.largeImage }
+        guard let bottom = image.cropping(to: CGRect(x: 0, y: image.height - offset, width: width, height: offset)) else {
+            throw AreaCaptureError.image
+        }
+        // Copy the strip into its own buffer so retained strips do not keep entire source frames alive.
+        let strip = try CaptureRaster.context(width: width, height: offset)
+        strip.draw(bottom, in: CGRect(x: 0, y: 0, width: width, height: offset))
+        guard let section = strip.makeImage() else { throw AreaCaptureError.image }
+        sections.append(section)
+        previous = next
+        height += offset
+        return .added(offset)
+    }
+
+    func image(maxSide: Int? = nil) throws -> CGImage {
+        let scale = min(1, Double(maxSide ?? max(width, height)) / Double(max(width, height)))
+        let w = max(1, Int((Double(width) * scale).rounded()))
+        let h = max(1, Int((Double(height) * scale).rounded()))
+        let ctx = try CaptureRaster.context(width: w, height: h)
+        ctx.interpolationQuality = scale == 1 ? .none : .high
+        var top = height
+        for section in sections {
+            let bottom = top - section.height
+            let y0 = (Double(bottom) * scale).rounded(), y1 = (Double(top) * scale).rounded()
+            if y1 > y0 { ctx.draw(section, in: CGRect(x: 0, y: y0, width: Double(w), height: y1 - y0)) }
+            top = bottom
+        }
+        guard let composite = ctx.makeImage() else { throw AreaCaptureError.image }
+        return composite
+    }
+
+    private struct Fingerprint {
+        static let samples = 40
+        let height: Int
+        let pixels: [UInt8]
+
+        init(_ image: CGImage) throws {
+            let width = Self.samples
+            height = image.height
+            guard let ctx = CGContext(data: nil, width: width, height: image.height, bitsPerComponent: 8,
+                                      bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+                                      bitmapInfo: CGImageAlphaInfo.none.rawValue),
+                  let data = ctx.data else { throw AreaCaptureError.image }
+            ctx.setFillColor(gray: 1, alpha: 1)
+            let rect = CGRect(x: 0, y: 0, width: width, height: image.height)
+            ctx.fill(rect)
+            ctx.interpolationQuality = .low
+            ctx.draw(image, in: rect)
+            pixels = Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self), count: width * image.height))
+        }
+
+        func shift(to next: Self) -> Int? {
+            var candidates: [(offset: Int, error: Double)] = []
+            let limit = height * 2 / 3
+            guard limit >= 4 else { return nil }
+            for offset in -limit...limit {
+                let overlap = height - abs(offset)
+                let previousStart = max(0, offset)
+                let nextStart = max(0, -offset)
+                // Leave a margin near the edges so a small persistent top bar is not mistaken for new content.
+                let margin = min(height / 7, overlap / 4)
+                let end = overlap - margin
+                let step = max(1, (end - margin) / 28)
+                var difference = 0
+                var samples = 0
+                for row in stride(from: margin, to: end, by: step) {
+                    let left = (row + previousStart) * Self.samples
+                    let right = (row + nextStart) * Self.samples
+                    for column in 0..<Self.samples {
+                        difference += abs(Int(pixels[left + column]) - Int(next.pixels[right + column]))
+                    }
+                    samples += Self.samples
+                }
+                if samples > 0 { candidates.append((offset, Double(difference) / Double(samples))) }
+            }
+            guard let best = candidates.min(by: { $0.error < $1.error }), best.offset >= 4, best.error <= 6 else { return nil }
+            let alternative = candidates.lazy.filter { abs($0.offset - best.offset) >= 5 }.map(\.error).min()
+            guard let alternative, alternative - best.error >= 1.25 else { return nil }
+            return best.offset
+        }
+    }
+}
+
+enum ScrollAreaError: LocalizedError {
+    case small, acrossDisplays
+    var errorDescription: String? {
+        switch self {
+        case .small: return "请框选更大的滚动区域。"
+        case .acrossDisplays: return "请在同一块屏幕上框选滚动区域。"
+        }
+    }
+}
+
+@MainActor final class ScrollingCaptureSession: NSObject {
+    private let region: CaptureRegion
+    private let snapshot: (CGRect) async throws -> CGImage
+    private let deliver: (CGImage, CaptureDestination) throws -> Void
+    private var capture: VerticalCapture
+    private var panel: NSPanel?
+    private var completion: CheckedContinuation<Void, Error>?
+    private var work: Task<Void, Never>?
+    private let state = NSTextField(wrappingLabelWithString: "")
+    private let preview = NSImageView()
+    private var nextButton: NSButton?
+    private var outputButtons: [NSButton] = []
+
+    init(first: CGImage, region: CaptureRegion, snapshot: @escaping (CGRect) async throws -> CGImage,
+         deliver: @escaping (CGImage, CaptureDestination) throws -> Void) throws {
+        capture = try VerticalCapture(first)
+        self.region = region
+        self.snapshot = snapshot
+        self.deliver = deliver
+        super.init()
+    }
+
+    func run() async throws {
+        try Task.checkCancellation()
+        try await withCheckedThrowingContinuation { continuation in
+            completion = continuation
+            NotificationCenter.default.addObserver(self, selector: #selector(screenChanged),
+                                                   name: NSApplication.didChangeScreenParametersNotification, object: nil)
+            NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(cancel),
+                                                               name: NSWorkspace.willSleepNotification, object: nil)
+            show()
+        }
+    }
+
+    @objc func cancel() { finish(.failure(CancellationError())) }
+    @objc private func screenChanged() { finish(.failure(AreaCaptureError.displayChanged)) }
+
+    private func finish(_ result: Result<Void, Error>) {
+        guard let completion else { return }
+        self.completion = nil
+        work?.cancel()
+        work = nil
+        NotificationCenter.default.removeObserver(self)
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        panel?.close()
+        panel = nil
+        completion.resume(with: result)
+    }
+
+    @objc private func next() {
+        guard work == nil else { return }
+        guard let rect = region.rect(for: CaptureDisplay.current) else { screenChanged(); return }
+        setWorking(true)
+        state.stringValue = "正在核对重叠区域…"
+        work = Task { [weak self, snapshot] in
+            do {
+                let image = try await snapshot(rect)
+                guard let self, !Task.isCancelled, self.completion != nil else { return }
+                let match = try self.capture.append(image)
+                switch match {
+                case .added: self.refresh()
+                case .unchanged: self.state.stringValue = "画面没变，请向下滚动一小段。"
+                case .uncertain: self.state.stringValue = "这段未拼接。请滚回与上段重叠的位置，再向下滚动一小段。"
+                }
+                self.work = nil
+                self.setWorking(false)
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                self.state.stringValue = error.localizedDescription
+                self.work = nil
+                self.setWorking(false)
+            }
+        }
+    }
+
+    @objc private func copyComposite() { output(.clipboard) }
+    @objc private func saveComposite() { output(.file) }
+
+    private func output(_ destination: CaptureDestination) {
+        guard work == nil else { return }
+        do {
+            try deliver(capture.image(), destination)
+            finish(.success(()))
+        }
+        catch { state.stringValue = error.localizedDescription }
+    }
+
+    private func refresh() {
+        state.stringValue = "\(capture.count) 段 · \(capture.width) × \(capture.height) px"
+        if let image = try? capture.image(maxSide: 420) { preview.image = NSImage(cgImage: image, size: .zero) }
+    }
+
+    private func setWorking(_ busy: Bool) {
+        nextButton?.isEnabled = !busy
+        outputButtons.forEach { $0.isEnabled = !busy }
+    }
+
+    private func show() {
+        let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 278, height: 315),
+                            styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.title = "滚动长截图"
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        let view = NSView(frame: CGRect(x: 0, y: 0, width: 278, height: 315))
+        let guide = NSTextField(wrappingLabelWithString: "手动向下滚动，每次保留至少三分之一重叠。框选时避开固定底栏。")
+        guide.font = .systemFont(ofSize: 12)
+        guide.textColor = .secondaryLabelColor
+        guide.frame = CGRect(x: 14, y: 255, width: 250, height: 46)
+        view.addSubview(guide)
+        preview.frame = CGRect(x: 14, y: 105, width: 250, height: 140)
+        preview.imageScaling = .scaleProportionallyUpOrDown
+        preview.setAccessibilityLabel("长截图拼接预览")
+        view.addSubview(preview)
+        state.frame = CGRect(x: 14, y: 59, width: 250, height: 40)
+        state.font = .systemFont(ofSize: 12, weight: .medium)
+        view.addSubview(state)
+        let actions: [(String, Selector, CGFloat, CGFloat)] = [
+            ("采集下一段", #selector(next), 10, 98), ("复制", #selector(copyComposite), 108, 51),
+            ("保存", #selector(saveComposite), 159, 51), ("取消", #selector(cancel), 210, 58)
+        ]
+        for (name, action, x, width) in actions {
+            let button = NSButton(title: name, target: self, action: action)
+            button.bezelStyle = .rounded
+            button.frame = CGRect(x: x, y: 14, width: width, height: 32)
+            view.addSubview(button)
+            if action == #selector(next) { nextButton = button }
+            if action == #selector(copyComposite) || action == #selector(saveComposite) { outputButtons.append(button) }
+        }
+        panel.contentView = view
+        if let screen = NSScreen.screens.first(where: { $0.frame.contains(CGPoint(x: region.rect.midX, y: region.rect.midY)) })
+            ?? NSScreen.main {
+            let visible = screen.visibleFrame
+            let x = region.rect.midX > visible.midX ? visible.minX + 12 : visible.maxX - panel.frame.width - 12
+            panel.setFrameOrigin(CGPoint(x: x, y: visible.minY + 24))
+        }
+        self.panel = panel
+        refresh()
+        panel.orderFrontRegardless()
+    }
+}

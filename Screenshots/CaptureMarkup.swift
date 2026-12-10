@@ -1,29 +1,35 @@
 import AppKit
+import CoreText
 import ImageIO
 import ScreenCaptureKit
 import UniformTypeIdentifiers
 
 enum MarkupTool: CaseIterable {
-    case arrow, rectangle, cover
+    case arrow, rectangle, cover, text, number
 }
 
 struct CaptureMark {
     let tool: MarkupTool
     let start: CGPoint
     var end: CGPoint
+    var caption = ""
 
     var isVisible: Bool {
         switch tool {
         case .arrow: return hypot(end.x - start.x, end.y - start.y) >= 4
         case .rectangle, .cover: return abs(end.x - start.x) >= 2 && abs(end.y - start.y) >= 2
+        case .text, .number: return !caption.isEmpty
         }
     }
 
     /// Coordinates are in points, relative to the lower-left corner of the captured region.
-    func draw(in context: CGContext) {
+    func draw(in context: CGContext, bounds: CGRect = .infinite) {
         guard isVisible else { return }
         let path = CGMutablePath()
         switch tool {
+        case .text, .number:
+            drawCaption(in: context, bounds: bounds)
+            return
         case .cover:
             context.saveGState()
             context.setShouldAntialias(false)
@@ -53,6 +59,71 @@ struct CaptureMark {
         }
         context.restoreGState()
     }
+
+    private func drawCaption(in context: CGContext, bounds: CGRect) {
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 14, weight: .semibold),
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: 1, alpha: 1)
+        ]
+        let raw = CTLineCreateWithAttributedString(NSAttributedString(string: caption, attributes: attributes))
+        let available = max(1, bounds.width - 14)
+        let line: CTLine
+        if CTLineGetTypographicBounds(raw, nil, nil, nil) > available {
+            let ellipsis = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: attributes))
+            line = CTLineCreateTruncatedLine(raw, available, .end, ellipsis) ?? ellipsis
+        } else { line = raw }
+        var ascent: CGFloat = 0, descent: CGFloat = 0
+        let textWidth = CTLineGetTypographicBounds(line, &ascent, &descent, nil)
+        let height: CGFloat = 26
+        let width = max(height, ceil(textWidth) + 14)
+        let x = min(max(bounds.minX, start.x - (tool == .number ? width / 2 : 0)), max(bounds.minX, bounds.maxX - width))
+        let y = min(max(bounds.minY, start.y - height / 2), max(bounds.minY, bounds.maxY - height))
+        let plate = CGRect(x: x, y: y, width: width, height: height)
+        let radius = tool == .number ? height / 2 : 5
+        context.saveGState()
+        context.setFillColor(CGColor(srgbRed: 0.66, green: 0.09, blue: 0.12, alpha: 1))
+        context.addPath(CGPath(roundedRect: plate, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        context.fillPath()
+        context.textMatrix = .identity
+        context.textPosition = CGPoint(x: plate.midX - textWidth / 2, y: plate.midY - (ascent - descent) / 2)
+        CTLineDraw(line, context)
+        context.restoreGState()
+    }
+}
+
+struct CaptureDisplay: Equatable {
+    let id: CGDirectDisplayID
+    let frame: CGRect
+    let scale: CGFloat
+
+    @MainActor static var current: [Self] {
+        NSScreen.screens.compactMap { screen in
+            id(of: screen).map { Self(id: $0, frame: screen.frame, scale: screen.backingScaleFactor) }
+        }.sorted { $0.id < $1.id }
+    }
+
+    static func id(of screen: NSScreen) -> CGDirectDisplayID? {
+        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+    }
+
+    static func containingMost(of rect: CGRect, in displays: [Self]) -> CGDirectDisplayID? {
+        displays.max { overlap(of: rect, on: $0.frame) < overlap(of: rect, on: $1.frame) }
+            .flatMap { overlap(of: rect, on: $0.frame) > 0 ? $0.id : nil }
+    }
+
+    private static func overlap(of rect: CGRect, on frame: CGRect) -> CGFloat {
+        let intersection = rect.intersection(frame)
+        return intersection.isNull ? 0 : intersection.width * intersection.height
+    }
+}
+
+struct CaptureRegion {
+    let rect: CGRect
+    let displays: [CaptureDisplay]
+
+    func rect(for displays: [CaptureDisplay]) -> CGRect? {
+        self.displays == displays && !displays.isEmpty ? rect : nil
+    }
 }
 
 enum CaptureGeometry {
@@ -78,6 +149,16 @@ enum CaptureGeometry {
                       y: max(visible.minY + gap, min(preferredY, visible.maxY - gap - size.height)),
                       width: size.width, height: size.height)
     }
+
+    static func nudge(_ rect: CGRect, by delta: CGVector, resizing: Bool, within frames: [CGRect]) -> CGRect? {
+        let proposed = resizing
+            ? CGRect(origin: rect.origin, size: CGSize(width: rect.width + delta.dx, height: rect.height + delta.dy))
+            : rect.offsetBy(dx: delta.dx, dy: delta.dy)
+        let bounds = frames.reduce(CGRect.null) { $0.union($1) }
+        guard proposed.size.width >= 3, proposed.size.height >= 3, bounds.contains(proposed),
+              frames.contains(where: { $0.intersects(proposed) }) else { return nil }
+        return proposed
+    }
 }
 
 struct CaptureTile {
@@ -99,8 +180,10 @@ enum AreaCaptureError: LocalizedError {
 }
 
 enum CaptureRaster {
-    private static func context(width: Int, height: Int) throws -> CGContext {
-        guard width > 0, height > 0, width <= 64_000_000 / height else { throw AreaCaptureError.largeImage }
+    static let maxPixels = 64_000_000
+
+    static func context(width: Int, height: Int) throws -> CGContext {
+        guard width > 0, height > 0, width <= maxPixels / height else { throw AreaCaptureError.largeImage }
         guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
             bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw AreaCaptureError.image }
@@ -127,7 +210,7 @@ enum CaptureRaster {
         let frame = CGRect(origin: .zero, size: size)
         ctx.draw(image, in: frame)
         ctx.clip(to: frame)
-        for mark in marks { mark.draw(in: ctx) }
+        for mark in marks { mark.draw(in: ctx, bounds: frame) }
         guard let rendered = ctx.makeImage() else { throw AreaCaptureError.image }
         return rendered
     }
@@ -139,9 +222,23 @@ enum CaptureRaster {
         let data = NSMutableData()
         guard let dest = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil)
         else { throw AreaCaptureError.image }
-        CGImageDestinationAddImage(dest, image, nil)
+        let properties: CFDictionary? = format == "jpg" ? [kCGImageDestinationBackgroundColor: CGColor(gray: 1, alpha: 1)] as CFDictionary : nil
+        CGImageDestinationAddImage(dest, image, properties)
         guard CGImageDestinationFinalize(dest) else { throw AreaCaptureError.image }
         return data as Data
+    }
+
+    static func preview(_ image: CGImage, maxSide: Int) throws -> CGImage {
+        let longest = max(image.width, image.height)
+        guard longest > maxSide else { return image }
+        let scale = Double(maxSide) / Double(longest)
+        let width = max(1, Int((Double(image.width) * scale).rounded()))
+        let height = max(1, Int((Double(image.height) * scale).rounded()))
+        let ctx = try context(width: width, height: height)
+        ctx.interpolationQuality = .high
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let resized = ctx.makeImage() else { throw AreaCaptureError.image }
+        return resized
     }
 
     @MainActor static func captureTile(_ rect: CGRect, on screen: NSScreen, filter: SCContentFilter) async throws -> CaptureTile {
@@ -150,7 +247,7 @@ enum CaptureRaster {
         let scale = screen.backingScaleFactor
         config.width = Int((rect.width * scale).rounded())
         config.height = Int((rect.height * scale).rounded())
-        guard config.width > 0, config.height > 0, config.width <= 64_000_000 / config.height else {
+        guard config.width > 0, config.height > 0, config.width <= maxPixels / config.height else {
             throw AreaCaptureError.largeImage
         }
         config.showsCursor = false
@@ -167,15 +264,15 @@ enum CaptureRaster {
         let screens = NSScreen.screens
         let scale = screens.filter { $0.frame.intersects(selection) }.map(\.backingScaleFactor).max() ?? 1
         let pixelWidth = (selection.width * scale).rounded(), pixelHeight = (selection.height * scale).rounded()
-        guard pixelWidth > 0, pixelHeight > 0, pixelWidth * pixelHeight <= 64_000_000 else {
+        guard pixelWidth > 0, pixelHeight > 0, pixelWidth * pixelHeight <= Double(maxPixels) else {
             throw AreaCaptureError.largeImage
         }
         var tiles: [CaptureTile] = []
         for screen in screens {
             let rect = screen.frame.intersection(selection)
             guard !rect.isNull && !rect.isEmpty else { continue }
-            guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
-                  let display = content.displays.first(where: { $0.displayID == id.uint32Value }) else {
+            guard let id = CaptureDisplay.id(of: screen),
+                  let display = content.displays.first(where: { $0.displayID == id }) else {
                 throw AreaCaptureError.displayChanged
             }
             guard excludingApp == nil || !excluded.isEmpty else { throw AreaCaptureError.image }
