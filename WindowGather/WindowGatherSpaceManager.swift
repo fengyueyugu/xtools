@@ -7,14 +7,74 @@ struct SpaceShortcut {
     let flags: CGEventFlags
 }
 
-struct SpaceCreationResult {
-    let created: Bool
+struct DisplaySpaceInfo: Identifiable, Equatable {
+    let spaceID: Int
+    let index: Int          // 0-based among desktop spaces on this display
+    let isCurrent: Bool
+
+    var id: Int { spaceID }
+    var title: String { "桌面 \(index + 1)" }
+}
+
+struct SpaceTransitionResult {
+    let succeeded: Bool
+    let targetSpaceID: Int?
     let stepsFromPreviousSpace: Int
     let message: String?
 }
 
 @MainActor enum WindowGatherSpaceManager {
     private static let missionControlURL = URL(fileURLWithPath: "/System/Applications/Mission Control.app")
+
+    private typealias MainConnFn = @convention(c) () -> Int32
+    private typealias CopyManagedDisplaySpacesFn = @convention(c) (Int32) -> CFArray?
+
+    private static let skyLightHandle: UnsafeMutableRawPointer? = dlopen(
+        "/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight",
+        RTLD_LAZY
+    )
+
+    private static var mainConnectionID: Int32? {
+        guard let handle = skyLightHandle,
+              let sym = dlsym(handle, "SLSMainConnectionID") else { return nil }
+        let fn = unsafeBitCast(sym, to: MainConnFn.self)
+        return fn()
+    }
+
+    /// Read-only query of all desktop Spaces on a given display UUID (works with SIP enabled on macOS 14–27).
+    static func listSpaces(for displayID: String) -> [DisplaySpaceInfo] {
+        guard let conn = mainConnectionID,
+              let handle = skyLightHandle,
+              let sym = dlsym(handle, "SLSCopyManagedDisplaySpaces") else {
+            return []
+        }
+        let copySpaces = unsafeBitCast(sym, to: CopyManagedDisplaySpacesFn.self)
+        guard let rawDisplays = copySpaces(conn) as? [[String: Any]] else { return [] }
+
+        let matched = rawDisplays.first {
+            ($0["Display Identifier"] as? String)?.caseInsensitiveCompare(displayID) == .orderedSame
+        } ?? (rawDisplays.count == 1 ? rawDisplays.first : nil)
+
+        guard let displayDict = matched,
+              let spaces = displayDict["Spaces"] as? [[String: Any]] else {
+            return []
+        }
+        let currentID = (displayDict["Current Space"] as? [String: Any])?["ManagedSpaceID"] as? Int
+
+        var result: [DisplaySpaceInfo] = []
+        var desktopIndex = 0
+        for space in spaces {
+            let type = space["type"] as? Int ?? 0
+            guard type == 0, let sid = space["ManagedSpaceID"] as? Int else { continue }
+            result.append(DisplaySpaceInfo(spaceID: sid, index: desktopIndex, isCurrent: sid == currentID))
+            desktopIndex += 1
+        }
+        return result
+    }
+
+    static func currentSpaceID(for displayID: String) -> Int? {
+        listSpaces(for: displayID).first(where: \.isCurrent)?.spaceID
+    }
 
     static func readSpaceSwitchShortcut(right: Bool) -> SpaceShortcut {
         let keyID = right ? "81" : "79"
@@ -41,18 +101,139 @@ struct SpaceCreationResult {
         return SpaceShortcut(keyCode: keyCode, flags: flags)
     }
 
-    static func createAndSwitchToNewBlankSpace(on targetDisplay: MenuBarDisplay) async -> SpaceCreationResult {
+    /// Switches targetDisplay to an already-existing desktop Space by index (0-based).
+    static func switchToExistingSpace(_ target: DisplaySpaceInfo, on targetDisplay: MenuBarDisplay) async -> SpaceTransitionResult {
+        if currentSpaceID(for: targetDisplay.id) == target.spaceID {
+            return SpaceTransitionResult(succeeded: true, targetSpaceID: target.spaceID, stepsFromPreviousSpace: 0, message: nil)
+        }
         guard AXIsProcessTrusted() else {
-            return SpaceCreationResult(created: false, stepsFromPreviousSpace: 0, message: "需要「辅助功能」权限才能创建新的系统桌面。")
+            return SpaceTransitionResult(succeeded: false, targetSpaceID: nil, stepsFromPreviousSpace: 0, message: "需要「辅助功能」权限才能切换系统桌面。")
         }
-        let missionControlHosts = missionControlHostElements()
-        guard !missionControlHosts.isEmpty else {
-            return SpaceCreationResult(created: false, stepsFromPreviousSpace: 0, message: "未找到系统窗口管理器（WindowManager / Dock）进程。")
+        let hosts = missionControlHostElements()
+        guard !hosts.isEmpty else {
+            return SpaceTransitionResult(succeeded: false, targetSpaceID: nil, stepsFromPreviousSpace: 0, message: "未找到系统窗口管理器（WindowManager）进程。")
         }
 
-        let bounds = targetDisplay.bounds
+        let beforeSpaces = listSpaces(for: targetDisplay.id)
+        let prevIndex = beforeSpaces.firstIndex(where: \.isCurrent) ?? 0
 
-        // Open Mission Control cleanly without touching any screen corner (avoids triggering Hot Corners).
+        await openMissionControl()
+
+        var snapshot = MissionControlSpacesSnapshot(spaceButtons: [], selectedIndex: nil, addButton: nil)
+        for _ in 0..<8 {
+            try? await Task.sleep(nanoseconds: 130_000_000)
+            snapshot = inspectMissionControlSpaces(hosts: hosts, displayBounds: targetDisplay.bounds)
+            if snapshot.spaceButtons.count > target.index {
+                break
+            }
+        }
+
+        guard snapshot.spaceButtons.indices.contains(target.index) else {
+            postKeyCombo(keyCode: 53, flags: [])
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            return SpaceTransitionResult(succeeded: false, targetSpaceID: nil, stepsFromPreviousSpace: 0, message: "未能在调度中心定位「\(target.title)」。")
+        }
+
+        _ = AXUIElementPerformAction(snapshot.spaceButtons[target.index], kAXPressAction as CFString)
+
+        // Wait until SkyLight confirms the display actually switched to target.spaceID.
+        var switched = false
+        for _ in 0..<12 {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            if currentSpaceID(for: targetDisplay.id) == target.spaceID {
+                switched = true
+                break
+            }
+        }
+        try? await Task.sleep(nanoseconds: 250_000_000)
+
+        return SpaceTransitionResult(
+            succeeded: switched,
+            targetSpaceID: switched ? target.spaceID : currentSpaceID(for: targetDisplay.id),
+            stepsFromPreviousSpace: abs(target.index - prevIndex),
+            message: switched ? nil : "未能切换到「\(target.title)」。"
+        )
+    }
+
+    /// Creates a brand-new blank desktop Space on targetDisplay and switches targetDisplay to it.
+    static func createAndSwitchToNewBlankSpace(on targetDisplay: MenuBarDisplay) async -> SpaceTransitionResult {
+        guard AXIsProcessTrusted() else {
+            return SpaceTransitionResult(succeeded: false, targetSpaceID: nil, stepsFromPreviousSpace: 0, message: "需要「辅助功能」权限才能创建新的系统桌面。")
+        }
+        let hosts = missionControlHostElements()
+        guard !hosts.isEmpty else {
+            return SpaceTransitionResult(succeeded: false, targetSpaceID: nil, stepsFromPreviousSpace: 0, message: "未找到系统窗口管理器（WindowManager）进程。")
+        }
+
+        let beforeSpaces = listSpaces(for: targetDisplay.id)
+        let beforeIDs = Set(beforeSpaces.map(\.spaceID))
+        let prevIndex = beforeSpaces.firstIndex(where: \.isCurrent) ?? max(0, beforeSpaces.count - 1)
+
+        await openMissionControl()
+
+        var snapshot = MissionControlSpacesSnapshot(spaceButtons: [], selectedIndex: nil, addButton: nil)
+        for _ in 0..<8 {
+            try? await Task.sleep(nanoseconds: 140_000_000)
+            snapshot = inspectMissionControlSpaces(hosts: hosts, displayBounds: targetDisplay.bounds)
+            if snapshot.addButton != nil {
+                break
+            }
+        }
+
+        guard let addButton = snapshot.addButton else {
+            postKeyCombo(keyCode: 53, flags: [])
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            return SpaceTransitionResult(succeeded: false, targetSpaceID: nil, stepsFromPreviousSpace: 0, message: "未能在调度中心定位「+ 新建桌面」按钮。")
+        }
+
+        let beforeButtonCount = snapshot.spaceButtons.count
+        _ = AXUIElementPerformAction(addButton, kAXPressAction as CFString)
+
+        var afterSnapshot = snapshot
+        for _ in 0..<12 {
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            afterSnapshot = inspectMissionControlSpaces(hosts: hosts, displayBounds: targetDisplay.bounds)
+            if afterSnapshot.spaceButtons.count > beforeButtonCount {
+                break
+            }
+        }
+
+        let afterSpaces = listSpaces(for: targetDisplay.id)
+        let newSpace = afterSpaces.first { !beforeIDs.contains($0.spaceID) } ?? afterSpaces.last
+        let created = afterSnapshot.spaceButtons.count > beforeButtonCount || (newSpace != nil && !beforeIDs.contains(newSpace!.spaceID))
+
+        if created, let newestButton = afterSnapshot.spaceButtons.last {
+            _ = AXUIElementPerformAction(newestButton, kAXPressAction as CFString)
+        } else {
+            postKeyCombo(keyCode: 53, flags: [])
+        }
+
+        // Wait until SkyLight confirms the display actually landed on the new Space.
+        var landedID: Int?
+        if let expectedID = newSpace?.spaceID {
+            for _ in 0..<14 {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                if currentSpaceID(for: targetDisplay.id) == expectedID {
+                    landedID = expectedID
+                    break
+                }
+            }
+        }
+        try? await Task.sleep(nanoseconds: 280_000_000)
+
+        let finalSpaces = listSpaces(for: targetDisplay.id)
+        let finalIndex = finalSpaces.firstIndex(where: { $0.spaceID == landedID }) ?? max(0, finalSpaces.count - 1)
+        let steps = max(1, finalIndex - prevIndex)
+
+        return SpaceTransitionResult(
+            succeeded: created && landedID != nil,
+            targetSpaceID: landedID ?? currentSpaceID(for: targetDisplay.id),
+            stepsFromPreviousSpace: steps,
+            message: (created && landedID != nil) ? nil : "新桌面已创建但未能自动切换过去。"
+        )
+    }
+
+    private static func openMissionControl() async {
         let config = NSWorkspace.OpenConfiguration()
         config.activates = false
         do {
@@ -60,135 +241,9 @@ struct SpaceCreationResult {
         } catch {
             postKeyCombo(keyCode: 126, flags: .maskControl)
         }
-
-        // Poll up to ~1s for WindowManager's mc.display -> mc.spaces -> mc.spaces.add tree to populate.
-        var snapshot = MissionControlSpacesSnapshot(spaceButtons: [], selectedIndex: nil, addButton: nil)
-        for _ in 0..<8 {
-            try? await Task.sleep(nanoseconds: 140_000_000)
-            snapshot = inspectMissionControlSpaces(hosts: missionControlHosts, displayBounds: bounds)
-            if snapshot.addButton != nil {
-                break
-            }
-        }
-
-        guard let addButton = snapshot.addButton else {
-            postKeyCombo(keyCode: 53, flags: []) // Exit Mission Control cleanly
-            try? await Task.sleep(nanoseconds: 250_000_000)
-            return SpaceCreationResult(
-                created: false,
-                stepsFromPreviousSpace: 0,
-                message: "系统调度中心未向辅助功能暴露「+ 新建桌面」按钮，已在当前桌面为您完成汇聚并开启顶部悬浮切换条。"
-            )
-        }
-
-        let beforeCount = snapshot.spaceButtons.count
-        let previousIndex = snapshot.selectedIndex ?? max(0, beforeCount - 1)
-
-        // Trigger mc.spaces.add strictly via AXPress (zero mouse warping, zero corner clicks).
-        let pressStatus = AXUIElementPerformAction(addButton, kAXPressAction as CFString)
-
-        // Wait until the new Space appears in mc.spaces.list.
-        var afterSnapshot = snapshot
-        for _ in 0..<12 {
-            try? await Task.sleep(nanoseconds: 130_000_000)
-            afterSnapshot = inspectMissionControlSpaces(hosts: missionControlHosts, displayBounds: bounds)
-            if afterSnapshot.spaceButtons.count > beforeCount {
-                break
-            }
-        }
-
-        let created = afterSnapshot.spaceButtons.count > beforeCount
-        let newCount = afterSnapshot.spaceButtons.count
-        let targetSpaceIndex = max(0, newCount - 1)
-        let stepsFromPrevious = max(1, targetSpaceIndex - previousIndex)
-
-        // Switch directly to the newly created rightmost blank Space (also exits Mission Control).
-        if created, let newestSpace = afterSnapshot.spaceButtons.last {
-            _ = AXUIElementPerformAction(newestSpace, kAXPressAction as CFString)
-        } else {
-            postKeyCombo(keyCode: 53, flags: [])
-        }
-
-        try? await Task.sleep(nanoseconds: 550_000_000)
-
-        return SpaceCreationResult(
-            created: created,
-            stepsFromPreviousSpace: stepsFromPrevious,
-            message: created ? nil : (pressStatus == .success ? "新桌面未在预期时间内出现，已在当前桌面为您完成汇聚。" : "无法触发新建桌面动作，已在当前桌面为您完成汇聚。")
-        )
     }
 
-    /// Moves windows that resided on the target display's previous Space into the newly created Space
-    /// by holding the window titlebar and invoking macOS's native Space-switch shortcut (SIP-safe).
-    static func bringWindowsFromPreviousSpace(
-        apps: [(pid: pid_t, preferredTitle: String)],
-        stepsRight: Int,
-        targetDisplay: MenuBarDisplay
-    ) async {
-        guard !apps.isEmpty, stepsRight > 0, AXIsProcessTrusted() else { return }
-        let leftShortcut = readSpaceSwitchShortcut(right: false)
-        let rightShortcut = readSpaceSwitchShortcut(right: true)
-        let bounds = targetDisplay.bounds
-        let focusPoint = CGPoint(x: bounds.midX, y: bounds.midY)
-
-        for app in apps {
-            guard let running = NSRunningApplication(processIdentifier: app.pid), !running.isTerminated else { continue }
-
-            // Return to the previous Space on targetDisplay.
-            CGWarpMouseCursorPosition(focusPoint)
-            for _ in 0..<stepsRight {
-                postKeyCombo(keyCode: leftShortcut.keyCode, flags: leftShortcut.flags)
-                try? await Task.sleep(nanoseconds: 420_000_000)
-            }
-
-            if running.isHidden { running.unhide() }
-            WindowGatherAX.bringApplicationToFront(pid: app.pid)
-            running.activate()
-            try? await Task.sleep(nanoseconds: 140_000_000)
-
-            guard let axWindow = WindowGatherAX.primaryWindow(for: app.pid, preferredTitle: app.preferredTitle),
-                  let winFrame = WindowGatherAX.frame(of: axWindow) else {
-                // Step back to new Space before continuing.
-                for _ in 0..<stepsRight {
-                    postKeyCombo(keyCode: rightShortcut.keyCode, flags: rightShortcut.flags)
-                    try? await Task.sleep(nanoseconds: 420_000_000)
-                }
-                continue
-            }
-
-            if WindowGatherAX.isMinimized(axWindow) {
-                AXUIElementSetAttributeValue(axWindow, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
-                try? await Task.sleep(nanoseconds: 120_000_000)
-            }
-            if WindowGatherAX.isFullscreen(axWindow) {
-                AXUIElementSetAttributeValue(axWindow, "AXFullScreen" as CFString, kCFBooleanFalse)
-                try? await Task.sleep(nanoseconds: 500_000_000)
-            }
-            WindowGatherAX.raise(axWindow)
-            try? await Task.sleep(nanoseconds: 100_000_000)
-
-            let currentFrame = WindowGatherAX.frame(of: axWindow) ?? winFrame
-            // Pick a safe point on the titlebar strictly below the menu bar and away from traffic lights.
-            let grabX = min(currentFrame.maxX - 36, currentFrame.minX + max(110, currentFrame.width * 0.45))
-            let minSafeY = bounds.minY + targetDisplay.barHeight + 12
-            let grabY = max(minSafeY, currentFrame.minY + 14)
-            let grabPoint = CGPoint(x: grabX, y: grabY)
-
-            CGWarpMouseCursorPosition(grabPoint)
-            postMouseEvent(.leftMouseDown, at: grabPoint)
-            try? await Task.sleep(nanoseconds: 140_000_000)
-
-            for _ in 0..<stepsRight {
-                postKeyCombo(keyCode: rightShortcut.keyCode, flags: rightShortcut.flags)
-                try? await Task.sleep(nanoseconds: 460_000_000)
-            }
-
-            postMouseEvent(.leftMouseUp, at: grabPoint)
-            try? await Task.sleep(nanoseconds: 160_000_000)
-        }
-    }
-
-    // MARK: - Mission Control AX Inspection
+    // MARK: - Mission Control AX Inspection (macOS 15–27 WindowManager)
 
     private struct MissionControlSpacesSnapshot {
         let spaceButtons: [AXUIElement]
@@ -220,7 +275,6 @@ struct SpaceCreationResult {
     }
 
     private static func inspectMissionControlSpaces(hosts: [AXUIElement], displayBounds: CGRect) -> MissionControlSpacesSnapshot {
-        // Primary path (macOS 15–27 WindowManager): match mc.display by exact display bounds, then read mc.spaces directly.
         for host in hosts {
             if let displayGroup = findMissionControlDisplayGroup(in: host, matching: displayBounds),
                let spacesGroup = firstChild(of: displayGroup, identifier: "mc.spaces") {
@@ -252,7 +306,6 @@ struct SpaceCreationResult {
         var displayGroups: [(element: AXUIElement, frame: CGRect)] = []
         collectDisplayGroups(element: root, depth: 0, into: &displayGroups)
         guard !displayGroups.isEmpty else { return nil }
-        // Exact / closest bounds match (handles multi-monitor layouts reliably).
         if let exact = displayGroups.first(where: {
             abs($0.frame.minX - displayBounds.minX) <= 4
                 && abs($0.frame.minY - displayBounds.minY) <= 4
@@ -302,14 +355,6 @@ struct SpaceCreationResult {
         guard AXUIElementCopyAttributeValue(element, name as CFString, &raw) == .success,
               let value = raw as? String else { return "" }
         return value
-    }
-
-    // MARK: - CGEvent Helpers
-
-    private static func postMouseEvent(_ type: CGEventType, at point: CGPoint) {
-        let source = CGEventSource(stateID: .combinedSessionState)
-        CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?
-            .post(tap: .cghidEventTap)
     }
 
     private static func postKeyCombo(keyCode: CGKeyCode, flags: CGEventFlags) {

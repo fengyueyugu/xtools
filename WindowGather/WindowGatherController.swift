@@ -10,8 +10,8 @@ enum WindowGatherStep: Int, Equatable {
 }
 
 enum WindowGatherTargetChoice: Equatable {
+    case existingSpace(DisplaySpaceInfo)
     case newBlankDesktop
-    case existingWindow(TargetWindowCandidate)
     case customStage
 }
 
@@ -27,9 +27,9 @@ struct GatheredAppItem: Identifiable, Equatable {
 @MainActor final class WindowGatherController: ObservableObject {
     @Published var step: WindowGatherStep = .selectApps
     @Published private(set) var targetDisplay: MenuBarDisplay?
+    @Published private(set) var availableSpaces: [DisplaySpaceInfo] = []
     @Published private(set) var runningApps: [GatherableApp] = []
     @Published var selectedPIDs: Set<pid_t> = []
-    @Published private(set) var targetWindows: [TargetWindowCandidate] = []
     @Published var targetChoice: WindowGatherTargetChoice = .newBlankDesktop
     @Published private(set) var customStageAppKitFrame: CGRect = .zero
     @Published private(set) var activeStageAppKitFrame: CGRect = .zero
@@ -139,17 +139,17 @@ struct GatheredAppItem: Identifiable, Equatable {
             targetDisplay = displays.first
         }
         guard let targetDisplay else {
+            availableSpaces = []
             runningApps = []
-            targetWindows = []
             return
         }
+        availableSpaces = WindowGatherSpaceManager.listSpaces(for: targetDisplay.id)
         if customStageAppKitFrame == .zero {
             customStageAppKitFrame = WindowGatherGeometry.defaultStageFrame(visibleAppKitFrame: targetDisplay.visibleFrame)
         } else {
             customStageAppKitFrame = WindowGatherGeometry.clampStageFrame(customStageAppKitFrame, within: targetDisplay.visibleFrame)
         }
 
-        let primaryHeight = WindowGatherGeometry.primaryDisplayHeight(screens: screens.map(\.frame))
         let displayBounds = displays.map(\.bounds)
         let targetIndex = displays.firstIndex(where: { $0.id == targetDisplay.id })
         let ownPID = ProcessInfo.processInfo.processIdentifier
@@ -158,7 +158,6 @@ struct GatheredAppItem: Identifiable, Equatable {
         var windowCountByPID: [pid_t: Int] = [:]
         var displaysByPID: [pid_t: Set<String>] = [:]
         var onTargetByPID: [pid_t: Bool] = [:]
-        var candidates: [TargetWindowCandidate] = []
 
         let regularApps = NSWorkspace.shared.runningApplications.filter {
             $0.activationPolicy == .regular && !$0.isTerminated && $0.processIdentifier != ownPID
@@ -168,7 +167,7 @@ struct GatheredAppItem: Identifiable, Equatable {
         for entry in rawInfo {
             guard let layer = entry[kCGWindowLayer as String] as? Int, layer == 0,
                   let pidValue = entry[kCGWindowOwnerPID as String] as? Int32,
-                  let app = appByPID[pidValue],
+                  appByPID[pidValue] != nil,
                   let boundsDict = entry[kCGWindowBounds as String] as? NSDictionary,
                   let axRect = CGRect(dictionaryRepresentation: boundsDict),
                   axRect.width >= 120, axRect.height >= 80 else { continue }
@@ -178,21 +177,6 @@ struct GatheredAppItem: Identifiable, Equatable {
                 displaysByPID[pidValue, default: []].insert(displays[index].name)
                 if index == targetIndex {
                     onTargetByPID[pidValue] = true
-                    let isOnScreen = (entry[kCGWindowIsOnscreen as String] as? Bool) ?? false
-                    if isOnScreen, axRect.width >= 260, axRect.height >= 180 {
-                        let number = entry[kCGWindowNumber as String] as? Int ?? 0
-                        let title = (entry[kCGWindowName as String] as? String) ?? ""
-                        let appKitFrame = WindowGatherGeometry.axToAppKit(axRect, primaryHeight: primaryHeight)
-                        candidates.append(TargetWindowCandidate(
-                            id: "\(pidValue)-\(number)",
-                            pid: pidValue,
-                            windowNumber: number,
-                            appName: app.localizedName ?? "未知应用",
-                            windowTitle: title.isEmpty ? (app.localizedName ?? "主窗口") : title,
-                            axFrame: axRect,
-                            appKitFrame: appKitFrame
-                        ))
-                    }
                 }
             }
         }
@@ -219,11 +203,10 @@ struct GatheredAppItem: Identifiable, Equatable {
 
         let livePIDs = Set(runningApps.map(\.pid))
         selectedPIDs = selectedPIDs.intersection(livePIDs)
-        targetWindows = candidates
 
-        if case .existingWindow(let picked) = targetChoice,
-           !candidates.contains(where: { $0.id == picked.id }) {
-            targetChoice = .newBlankDesktop
+        if case .existingSpace(let picked) = targetChoice,
+           !availableSpaces.contains(where: { $0.spaceID == picked.spaceID }) {
+            targetChoice = availableSpaces.first(where: { !$0.isCurrent }).map { .existingSpace($0) } ?? .newBlankDesktop
         }
     }
 
@@ -332,13 +315,12 @@ struct GatheredAppItem: Identifiable, Equatable {
         closeStagePreview()
 
         let screens = NSScreen.screens
+        let displays = screens.compactMap(MenuBarDisplay.init(screen:))
         let primaryHeight = WindowGatherGeometry.primaryDisplayHeight(screens: screens.map(\.frame))
         let stageAppKit: CGRect
         switch targetChoice {
-        case .newBlankDesktop:
+        case .existingSpace, .newBlankDesktop:
             stageAppKit = WindowGatherGeometry.defaultStageFrame(visibleAppKitFrame: targetDisplay.visibleFrame)
-        case .existingWindow(let candidate):
-            stageAppKit = WindowGatherGeometry.clampStageFrame(candidate.appKitFrame, within: targetDisplay.visibleFrame)
         case .customStage:
             let base = customStageAppKitFrame == .zero
                 ? WindowGatherGeometry.defaultStageFrame(visibleAppKitFrame: targetDisplay.visibleFrame)
@@ -353,8 +335,8 @@ struct GatheredAppItem: Identifiable, Equatable {
             snapshots.removeAll()
         }
 
-        // Capture pre-gather snapshots and identify which selected apps are currently on targetDisplay's old Space.
-        var appsOnOldTargetSpace: [(pid: pid_t, preferredTitle: String)] = []
+        // Capture pre-gather snapshots and identify which selected apps currently live on targetDisplay's current Space.
+        var appsOnOldTargetSpace: [pid_t] = []
         var preferredTitles: [pid_t: String] = [:]
         for appInfo in chosenApps {
             guard let running = NSRunningApplication(processIdentifier: appInfo.pid), !running.isTerminated else { continue }
@@ -372,38 +354,93 @@ struct GatheredAppItem: Identifiable, Equatable {
                     ))
                 }
                 if appInfo.onTargetDisplay {
-                    appsOnOldTargetSpace.append((appInfo.pid, title))
+                    appsOnOldTargetSpace.append(appInfo.pid)
                 }
             }
         }
 
-        if case .newBlankDesktop = targetChoice {
+        let needsSpaceSwitch: Bool
+        switch targetChoice {
+        case .newBlankDesktop:
+            needsSpaceSwitch = true
+        case .existingSpace(let space):
+            needsSpaceSwitch = WindowGatherSpaceManager.currentSpaceID(for: targetDisplay.id) != space.spaceID
+        case .customStage:
+            needsSpaceSwitch = false
+        }
+
+        if needsSpaceSwitch {
+            let transitDisplay = displays.first { $0.id != targetDisplay.id }
+            let choice = targetChoice
             isBusy = true
-            statusNotice = "正在「\(targetDisplay.name)」上创建新的空白系统桌面并移动选中应用…"
+            switch choice {
+            case .newBlankDesktop:
+                statusNotice = "正在「\(targetDisplay.name)」上新建空白桌面并切换过去…"
+            case .existingSpace(let space):
+                statusNotice = "正在切换到「\(targetDisplay.name) · \(space.title)」并移动选中应用…"
+            case .customStage:
+                break
+            }
+
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 defer { self.isBusy = false }
-                let result = await WindowGatherSpaceManager.createAndSwitchToNewBlankSpace(on: targetDisplay)
-                if result.created && !appsOnOldTargetSpace.isEmpty {
-                    await WindowGatherSpaceManager.bringWindowsFromPreviousSpace(
-                        apps: appsOnOldTargetSpace,
-                        stepsRight: result.stepsFromPreviousSpace,
-                        targetDisplay: targetDisplay
-                    )
+
+                // Step 1: On multi-display setups, park apps currently on targetDisplay's old Space onto another display
+                // BEFORE switching targetDisplay's Space. Once targetDisplay switches to the target Space, moving them
+                // back via AXPosition lands them cleanly inside the new/target Space without swooshing back to Space 1!
+                if let transit = transitDisplay, !appsOnOldTargetSpace.isEmpty {
+                    let transitBounds = transit.bounds
+                    for pid in appsOnOldTargetSpace {
+                        guard let axWindow = WindowGatherAX.primaryWindow(for: pid, preferredTitle: preferredTitles[pid]) else { continue }
+                        let currentSize = WindowGatherAX.size(of: axWindow) ?? CGSize(width: 900, height: 640)
+                        let parkedFrame = CGRect(
+                            x: transitBounds.minX + 40,
+                            y: transitBounds.minY + 40,
+                            width: min(currentSize.width, max(420, transitBounds.width - 80)),
+                            height: min(currentSize.height, max(300, transitBounds.height - 80))
+                        )
+                        WindowGatherAX.setFrame(parkedFrame, on: axWindow)
+                    }
+                    try? await Task.sleep(nanoseconds: 160_000_000)
+                }
+
+                // Step 2: Create or switch to the target Space on targetDisplay.
+                let transition: SpaceTransitionResult
+                switch choice {
+                case .newBlankDesktop:
+                    transition = await WindowGatherSpaceManager.createAndSwitchToNewBlankSpace(on: targetDisplay)
+                case .existingSpace(let space):
+                    transition = await WindowGatherSpaceManager.switchToExistingSpace(space, on: targetDisplay)
+                case .customStage:
+                    transition = SpaceTransitionResult(succeeded: true, targetSpaceID: nil, stepsFromPreviousSpace: 0, message: nil)
+                }
+
+                self.availableSpaces = WindowGatherSpaceManager.listSpaces(for: targetDisplay.id)
+
+                // Step 3: Pull & tile all selected apps into targetDisplay's active (newly switched) Space.
+                let label: String
+                switch choice {
+                case .newBlankDesktop: label = "新建空白桌面"
+                case .existingSpace(let space): label = space.title
+                case .customStage: label = "当前桌面"
                 }
                 self.tileChosenApps(
                     chosenApps,
                     preferredTitles: preferredTitles,
                     stageAX: stageAX,
                     stageAppKit: stageAppKit,
-                    createdNewSpace: result.created,
-                    fallbackMessage: result.created ? nil : result.message
+                    spaceLabel: transition.succeeded ? label : nil,
+                    fallbackMessage: transition.succeeded ? nil : transition.message,
+                    skipFocusForPIDs: (transitDisplay == nil && transition.succeeded) ? Set(appsOnOldTargetSpace) : []
                 )
             }
             return
         }
 
-        tileChosenApps(chosenApps, preferredTitles: preferredTitles, stageAX: stageAX, stageAppKit: stageAppKit, createdNewSpace: false, fallbackMessage: nil)
+        let currentLabel: String?
+        if case .existingSpace(let space) = targetChoice { currentLabel = space.title } else { currentLabel = nil }
+        tileChosenApps(chosenApps, preferredTitles: preferredTitles, stageAX: stageAX, stageAppKit: stageAppKit, spaceLabel: currentLabel, fallbackMessage: nil, skipFocusForPIDs: [])
     }
 
     private func tileChosenApps(
@@ -411,8 +448,9 @@ struct GatheredAppItem: Identifiable, Equatable {
         preferredTitles: [pid_t: String],
         stageAX: CGRect,
         stageAppKit: CGRect,
-        createdNewSpace: Bool,
-        fallbackMessage: String?
+        spaceLabel: String?,
+        fallbackMessage: String?,
+        skipFocusForPIDs: Set<pid_t>
     ) {
         var items: [GatheredAppItem] = []
         var movedCount = 0
@@ -436,8 +474,8 @@ struct GatheredAppItem: Identifiable, Equatable {
         step = .active
         if let fallbackMessage {
             statusNotice = fallbackMessage
-        } else if createdNewSpace {
-            statusNotice = "已创建空白新桌面，并将 \(items.count) 个应用汇聚至目标区域（\(Int(stageAppKit.width)) × \(Int(stageAppKit.height))）"
+        } else if let spaceLabel {
+            statusNotice = "已切换到「\(spaceLabel)」，并将 \(items.count) 个应用汇聚至目标区域（\(Int(stageAppKit.width)) × \(Int(stageAppKit.height))）"
         } else {
             statusNotice = movedCount > 0
                 ? "已将 \(items.count) 个应用汇聚至目标区域（\(Int(stageAppKit.width)) × \(Int(stageAppKit.height))）"
@@ -445,7 +483,7 @@ struct GatheredAppItem: Identifiable, Equatable {
         }
 
         showSwitcherWindow()
-        if let first = items.first {
+        if let first = items.first(where: { !skipFocusForPIDs.contains($0.pid) }) ?? items.first {
             focusApp(first.pid)
         }
     }
