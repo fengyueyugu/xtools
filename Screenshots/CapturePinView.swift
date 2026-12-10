@@ -8,10 +8,12 @@ import AppKit
     }
 
     private static let inset: CGFloat = 4
-    private static let minimumSize = CGSize(width: 78, height: 48)
-    private let image: NSImage
+    private static let minimumSize = CGSize(width: 104, height: 48)
+    private var image: NSImage
+    private let editImage: () -> Void
     private let copyImage: () -> Bool
     private let controls = NSView()
+    private let editButton = PinButton()
     private let copyButton = PinButton()
     private let closeButton = PinButton()
     private var pointerTracking: NSTrackingArea?
@@ -23,8 +25,9 @@ import AppKit
                height: max(minimumSize.height, image.height + inset * 2))
     }
 
-    init(frame: CGRect, image: CGImage, copy: @escaping () -> Bool) {
+    init(frame: CGRect, image: CGImage, edit: @escaping () -> Void, copy: @escaping () -> Bool) {
         self.image = NSImage(cgImage: image, size: CGSize(width: image.width, height: image.height))
+        self.editImage = edit
         self.copyImage = copy
         super.init(frame: frame)
         autoresizingMask = [.width, .height]
@@ -35,8 +38,10 @@ import AppKit
         controls.layer?.borderColor = NSColor.white.withAlphaComponent(0.20).cgColor
         controls.layer?.borderWidth = 1
         controls.isHidden = true
-        configure(copyButton, symbol: "doc.on.doc", title: "复制钉图", action: #selector(copyAction))
-        configure(closeButton, symbol: "xmark", title: "关闭钉图", action: #selector(closeAction))
+        configure(editButton, glyph: .pencil, title: "编辑钉图", action: #selector(editAction))
+        configure(copyButton, glyph: .copy, title: "复制钉图", action: #selector(copyAction))
+        configure(closeButton, glyph: .close, title: "关闭钉图", action: #selector(closeAction))
+        controls.addSubview(editButton)
         controls.addSubview(copyButton)
         controls.addSubview(closeButton)
         addSubview(controls)
@@ -44,6 +49,11 @@ import AppKit
         setAccessibilityRole(.image)
         setAccessibilityLabel("钉住的截图")
         setAccessibilityCustomActions([
+            NSAccessibilityCustomAction(name: "编辑钉图", handler: { [weak self] in
+                guard let self else { return false }
+                self.editAction()
+                return true
+            }),
             NSAccessibilityCustomAction(name: "复制钉图", handler: { [weak self] in self?.copyAction() ?? false }),
             NSAccessibilityCustomAction(name: "关闭钉图", handler: { [weak self] in
                 guard let self else { return false }
@@ -56,8 +66,8 @@ import AppKit
     required init?(coder: NSCoder) { nil }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    private func configure(_ button: NSButton, symbol: String, title: String, action: Selector) {
-        button.image = Self.symbol(symbol)
+    private func configure(_ button: NSButton, glyph: CaptureGlyph, title: String, action: Selector) {
+        button.image = glyph.image()
         button.target = self
         button.action = action
         button.bezelStyle = .accessoryBarAction
@@ -68,16 +78,12 @@ import AppKit
         button.refusesFirstResponder = true
     }
 
-    private static func symbol(_ name: String) -> NSImage? {
-        NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
-    }
-
     override func layout() {
         super.layout()
-        controls.frame = CGRect(x: bounds.maxX - 67, y: bounds.maxY - 35, width: 58, height: 26)
-        copyButton.frame = CGRect(x: 3, y: 2, width: 26, height: 22)
-        closeButton.frame = CGRect(x: 29, y: 2, width: 26, height: 22)
+        controls.frame = CGRect(x: bounds.maxX - 93, y: bounds.maxY - 35, width: 84, height: 26)
+        editButton.frame = CGRect(x: 3, y: 2, width: 26, height: 22)
+        copyButton.frame = CGRect(x: 29, y: 2, width: 26, height: 22)
+        closeButton.frame = CGRect(x: 55, y: 2, width: 26, height: 22)
     }
 
     override func updateTrackingAreas() {
@@ -124,7 +130,8 @@ import AppKit
         if let corner = resizeCorner(at: point) {
             resize = Resize(frame: window.frame, pointer: window.convertPoint(toScreen: event.locationInWindow), corner: corner)
             corner.cursor.set()
-        } else { window.performDrag(with: event) }
+        } else if event.clickCount > 1 { editAction() }
+        else { window.performDrag(with: event) }
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -153,18 +160,24 @@ import AppKit
     @objc @discardableResult private func copyAction() -> Bool {
         guard copyImage() else { return false }
         feedback?.cancel()
-        copyButton.image = Self.symbol("checkmark")
+        copyButton.image = CaptureGlyph.check.image()
         copyButton.contentTintColor = .systemMint
         feedback = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1))
             guard let self, !Task.isCancelled else { return }
-            self.copyButton.image = Self.symbol("doc.on.doc")
+            self.copyButton.image = CaptureGlyph.copy.image()
             self.copyButton.contentTintColor = .white
         }
         return true
     }
 
     @objc private func closeAction() { window?.close() }
+    @objc private func editAction() { editImage() }
+
+    func updateImage(_ source: CGImage) {
+        image = NSImage(cgImage: source, size: CGSize(width: source.width, height: source.height))
+        needsDisplay = true
+    }
 
     override func draw(_ dirtyRect: CGRect) {
         let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 12, yRadius: 12)

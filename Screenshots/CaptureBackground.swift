@@ -91,14 +91,29 @@ struct CaptureBackgroundLayout {
     }
 }
 
+@MainActor final class CaptureBackgroundSource: ObservableObject {
+    let id: UUID
+    @Published var image: CGImage
+
+    init(result: CaptureResult) {
+        id = result.id
+        image = result.image
+    }
+}
+
 struct CaptureBackgroundView: View {
-    let image: CGImage
+    @ObservedObject var source: CaptureBackgroundSource
     let deliver: (CGImage, CaptureDestination) throws -> Void
     @State private var documentStyle = true
     @State private var style = CaptureBackgroundStyle()
-    @State private var preview: CGImage?
+    @State private var preview: (source: CGImage, output: CGImage)?
     @State private var status = ""
 
+    private var image: CGImage { source.image }
+    private var currentPreview: CGImage? {
+        guard let preview, preview.source === image else { return nil }
+        return preview.output
+    }
     private var layout: CaptureBackgroundLayout? { try? CaptureBackgroundLayout(source: image, style: style) }
     private var pixels: String {
         if documentStyle, let layout { return "\(layout.width) × \(layout.height) px" }
@@ -119,7 +134,7 @@ struct CaptureBackgroundView: View {
             GeometryReader { geometry in
                 ZStack {
                     RoundedRectangle(cornerRadius: 10).fill(.quaternary)
-                    if let preview {
+                    if let preview = currentPreview {
                         Image(decorative: preview, scale: 1).resizable().scaledToFit().padding(12)
                     } else { Text("无法生成此尺寸的预览").foregroundStyle(.secondary) }
                 }.frame(width: geometry.size.width, height: geometry.size.height)
@@ -144,12 +159,13 @@ struct CaptureBackgroundView: View {
             HStack {
                 if !status.isEmpty { Text(status).font(.callout).foregroundStyle(.secondary) }
                 Spacer()
-                Button("另存") { output(.file) }.disabled(preview == nil)
-                Button("复制") { output(.clipboard) }.buttonStyle(.borderedProminent).disabled(preview == nil)
+                Button("另存") { output(.file) }.disabled(currentPreview == nil)
+                Button("复制") { output(.clipboard) }.buttonStyle(.borderedProminent).disabled(currentPreview == nil)
             }
         }
         .padding(18)
         .onAppear { refreshPreview() }
+        .onChange(of: ObjectIdentifier(image)) { _, _ in refreshPreview() }
         .onChange(of: style) { _, _ in refreshPreview() }
         .onChange(of: style.shadow) { _, enabled in
             if enabled { style.padding = max(24, style.padding) }
@@ -197,8 +213,10 @@ struct CaptureBackgroundView: View {
     }
 
     private func refreshPreview() {
-        if documentStyle { preview = try? layout?.compose(image, style: style, maxSide: 900) }
-        else { preview = try? CaptureRaster.preview(image, maxSide: 900) }
+        let image = source.image
+        let output = documentStyle ? try? layout?.compose(image, style: style, maxSide: 900)
+            : try? CaptureRaster.preview(image, maxSide: 900)
+        preview = output.map { (image, $0) }
         status = ""
     }
 

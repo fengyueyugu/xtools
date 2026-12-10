@@ -9,6 +9,7 @@ enum CaptureDestination { case clipboard, file }
 
 @MainActor final class AreaCaptureEditor: NSObject {
     enum Phase { case selecting, fetching, editing }
+    private enum Picker { case format, border }
     private struct ResizeDrag {
         let region: CGRect
         let cursor: CGPoint
@@ -47,9 +48,12 @@ enum CaptureDestination { case clipboard, file }
     private var shadowButton: CaptureHUDButton?
     private var deleteButton: CaptureHUDButton?
     private var formatButton: CaptureHUDButton?
-    private var formatList: NSView?
-    private var formatItems: [CaptureHUDButton] = []
-    private var formatFocus = 0
+    private var borderButton: CaptureHUDButton?
+    private var borderTool = MarkupTool.rectangle
+    private var picker: Picker?
+    private var pickerView: NSView?
+    private var pickerItems: [CaptureHUDButton] = []
+    private var pickerFocus = 0
     private var textField: NSTextField?
     private var textPoint: CGPoint?
     private(set) var editingMark: Int?
@@ -58,16 +62,24 @@ enum CaptureDestination { case clipboard, file }
     private var completion: CheckedContinuation<Void, Error>?
     private let surfaces: () -> [(NSScreen, CGRect)]
     private let snapshot: (CGRect) async throws -> CGImage
-    private let deliver: (CGImage, CGSize, CaptureDestination) throws -> Void
+    private let deliver: (CGImage, CaptureEditDocument, CaptureDestination) throws -> Void
     private let initialSelection: CGRect?
+    private let initialDocument: CaptureEditDocument?
     private let choosesScrollRegion: Bool
+    var editsPin: Bool { initialDocument != nil }
     var editingText: Bool { textField != nil }
     var draggingCorner: CaptureGeometry.Corner? { resizeDrag?.corner }
     var draggingMark: Bool { markDrag != nil }
-    var showsCorners: Bool { phase == .editing && draft == nil && !draggingMark && !editingText && formatList == nil }
+    var showsCorners: Bool { !editsPin && phase == .editing && draft == nil && !draggingMark && !editingText && pickerView == nil }
     var nextNumber: Int { (marks.lazy.filter { $0.tool == .number }.compactMap { Int($0.caption) }.max() ?? 0) + 1 }
 
-    private var markBounds: CGRect { CGRect(origin: .zero, size: selection.size) }
+    var markupSize: CGSize { initialDocument?.size ?? selection.size }
+    var previewScale: CGSize {
+        guard editsPin, !selection.isEmpty else { return CGSize(width: 1, height: 1) }
+        return CGSize(width: selection.width / markupSize.width, height: selection.height / markupSize.height)
+    }
+
+    private var markBounds: CGRect { CGRect(origin: .zero, size: markupSize) }
     var selectedBounds: CGRect? {
         guard phase == .editing, !editingText, resizeDrag == nil, let selectedMark, marks.indices.contains(selectedMark) else { return nil }
         return marks[selectedMark].editableBounds(in: markBounds)
@@ -84,8 +96,8 @@ enum CaptureDestination { case clipboard, file }
 
     var exportSize: CGSize {
         let size = outputSize
-        guard imageShadow, selection.width > 0, selection.height > 0 else { return size }
-        let scale = max(size.width / selection.width, size.height / selection.height)
+        guard imageShadow, markupSize.width > 0, markupSize.height > 0 else { return size }
+        let scale = max(size.width / markupSize.width, size.height / markupSize.height)
         let extra = CGFloat(CaptureImageShadow.padding(at: scale) * 2)
         return CGSize(width: size.width + extra, height: size.height + extra)
     }
@@ -93,7 +105,11 @@ enum CaptureDestination { case clipboard, file }
     var placementHint: String? {
         guard phase == .editing, resizeDrag == nil, !editingText, !choosesScrollRegion else { return nil }
         if let selectedMark, selectedBounds != nil {
-            return marks[selectedMark].tool == .text ? "拖动文字 · 双击编辑 · Delete 删除" : "拖动序号 · Delete 删除"
+            switch marks[selectedMark].tool {
+            case .text: return "拖动文字 · 双击编辑 · Delete 删除"
+            case .number: return "拖动序号 · Delete 删除"
+            default: return "拖动标注 · Delete 删除"
+            }
         }
         switch tool {
         case .text: return "文字 · 点按画面输入"
@@ -105,15 +121,17 @@ enum CaptureDestination { case clipboard, file }
     init(surfaces: @escaping () -> [(NSScreen, CGRect)] = { NSScreen.screens.map { ($0, $0.frame) } },
          initialSelection: CGRect? = nil,
          initialMessage: String? = nil,
+         initialDocument: CaptureEditDocument? = nil,
          choosesScrollRegion: Bool = false,
          fileFormat: String = "png",
          snapshot: @escaping (CGRect) async throws -> CGImage = {
         try await CaptureRaster.capture($0, excludingApp: ProcessInfo.processInfo.processIdentifier)
-    }, deliver: @escaping (CGImage, CGSize, CaptureDestination) throws -> Void) {
+    }, deliver: @escaping (CGImage, CaptureEditDocument, CaptureDestination) throws -> Void) {
         self.surfaces = surfaces
         self.snapshot = snapshot
         self.deliver = deliver
         self.initialSelection = initialSelection
+        self.initialDocument = initialDocument
         self.choosesScrollRegion = choosesScrollRegion
         self.fileFormat = Self.fileFormats.contains(where: { $0.0 == fileFormat }) ? fileFormat : "png"
         self.message = initialMessage
@@ -128,8 +146,9 @@ enum CaptureDestination { case clipboard, file }
                 let panel = CaptureScreenPanel(contentRect: frame, styleMask: [.borderless],
                                                backing: .buffered, defer: false, screen: screen)
                 panel.setFrame(frame, display: false)
-                panel.level = .screenSaver
-                panel.hasShadow = false
+                panel.level = editsPin ? .floating : .screenSaver
+                panel.hasShadow = editsPin
+                if editsPin { panel.title = "编辑钉图" }
                 panel.isOpaque = false
                 panel.backgroundColor = .clear
                 panel.hidesOnDeactivate = false
@@ -156,7 +175,15 @@ enum CaptureDestination { case clipboard, file }
             focus.makeFirstResponder(focus.contentView)
             if let initialSelection {
                 selection = initialSelection
-                fetch(near: focusPoint)
+                if let initialDocument {
+                    image = initialDocument.image
+                    imageRegion = initialSelection
+                    marks = initialDocument.marks
+                    imageShadow = initialDocument.shadow
+                    phase = .editing
+                    attachToolbar(near: focusPoint)
+                    refresh()
+                } else { fetch(near: focusPoint) }
             }
         }
     }
@@ -213,17 +240,18 @@ enum CaptureDestination { case clipboard, file }
     func editableMark(at point: CGPoint) -> Int? {
         guard phase == .editing, selection.contains(point), resizeDrag == nil else { return nil }
         let local = localPoint(point)
+        let tolerance = 7 / previewScale.width
         for index in marks.indices.reversed() {
             let mark = marks[index]
-            if mark.tool == .cover, CaptureGeometry.rect(between: mark.start, and: mark.end).contains(local) { return nil }
-            if mark.editableBounds(in: markBounds)?.contains(local) == true { return index }
+            if mark.hitTest(local, in: markBounds, tolerance: tolerance) { return index }
+            if mark.covers(local) { return nil }
         }
         return nil
     }
 
     func beginDrag(_ p: CGPoint, clickCount: Int = 1) {
         guard completion != nil, phase != .fetching else { return }
-        if closeFormatList() { return }
+        if closePicker() { return }
         message = nil
         if phase == .selecting {
             anchor = p
@@ -238,8 +266,10 @@ enum CaptureDestination { case clipboard, file }
                 selectedMark = index
                 if clickCount > 1, marks[index].tool == .text {
                     beginText(at: p, editing: index)
-                } else if let visible = marks[index].editableAnchor(in: markBounds) {
-                    markDrag = MarkDrag(index: index, original: marks[index], cursor: p, visibleAnchor: visible)
+                } else {
+                    let mark = marks[index]
+                    let visible = mark.editableAnchor(in: markBounds) ?? mark.start
+                    markDrag = MarkDrag(index: index, original: mark, cursor: local, visibleAnchor: visible)
                 }
                 refresh()
                 return
@@ -266,30 +296,40 @@ enum CaptureDestination { case clipboard, file }
                 invalidate(labelRoom)
             }
         } else if let markDrag {
-            let dx = p.x - markDrag.cursor.x, dy = p.y - markDrag.cursor.y
-            let bounds = CGRect(origin: .zero, size: CGSize(width: max(0, selection.width - 1), height: max(0, selection.height - 1)))
+            let current = localPoint(p)
+            let dx = current.x - markDrag.cursor.x, dy = current.y - markDrag.cursor.y
+            let bounds = CGRect(origin: .zero, size: CGSize(width: max(0, markupSize.width - 1), height: max(0, markupSize.height - 1)))
             let origin = markDrag.original.start
             let clamped = CaptureGeometry.point(CGPoint(x: markDrag.visibleAnchor.x + dx, y: markDrag.visibleAnchor.y + dy), inside: bounds)
-            let moved = hypot(dx, dy) >= 2
-                ? markDrag.original.translated(x: clamped.x - origin.x, y: clamped.y - origin.y)
-                : markDrag.original
+            let moves = hypot(dx * previewScale.width, dy * previewScale.height) >= 2
+            let moved: CaptureMark
+            if !moves { moved = markDrag.original }
+            else if markDrag.original.isEditableLabel {
+                moved = markDrag.original.translated(x: clamped.x - origin.x, y: clamped.y - origin.y)
+            } else {
+                let shape = CaptureGeometry.rect(between: origin, and: markDrag.original.end)
+                let x = min(max(0, markBounds.maxX - shape.maxX), max(min(0, markBounds.minX - shape.minX), dx))
+                let y = min(max(0, markBounds.maxY - shape.maxY), max(min(0, markBounds.minY - shape.minY), dy))
+                moved = markDrag.original.translated(x: x, y: y)
+            }
             if marks[markDrag.index] == moved { return }
             let oldBounds = marks[markDrag.index].editableBounds(in: markBounds)
             marks[markDrag.index] = moved
             let newBounds = moved.editableBounds(in: markBounds)
             let damage = (oldBounds ?? .null).union(newBounds ?? .null)
-            if !damage.isNull { invalidate(damage.insetBy(dx: -5, dy: -5).offsetBy(dx: selection.minX, dy: selection.minY)) }
+            if !damage.isNull { invalidate(displayRect(damage).insetBy(dx: -5, dy: -5)) }
         } else if phase == .selecting, let anchor {
             selection = CaptureGeometry.rect(between: anchor, and: p).integral
             refresh()
         } else if phase == .editing, var mark = draft {
             let oldBounds = CaptureGeometry.rect(between: mark.start, and: mark.end)
-            mark.end = localPoint(p)
+            let destination = localPoint(p)
+            mark.end = mark.tool == .circle ? CaptureGeometry.circleEnd(from: mark.start, toward: destination, within: markBounds)
+                : destination
             draft = mark
             let newBounds = CaptureGeometry.rect(between: mark.start, and: mark.end)
             // Only repaint the growing/shrinking stroke; the frozen image can be multi-display Retina.
-            let region = oldBounds.union(newBounds).insetBy(dx: -20, dy: -20)
-                .offsetBy(dx: selection.minX, dy: selection.minY)
+            let region = displayRect(oldBounds.union(newBounds)).insetBy(dx: -20, dy: -20)
             invalidate(region)
         }
     }
@@ -377,7 +417,7 @@ enum CaptureDestination { case clipboard, file }
     }
 
     func adjust(by delta: CGVector, resizing: Bool) {
-        guard phase != .selecting, resizeDrag == nil, !draggingMark, draft == nil, !editingText,
+        guard !editsPin, phase != .selecting, resizeDrag == nil, !draggingMark, draft == nil, !editingText,
               resizing || (marks.isEmpty && undone.isEmpty) else { return }
         guard let rect = CaptureGeometry.nudge(selection, by: delta, resizing: resizing, within: panels.map(\.frame)) else { return }
         selection = rect
@@ -459,14 +499,22 @@ enum CaptureDestination { case clipboard, file }
 
     private func localPoint(_ p: CGPoint) -> CGPoint {
         let clamped = CaptureGeometry.point(p, inside: selection)
-        return CGPoint(x: clamped.x - selection.minX, y: clamped.y - selection.minY)
+        return CGPoint(x: (clamped.x - selection.minX) / previewScale.width,
+                       y: (clamped.y - selection.minY) / previewScale.height)
+    }
+
+    private func displayRect(_ model: CGRect) -> CGRect {
+        let scale = previewScale
+        return CGRect(x: selection.minX + model.minX * scale.width, y: selection.minY + model.minY * scale.height,
+                      width: model.width * scale.width, height: model.height * scale.height)
     }
 
     func setTool(_ newTool: MarkupTool) {
         guard resizeDrag == nil, !draggingMark, !choosesScrollRegion else { return }
         guard finishText(commit: true) else { return }
-        closeFormatList()
+        closePicker()
         tool = newTool
+        if newTool.isBorder { borderTool = newTool }
         selectedMark = nil
         message = nil
         updateToolSelection()
@@ -478,6 +526,12 @@ enum CaptureDestination { case clipboard, file }
             button.state = kind == tool ? .on : .off
             styleSelection(button, on: kind == tool)
             button.setAccessibilityValue(kind == tool ? "已选择" : "未选择")
+        }
+        if let borderButton {
+            borderButton.image = borderTool.borderGlyph.image(disclosure: true)
+            styleSelection(borderButton, on: tool.isBorder || picker == .border)
+            borderButton.setAccessibilityValue(borderTool.borderLabel)
+            borderButton.toolTip = "边框形状 · \(borderTool.borderLabel) (R)"
         }
     }
 
@@ -493,13 +547,13 @@ enum CaptureDestination { case clipboard, file }
     }
 
     @objc private func arrow() { setTool(.arrow) }
-    @objc private func rectangle() { setTool(.rectangle) }
+    func selectBorderTool() { setTool(borderTool) }
     @objc private func cover() { setTool(.cover) }
     @objc private func text() { setTool(.text) }
     @objc private func number() { setTool(.number) }
     @objc private func toggleImageShadow() {
         guard phase == .editing, resizeDrag == nil, !draggingMark, finishText(commit: true) else { return }
-        closeFormatList()
+        closePicker()
         imageShadow.toggle()
         if let shadowButton {
             styleSelection(shadowButton, on: imageShadow)
@@ -521,11 +575,11 @@ enum CaptureDestination { case clipboard, file }
     }
 
     private func positionDeleteButton() {
-        guard !draggingMark, formatList == nil, let mark = selectedBounds else {
+        guard !draggingMark, pickerView == nil, let mark = selectedBounds else {
             deleteButton?.isHidden = true
             return
         }
-        let global = mark.offsetBy(dx: selection.minX, dy: selection.minY)
+        let global = displayRect(mark)
         guard let panel = panels.first(where: { $0.frame.contains(CGPoint(x: global.midX, y: global.midY)) }),
               let canvas = panel.contentView else {
             deleteButton?.isHidden = true
@@ -534,7 +588,7 @@ enum CaptureDestination { case clipboard, file }
         let control: CaptureHUDButton
         if let deleteButton { control = deleteButton }
         else {
-            control = hudButton("删除标注 (Delete)", symbol: "xmark", action: #selector(deleteSelectedMark))
+            control = hudButton("删除标注 (Delete)", glyph: .close, action: #selector(deleteSelectedMark))
             control.appearance = NSAppearance(named: .darkAqua)
             control.fill = NSColor(white: 0.10, alpha: 0.96)
             control.layer?.borderColor = NSColor.white.withAlphaComponent(0.38).cgColor
@@ -555,7 +609,7 @@ enum CaptureDestination { case clipboard, file }
 
     @objc func undo() {
         guard resizeDrag == nil, !draggingMark, finishText(commit: true) else { return }
-        closeFormatList()
+        closePicker()
         guard let change = changes.popLast() else { return }
         change.applying(to: &marks, forward: false)
         undone.append(change)
@@ -565,7 +619,7 @@ enum CaptureDestination { case clipboard, file }
     }
     @objc func redo() {
         guard resizeDrag == nil, !draggingMark, finishText(commit: true) else { return }
-        closeFormatList()
+        closePicker()
         guard let change = undone.popLast() else { return }
         change.applying(to: &marks, forward: true)
         changes.append(change)
@@ -574,7 +628,7 @@ enum CaptureDestination { case clipboard, file }
         refresh()
     }
     @objc private func reselect() {
-        guard phase == .editing, resizeDrag == nil, !draggingMark else { return }
+        guard !editsPin, phase == .editing, resizeDrag == nil, !draggingMark else { return }
         finishText(commit: false)
         clearToolbar()
         marks.removeAll(); changes.removeAll(); undone.removeAll(); draft = nil; image = nil; selection = .zero; message = nil
@@ -590,7 +644,7 @@ enum CaptureDestination { case clipboard, file }
     @objc private func saveButton() { complete(.file) }
 
     func escape() {
-        if closeFormatList() { return }
+        if closePicker() { return }
         if let markDrag {
             marks[markDrag.index] = markDrag.original
             self.markDrag = nil
@@ -610,22 +664,20 @@ enum CaptureDestination { case clipboard, file }
     func complete(_ destination: CaptureDestination) {
         guard phase == .editing, resizeDrag == nil, !draggingMark, draft == nil, let image else { return }
         guard finishText(commit: true) else { return }
-        closeFormatList()
+        closePicker()
         do {
-            let rendered = try CaptureRaster.render(image: image, size: selection.size, marks: marks)
-            let scale = max(CGFloat(rendered.width) / selection.width, CGFloat(rendered.height) / selection.height)
-            let result = imageShadow ? try CaptureImageShadow.adding(to: rendered, scale: scale) : rendered
-            try deliver(result, selection.size, destination)
+            let document = try CaptureEditDocument(image: image, size: markupSize, marks: marks, shadow: imageShadow)
+            try deliver(document.rendered(), document, destination)
             finish(.success(()))
         } catch {
             // Retain the frozen region and marks so the user can choose another destination.
-            message = destination == .file ? "保存失败，可改用复制。 " + error.localizedDescription : error.localizedDescription
+            message = destination == .file && !editsPin ? "保存失败，可改用复制。 " + error.localizedDescription : error.localizedDescription
             refresh()
         }
     }
 
     private func clearToolbar() {
-        closeFormatList()
+        closePicker()
         toolbar?.removeFromSuperview()
         toolbar = nil
         toolButtons.removeAll()
@@ -633,6 +685,7 @@ enum CaptureDestination { case clipboard, file }
         redoButton = nil
         shadowButton = nil
         formatButton = nil
+        borderButton = nil
     }
 
     private var formatTitle: String {
@@ -640,63 +693,82 @@ enum CaptureDestination { case clipboard, file }
     }
 
     @discardableResult
-    private func closeFormatList() -> Bool {
-        guard let formatList else { return false }
-        formatList.removeFromSuperview()
-        self.formatList = nil
-        formatItems.removeAll()
+    private func closePicker() -> Bool {
+        guard let pickerView else { return false }
+        pickerView.removeFromSuperview()
+        self.pickerView = nil
+        picker = nil
+        pickerItems.removeAll()
         if let formatButton { styleSelection(formatButton, on: false) }
+        if let borderButton { styleSelection(borderButton, on: tool.isBorder) }
         refresh()
         return true
     }
 
-    @objc private func selectFileFormat() {
-        if closeFormatList() { return }
-        guard finishText(commit: true) else { return }
-        guard let button = formatButton, let canvas = button.window?.contentView else { return }
+    @objc private func selectFileFormat() { showPicker(.format) }
+    @objc private func selectBorderShape() { showPicker(.border) }
+
+    private func showPicker(_ kind: Picker) {
+        if picker == kind { closePicker(); return }
+        closePicker()
+        guard !draggingMark, finishText(commit: true) else { return }
+        guard let button = kind == .format ? formatButton : borderButton,
+              let canvas = button.window?.contentView else { return }
+        let options: [(String, CaptureGlyph?)]
+        switch kind {
+        case .format:
+            options = Self.fileFormats.map { ($0.1, $0.0 == fileFormat ? .check : nil) }
+            pickerFocus = Self.fileFormats.firstIndex(where: { $0.0 == fileFormat }) ?? 0
+        case .border:
+            options = MarkupTool.borders.map { ($0.borderLabel, $0.borderGlyph) }
+            pickerFocus = MarkupTool.borders.firstIndex(of: borderTool) ?? 0
+        }
         let position = canvas.convert(button.bounds, from: button)
-        let size = CGSize(width: 104, height: 96)
+        let size = CGSize(width: 104, height: 12 + 28 * options.count)
         let x = min(max(8, position.midX - size.width / 2), canvas.bounds.maxX - size.width - 8)
         let above = position.maxY + 10
         let y = above + size.height <= canvas.bounds.maxY - 8 ? above : max(8, position.minY - size.height - 10)
         let list = hud(frame: CGRect(origin: CGPoint(x: x, y: y), size: size))
-        list.setAccessibilityLabel("截图文件格式")
-        formatFocus = Self.fileFormats.firstIndex(where: { $0.0 == fileFormat }) ?? 0
-        for (index, format) in Self.fileFormats.enumerated() {
-            let item = hudButton(format.1, symbol: format.0 == fileFormat ? "checkmark" : nil,
-                                 action: #selector(applyFileFormat(_:)), title: format.1)
+        list.setAccessibilityLabel(kind == .format ? "截图文件格式" : "边框形状")
+        for (index, option) in options.enumerated() {
+            let item = hudButton(option.0, glyph: option.1, action: #selector(applyPickerItem(_:)), title: option.0)
             item.tag = index
-            item.frame = CGRect(x: 4, y: 64 - CGFloat(index) * 28, width: 96, height: 28)
+            item.frame = CGRect(x: 4, y: size.height - 32 - CGFloat(index) * 28, width: 96, height: 28)
             list.addSubview(item)
-            formatItems.append(item)
-            styleSelection(item, on: index == formatFocus)
+            pickerItems.append(item)
+            styleSelection(item, on: index == pickerFocus)
         }
         canvas.addSubview(list)
-        formatList = list
+        pickerView = list
+        picker = kind
         styleSelection(button, on: true)
         hoverCorner(nil)
         refresh()
     }
 
-    @objc private func applyFileFormat(_ sender: NSButton) {
-        guard Self.fileFormats.indices.contains(sender.tag) else { return }
+    @objc private func applyPickerItem(_ sender: NSButton) {
+        guard let picker, pickerItems.indices.contains(sender.tag) else { return }
+        closePicker()
+        if picker == .border {
+            setTool(MarkupTool.borders[sender.tag])
+            return
+        }
         fileFormat = Self.fileFormats[sender.tag].0
         if let formatButton {
             formatButton.title = formatTitle
             formatButton.setAccessibilityValue(formatTitle)
             styleSelection(formatButton, on: false)
         }
-        closeFormatList()
     }
 
-    func handleFormatKey(_ key: UInt16) -> Bool {
-        guard formatList != nil else { return false }
+    func handlePickerKey(_ key: UInt16) -> Bool {
+        guard pickerView != nil else { return false }
         switch key {
-        case 53: closeFormatList()
-        case 36, 76: applyFileFormat(formatItems[formatFocus])
+        case 53: closePicker()
+        case 36, 76: applyPickerItem(pickerItems[pickerFocus])
         case 125, 126:
-            formatFocus = (formatFocus + (key == 125 ? 1 : -1) + formatItems.count) % formatItems.count
-            for (index, item) in formatItems.enumerated() { styleSelection(item, on: index == formatFocus) }
+            pickerFocus = (pickerFocus + (key == 125 ? 1 : -1) + pickerItems.count) % pickerItems.count
+            for (index, item) in pickerItems.enumerated() { styleSelection(item, on: index == pickerFocus) }
         default: break
         }
         return true
@@ -715,17 +787,12 @@ enum CaptureDestination { case clipboard, file }
         return view
     }
 
-    private func hudButton(_ label: String, symbol: String?, action: Selector, title: String = "") -> CaptureHUDButton {
+    private func hudButton(_ label: String, glyph: CaptureGlyph?, action: Selector, title: String = "") -> CaptureHUDButton {
         let button = CaptureHUDButton(frame: .zero)
         button.title = title
         button.target = self
         button.action = action
-        let configuration = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
-        if let symbol {
-            let glyph = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-                ?? (symbol == "shadow" ? NSImage(systemSymbolName: "square.on.square", accessibilityDescription: nil) : nil)
-            button.image = glyph?.withSymbolConfiguration(configuration)
-        }
+        button.image = glyph?.image()
         button.imagePosition = title.isEmpty ? .imageOnly : .imageLeading
         button.font = .systemFont(ofSize: 12, weight: .medium)
         button.bezelStyle = .accessoryBarAction
@@ -749,9 +816,9 @@ enum CaptureDestination { case clipboard, file }
         guard let panel, let canvas = panel.contentView else { return }
         let stack = NSStackView()
         stack.orientation = .horizontal; stack.alignment = .centerY; stack.spacing = 3
-        stack.edgeInsets = NSEdgeInsets(top: 5, left: 7, bottom: 5, right: 7)
-        func control(_ label: String, _ symbol: String?, _ selector: Selector, text: String = "", width: CGFloat = 27) -> CaptureHUDButton {
-            let button = hudButton(label, symbol: symbol, action: selector, title: text)
+        stack.edgeInsets = NSEdgeInsets(top: 5, left: 6, bottom: 5, right: 6)
+        func control(_ label: String, _ glyph: CaptureGlyph?, _ selector: Selector, text: String = "", width: CGFloat = 27) -> CaptureHUDButton {
+            let button = hudButton(label, glyph: glyph, action: selector, title: text)
             NSLayoutConstraint.activate([button.widthAnchor.constraint(equalToConstant: width),
                                          button.heightAnchor.constraint(equalToConstant: 28)])
             stack.addArrangedSubview(button)
@@ -766,40 +833,37 @@ enum CaptureDestination { case clipboard, file }
             stack.addArrangedSubview(line)
         }
         if !choosesScrollRegion {
-            toolButtons[.arrow] = control("画箭头 (A)", "arrow.up.right", #selector(arrow))
-            toolButtons[.rectangle] = control("画矩形框 (R)", "rectangle", #selector(rectangle))
-            toolButtons[.cover] = control("实心遮盖 (B)", "rectangle.fill", #selector(cover))
-            toolButtons[.text] = control("文字 (T)", "character.textbox", #selector(text))
-            let number = control("步骤序号 (N)", nil, #selector(number))
-            number.image = CaptureStepBadge.toolbarImage()
-            toolButtons[.number] = number
+            toolButtons[.arrow] = control("画箭头 (A)", .arrow, #selector(arrow))
+            borderButton = control("边框形状", nil, #selector(selectBorderShape), width: 39)
+            toolButtons[.cover] = control("实心遮盖 (B)", .cover, #selector(cover))
+            toolButtons[.text] = control("文字 (T)", .text, #selector(text))
+            toolButtons[.number] = control("步骤序号 (N)", .number, #selector(number))
             divider()
-            let shadow = control("图片阴影", "shadow", #selector(toggleImageShadow))
+            let shadow = control("图片阴影", .shadow, #selector(toggleImageShadow))
             styleSelection(shadow, on: imageShadow)
             shadow.setAccessibilityValue(imageShadow ? "已开启" : "已关闭")
             shadowButton = shadow
             divider()
-            undoButton = control("撤销上一次标注 (⌘Z)", "arrow.uturn.backward", #selector(undo))
-            redoButton = control("重做上一次标注 (⇧⌘Z)", "arrow.uturn.forward", #selector(redo))
+            undoButton = control("撤销上一次标注 (⌘Z)", .undo, #selector(undo))
+            redoButton = control("重做上一次标注 (⇧⌘Z)", .redo, #selector(redo))
             divider()
         }
-        _ = control("重新框选", "viewfinder", #selector(reselect))
-        _ = control("取消 (Esc)", "xmark", #selector(cancelButton))
+        if !editsPin { _ = control("重新框选", .reselect, #selector(reselect)) }
+        _ = control("取消 (Esc)", .close, #selector(cancelButton))
         if choosesScrollRegion {
-            _ = control("开始长截图 (Return)", "rectangle.portrait.on.rectangle.portrait", #selector(copyButton), text: "开始长截图", width: 99)
+            _ = control("开始长截图 (Return)", .scroll, #selector(copyButton), text: "开始长截图", width: 99)
+        } else if editsPin {
+            let done = control("完成编辑 (Return)", nil, #selector(saveButton), text: "完成", width: 50)
+            stylePrimary(done)
         } else {
             divider()
-            let format = control("保存格式", "chevron.down", #selector(selectFileFormat), text: formatTitle, width: 58)
+            let format = control("保存格式", .disclosure, #selector(selectFileFormat), text: formatTitle, width: 58)
             format.imagePosition = .imageTrailing
             format.setAccessibilityValue(formatTitle)
             formatButton = format
             _ = control("保存到设置的目录 (⌘S)", nil, #selector(saveButton), text: "保存", width: 38)
             let copy = control("复制到剪贴板 (Return)", nil, #selector(copyButton), text: "复制", width: 43)
-            copy.fill = NSColor(srgbRed: 0.69, green: 0.92, blue: 0.85, alpha: 1)
-            copy.attributedTitle = NSAttributedString(string: "复制", attributes: [
-                .font: NSFont.systemFont(ofSize: 12, weight: .semibold),
-                .foregroundColor: NSColor(white: 0.09, alpha: 1)
-            ])
+            stylePrimary(copy)
         }
         let bar = hud()
         bar.setAccessibilityElement(false)
@@ -812,6 +876,14 @@ enum CaptureDestination { case clipboard, file }
         canvas.addSubview(bar)
         toolbar = bar
         updateToolSelection()
+    }
+
+    private func stylePrimary(_ button: CaptureHUDButton) {
+        button.fill = NSColor(srgbRed: 0.69, green: 0.92, blue: 0.85, alpha: 1)
+        button.attributedTitle = NSAttributedString(string: button.title, attributes: [
+            .font: NSFont.systemFont(ofSize: 12, weight: .semibold),
+            .foregroundColor: NSColor(white: 0.09, alpha: 1)
+        ])
     }
 }
 
@@ -933,7 +1005,7 @@ extension AreaCaptureEditor: NSTextFieldDelegate {
             return super.performKeyEquivalent(with: event)
         }
         switch key {
-        case "c": editor.complete(.clipboard)
+        case "c" where !editor.editsPin: editor.complete(.clipboard)
         case "s": editor.complete(.file)
         case "z": editor.undo()
         default: return super.performKeyEquivalent(with: event)
@@ -943,7 +1015,7 @@ extension AreaCaptureEditor: NSTextFieldDelegate {
 
     override func keyDown(with event: NSEvent) {
         guard let editor, !editor.editingText else { super.keyDown(with: event); return }
-        if editor.handleFormatKey(event.keyCode) { return }
+        if editor.handlePickerKey(event.keyCode) { return }
         let modifiers = event.modifierFlags.intersection([.control, .command, .option, .shift])
         if modifiers.subtracting([.option, .shift]).isEmpty, let delta = arrowDelta(for: event.keyCode, largeStep: modifiers.contains(.shift)) {
             editor.adjust(by: delta, resizing: modifiers.contains(.option))
@@ -955,7 +1027,7 @@ extension AreaCaptureEditor: NSTextFieldDelegate {
         case 36, 76: editor.complete(.clipboard)
         case 51, 117: editor.deleteSelectedMark()
         case 0: editor.setTool(.arrow)
-        case 15: editor.setTool(.rectangle)
+        case 15: editor.selectBorderTool()
         case 11: editor.setTool(.cover)
         case 17: editor.setTool(.text)
         case 45: editor.setTool(.number)
@@ -978,13 +1050,20 @@ extension AreaCaptureEditor: NSTextFieldDelegate {
         guard let editor, let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.clear(dirtyRect)
         let local = editor.selection.offsetBy(dx: -origin.x, dy: -origin.y)
-        let veil = NSBezierPath(rect: bounds)
-        if !local.isEmpty { veil.appendRect(local); veil.windingRule = .evenOdd }
-        NSColor.black.withAlphaComponent(0.37).setFill(); veil.fill()
+        if editor.editsPin {
+            NSColor(white: 0.12, alpha: 0.98).setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 14, yRadius: 14).fill()
+        } else {
+            let veil = NSBezierPath(rect: bounds)
+            if !local.isEmpty { veil.appendRect(local); veil.windingRule = .evenOdd }
+            NSColor.black.withAlphaComponent(0.37).setFill()
+            veil.fill()
+        }
         if !local.isEmpty {
+            let scale = editor.previewScale
             if editor.imageShadow {
                 ctx.saveGState()
-                CaptureImageShadow.apply(to: ctx, scale: 1)
+                CaptureImageShadow.apply(to: ctx, scale: min(scale.width, scale.height))
                 ctx.setFillColor(CGColor(gray: 0, alpha: 1))
                 ctx.fill(local)
                 ctx.restoreGState()
@@ -993,8 +1072,10 @@ extension AreaCaptureEditor: NSTextFieldDelegate {
             ctx.clip(to: local)
             if let image = editor.image { ctx.draw(image, in: editor.imageRegion.offsetBy(dx: -origin.x, dy: -origin.y)) }
             ctx.translateBy(x: local.minX, y: local.minY)
-            let imageBounds = CGRect(origin: .zero, size: local.size)
-            let dx = editor.imageRegion.minX - editor.selection.minX, dy = editor.imageRegion.minY - editor.selection.minY
+            ctx.scaleBy(x: scale.width, y: scale.height)
+            let imageBounds = CGRect(origin: .zero, size: editor.markupSize)
+            let dx = (editor.imageRegion.minX - editor.selection.minX) / scale.width
+            let dy = (editor.imageRegion.minY - editor.selection.minY) / scale.height
             for (index, mark) in editor.marks.enumerated() where index != editor.editingMark {
                 mark.translated(x: dx, y: dy).draw(in: ctx, bounds: imageBounds)
             }
@@ -1022,7 +1103,8 @@ extension AreaCaptureEditor: NSTextFieldDelegate {
         }
         else if editor.image != nil, bounds.intersects(local) {
             let pixels = editor.exportSize
-            let size = "\(Int(pixels.width)) × \(Int(pixels.height)) px" + (editor.imageShadow ? " · 阴影" : "")
+            let size = (editor.editsPin ? "编辑钉图 · " : "") + "\(Int(pixels.width)) × \(Int(pixels.height)) px"
+                + (editor.imageShadow ? " · 阴影" : "")
             if let hint = editor.placementHint { text = size + "　·　" + hint }
             else { text = editor.hoveredCorner == nil ? size : size + "　·　拖动调整" }
         }

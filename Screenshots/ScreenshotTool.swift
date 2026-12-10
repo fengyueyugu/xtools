@@ -140,7 +140,8 @@ enum CaptureOutput {
         reveal: { [weak self] in try self?.reveal($0) },
         background: { [weak self] in self?.editBackground(of: $0) },
         pinnedChanged: { [weak self] in self?.pinnedCount = $0 },
-        reportError: { [weak self] in self?.status = $0 }
+        reportError: { [weak self] in self?.status = $0 },
+        edit: { [weak self] result, screen in self?.editPin(result, on: screen) }
     )
 
     init(prefs: UserDefaults = .standard, pasteboard: @escaping () -> NSPasteboard = { .general },
@@ -304,6 +305,62 @@ enum CaptureOutput {
         }
     }
 
+    private func editPin(_ result: CaptureResult, on target: NSScreen?) {
+        guard !busy, let screen = target ?? NSScreen.main else { return }
+        let visible = screen.visibleFrame
+        let document: CaptureEditDocument
+        do {
+            if let saved = result.editDocument { document = saved }
+            else {
+                let scale = NSScreen.screens.first { CaptureDisplay.id(of: $0) == result.displayID }?.backingScaleFactor
+                    ?? screen.backingScaleFactor
+                let size = CGSize(width: CGFloat(result.image.width) / scale, height: CGFloat(result.image.height) / scale)
+                document = try CaptureEditDocument(image: result.image, size: size)
+            }
+        } catch { status = error.localizedDescription; return }
+
+        let scale = min(2, min(920, visible.width - 64) / document.size.width,
+                        min(620, visible.height - 132) / document.size.height)
+        guard scale > 0 else { status = "此显示器的可用空间不足。"; return }
+        let displaySize = CGSize(width: document.size.width * scale, height: document.size.height * scale)
+        let width = max(displaySize.width + 48, min(524, visible.width - 16))
+        let height = displaySize.height + 106
+        let frame = CGRect(x: visible.midX - width / 2, y: visible.midY - height / 2, width: width, height: height)
+        let selection = CGRect(x: visible.midX - displaySize.width / 2, y: frame.minY + 59,
+                               width: displaySize.width, height: displaySize.height)
+        let previous = NSWorkspace.shared.frontmostApplication
+        var updated: CaptureResult?
+        let editor = AreaCaptureEditor(surfaces: { [(screen, frame)] }, initialSelection: selection,
+                                       initialDocument: document, fileFormat: result.format) { [weak self] image, draft, _ in
+            guard let self, self.work?.isCancelled == false else { throw CancellationError() }
+            let next = CaptureResult(id: result.id, image: image, mode: result.mode, format: result.format,
+                                     file: nil, displayID: result.displayID, editDocument: draft, isEdited: true)
+            try self.presentation.updatePin(next)
+            if self.recent?.id == result.id { self.recent = next }
+            updated = next
+        }
+        busy = true
+        status = "正在编辑钉图…"
+        presentation.suspendForCapture()
+        areaEditor = editor
+        work = Task { [self] in
+            defer {
+                areaEditor = nil
+                work = nil
+                if let previous, previous.processIdentifier != ProcessInfo.processInfo.processIdentifier, NSApp.isActive {
+                    previous.activate()
+                }
+                busy = false
+                presentation.resumeAfterCapture(showing: nil, replaced: false, updatedPin: updated)
+            }
+            do {
+                try await editor.run()
+                status = "已更新钉图"
+            } catch is CancellationError { status = "已取消钉图编辑" }
+            catch { status = error.localizedDescription }
+        }
+    }
+
     func capture() { capture(using: mode) }
 
     /// Quick action for the workbench. Keep the user's preferred capture mode intact.
@@ -361,13 +418,15 @@ enum CaptureOutput {
                     let initial = region?.rect(for: displays)
                     let guidance = region != nil && initial == nil ? "显示器布局已变化，请重新框选。" : nil
                     var seed: (CGImage, CaptureRegion)?
-                    let deliver: (CGImage, CaptureRegion, CaptureDestination, String) throws -> Void = { [weak self] image, region, destination, format in
+                    let deliver: (CGImage, CaptureRegion, CaptureDestination, String, CaptureEditDocument?) throws -> Void = {
+                        [weak self] image, region, destination, format, document in
                         guard let self, self.work?.isCancelled == false else { throw CancellationError() }
                         let board = destination == .clipboard ? self.pasteboard() : nil
                         let file = try CaptureOutput.deliverEdited(image, format: format, folder: folder, board: board)
                         let screen = CaptureDisplay.containingMost(of: region.rect, in: region.displays)
                         self.lastRegion = region
-                        delivered = CaptureResult(image: image, mode: captureMode, format: format, file: file, displayID: screen)
+                        delivered = CaptureResult(image: image, mode: captureMode, format: format, file: file, displayID: screen,
+                                                  editDocument: document)
                         if options.sound {
                             let url = URL(fileURLWithPath: "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system/Screen Capture.aif")
                             NSSound(contentsOf: url, byReference: true)?.play()
@@ -376,7 +435,7 @@ enum CaptureOutput {
                     let editor = AreaCaptureEditor(initialSelection: initial, initialMessage: guidance,
                                                    choosesScrollRegion: captureMode == .scroll,
                                                    fileFormat: options.format,
-                                                   snapshot: snapshot) { [weak self] image, _, destination in
+                                                   snapshot: snapshot) { [weak self] image, document, destination in
                         guard let editor = self?.areaEditor else { throw CancellationError() }
                         let selection = CaptureRegion(rect: editor.selection, displays: displays)
                         if captureMode == .scroll {
@@ -384,7 +443,7 @@ enum CaptureOutput {
                             guard image.width >= 32, image.height >= 32 else { throw ScrollAreaError.small }
                             guard image.width <= VerticalCapture.maxPixels / image.height else { throw AreaCaptureError.largeImage }
                             seed = (image, selection)
-                        } else { try deliver(image, selection, destination, editor.fileFormat) }
+                        } else { try deliver(image, selection, destination, editor.fileFormat, document) }
                     }
                     areaEditor = editor
                     try await editor.run()
@@ -394,7 +453,7 @@ enum CaptureOutput {
                             previousApp?.activate()
                         }
                         let session = try ScrollingCaptureSession(first: first, region: region, snapshot: snapshot) { image, destination in
-                            try deliver(image, region, destination, options.format)
+                            try deliver(image, region, destination, options.format, nil)
                         }
                         seed = nil
                         scrolling = session

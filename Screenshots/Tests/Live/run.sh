@@ -3,6 +3,6 @@ set -euo pipefail
 cd "$(dirname "$0")/../../.."
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/xtools-capture-live.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
-xcrun swiftc -swift-version 5 -warnings-as-errors Screenshots/CaptureMarkup.swift Screenshots/AreaCaptureEditor.swift \
+xcrun swiftc -swift-version 5 -warnings-as-errors Screenshots/CaptureMarkup.swift Screenshots/CaptureGlyph.swift Screenshots/AreaCaptureEditor.swift \
   Screenshots/Tests/Live/main.swift -o "$scratch/check"
 "$scratch/check" "$@"

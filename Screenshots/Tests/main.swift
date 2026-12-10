@@ -1,6 +1,7 @@
 import AppKit
 import ImageIO
 import ScreenCaptureKit
+import SwiftUI
 
 MainActor.assumeIsolated {
     let suite = "local.xtools.screenshot-tests." + UUID().uuidString
@@ -144,6 +145,26 @@ private func checkMarkup() throws {
     let visibleAnchor = sticker.editableAnchor(in: sheet)!
     let dragged = sticker.translated(x: visibleAnchor.x - sticker.start.x - 24, y: visibleAnchor.y - sticker.start.y)
     precondition(abs(dragged.editableBounds(in: sheet)!.minX - (beforeMove.minX - 24)) < 0.01)
+    let shapesBounds = CGRect(x: 0, y: 0, width: 180, height: 90)
+    let ellipse = CaptureMark(tool: .ellipse, start: CGPoint(x: 18, y: 20), end: CGPoint(x: 76, y: 60))
+    precondition(ellipse.hitTest(CGPoint(x: 47, y: 60), in: shapesBounds, tolerance: 6))
+    precondition(!ellipse.hitTest(CGPoint(x: 47, y: 40), in: shapesBounds, tolerance: 6))
+    precondition(!ellipse.hitTest(CGPoint(x: 18, y: 60), in: shapesBounds, tolerance: 6))
+    precondition(arrow.hitTest(CGPoint(x: 94, y: 14), in: shapesBounds, tolerance: 6))
+    precondition(!arrow.hitTest(CGPoint(x: 94, y: 22), in: shapesBounds, tolerance: 6))
+
+    let concealed = CaptureMark(tool: .text, start: CGPoint(x: 137, y: 14),
+                                end: CGPoint(x: 137, y: 14), caption: "私密")
+    let outer = CaptureMark(tool: .rectangle, start: CGPoint(x: 129, y: 0), end: CGPoint(x: 169, y: 30))
+    let inside = CaptureMark(tool: .arrow, start: CGPoint(x: 134, y: 10), end: CGPoint(x: 144, y: 10))
+    let sealed = try CaptureEditDocument(image: joined, size: selection.size, marks: [box, outer, inside, concealed, cover])
+    precondition(sealed.marks.map(\.isSealed) == [false, false, true, true, true])
+    precondition(sealed.marks[4].covers(CGPoint(x: 141, y: 10)) &&
+                 !sealed.marks[4].hitTest(CGPoint(x: 141, y: 10), in: shapesBounds, tolerance: 6))
+    precondition(pixel(sealed.image, x: 282, bottomY: 20) == [0, 0, 0, 255])
+    let reopened = try CaptureEditDocument(image: sealed.image, size: sealed.size, marks: Array(sealed.marks.dropFirst()))
+    let reopenedImage = try reopened.rendered()
+    precondition(pixel(reopenedImage, x: 282, bottomY: 20) == [0, 0, 0, 255])
     for color in CaptureBackgroundColor.allCases {
         let style = CaptureBackgroundStyle(padding: 24, cornerRadius: 0, shadow: false, palette: color)
         let layout = try CaptureBackgroundLayout(source: result, style: style)
@@ -441,13 +462,20 @@ try checkRepeatedAndScrollingCapture()
     arrowKey(123, .option)
     try await Task.sleep(for: .milliseconds(160))
     precondition(editor.selection == initialRect && editor.image?.width == Int(initialRect.width * 2))
-    let box = button("画矩形框 (R)", in: canvas)!
+    let border = button("边框形状", in: canvas)!
     let firstCopy = button("复制到剪贴板 (Return)", in: canvas)!
     let toolbarRect = panel.convertToScreen(canvas.convert(firstCopy.bounds, from: firstCopy))
     precondition(toolbarRect.maxY < editor.selection.minY && rect.contains(toolbarRect))
-    box.performClick(nil)
+    border.performClick(nil)
+    button("矩形", in: canvas)!.performClick(nil)
     drag(CGPoint(x: start.x+12, y: start.y+15), CGPoint(x:start.x+115, y:start.y+58))
     precondition(editor.marks.count == 1 && button("撤销上一次标注 (⌘Z)", in: canvas)!.isEnabled)
+    let box = editor.marks[0]
+    let boxEdge = CGPoint(x: start.x + 66, y: start.y + 15)
+    drag(boxEdge, CGPoint(x: boxEdge.x + 14, y: boxEdge.y + 11))
+    precondition(editor.marks == [box.translated(x: 14, y: 11)])
+    button("撤销上一次标注 (⌘Z)", in: canvas)!.performClick(nil)
+    precondition(editor.marks == [box])
     let marker = editor.marks[0].start
     let lower = CaptureGeometry.Corner.bottomLeft.point(in: initialRect)
     drag(lower, CGPoint(x: lower.x - 8, y: lower.y - 6))
@@ -464,10 +492,46 @@ try checkRepeatedAndScrollingCapture()
     undo.performClick(nil)
     precondition(editor.marks.isEmpty && !undo.isEnabled)
     redo.performClick(nil)
-    precondition(editor.marks.count == 1 && !redo.isEnabled)
+    precondition(editor.marks == [box] && redo.isEnabled)
+    redo.performClick(nil)
+    precondition(editor.marks == [box.translated(x: 14, y: 11)] && !redo.isEnabled)
     undo.performClick(nil)
+    undo.performClick(nil)
+    border.performClick(nil)
+    precondition(button("圆形", in: canvas)?.image?.size == CGSize(width: 18, height: 18))
+    arrowKey(125)
+    arrowKey(36)
+    precondition(editor.tool == .circle)
+    let roundStart = CGPoint(x: start.x + 125, y: start.y + 72)
+    drag(roundStart, CGPoint(x: roundStart.x + 63, y: roundStart.y + 38))
+    let circle = editor.marks[0]
+    precondition(circle.tool == .circle && circle.end.x - circle.start.x == circle.end.y - circle.start.y)
+    let circleEdge = CGPoint(x: roundStart.x + 31.5, y: roundStart.y)
+    drag(circleEdge, CGPoint(x: circleEdge.x + 10, y: circleEdge.y + 7))
+    let movedCircle = circle.translated(x: 10, y: 7)
+    precondition(editor.marks == [movedCircle])
+    arrowKey(51)
+    precondition(editor.marks.isEmpty)
+    undo.performClick(nil)
+    precondition(editor.marks == [movedCircle])
+    redo.performClick(nil)
+    precondition(editor.marks.isEmpty)
+    border.performClick(nil)
+    button("椭圆", in: canvas)!.performClick(nil)
+    drag(roundStart, CGPoint(x: roundStart.x + 70, y: roundStart.y + 30))
+    let oval = editor.marks[0]
+    precondition(oval.tool == .ellipse && oval.end.x - oval.start.x == 70 && oval.end.y - oval.start.y == 30)
+    drag(CGPoint(x: roundStart.x + 35, y: roundStart.y), CGPoint(x: roundStart.x + 35, y: roundStart.y))
+    button("删除标注 (Delete)", in: canvas)!.performClick(nil)
+    precondition(editor.marks.isEmpty)
     arrow.performClick(nil)
     drag(CGPoint(x:start.x+20, y:start.y+8), CGPoint(x:start.x+110, y:start.y+8))
+    let initialArrow = editor.marks[0]
+    let middle = CGPoint(x: start.x + 65, y: start.y + 8)
+    drag(middle, CGPoint(x: middle.x + 12, y: middle.y + 21))
+    precondition(editor.marks == [initialArrow.translated(x: 12, y: 21)])
+    undo.performClick(nil)
+    precondition(editor.marks == [initialArrow])
     let numbering = button("步骤序号 (N)", in: canvas)!
     precondition(numbering.title.isEmpty && numbering.image != nil)
     numbering.performClick(nil)
@@ -547,7 +611,7 @@ try checkRepeatedAndScrollingCapture()
     precondition(action == .clipboard && isRed(pixel(image, x: padding + 128, bottomY: padding + 16)))
     precondition(image.width == Int(initialRect.width) * 2 + padding * 2)
     precondition(!panel.isVisible)
-    print("Native annotation hit testing, move/delete/edit history, Chinese composition and image shadow export passed")
+    print("Native shape picker, circle/ellipse drawing, edge hit testing, annotation history, Chinese composition and shadow export passed")
 }
 
 @MainActor private func checkResultWindows() async throws {
@@ -589,16 +653,21 @@ try checkRepeatedAndScrollingCapture()
     func activeWindow(_ title: String) -> NSWindow? {
         NSApp.windows.first { $0.title == title && $0.isVisible }
     }
+    func draw(in canvas: NSView, from start: CGPoint, to end: CGPoint) {
+        func event(_ type: NSEvent.EventType, at point: CGPoint) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
+                               windowNumber: canvas.window!.windowNumber, context: nil, eventNumber: 1,
+                               clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)!
+        }
+        canvas.mouseDown(with: event(.leftMouseDown, at: start))
+        if start != end { canvas.mouseDragged(with: event(.leftMouseDragged, at: end)) }
+        canvas.mouseUp(with: event(.leftMouseUp, at: end))
+    }
     func selectArea() async throws -> NSView {
         try await wait("Area selector unavailable") { NSApp.windows.contains { $0.level == .screenSaver && $0.isVisible } }
         let panel = NSApp.windows.first { $0.level == .screenSaver && $0.isVisible }!
         let canvas = panel.contentView!
-        for (type, point) in [(NSEvent.EventType.leftMouseDown, CGPoint(x: 90, y: 155)), (.leftMouseUp, CGPoint(x: 270, y: 275))] {
-            let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
-                                           windowNumber: panel.windowNumber, context: nil, eventNumber: 1,
-                                           clickCount: 1, pressure: 1)!
-            if type == .leftMouseDown { canvas.mouseDown(with: event) } else { canvas.mouseUp(with: event) }
-        }
+        draw(in: canvas, from: CGPoint(x: 90, y: 155), to: CGPoint(x: 270, y: 275))
         return canvas
     }
     func press(_ label: String, in view: NSView) async throws {
@@ -626,9 +695,15 @@ try checkRepeatedAndScrollingCapture()
     precondition(children == [moved.lastPathComponent])
     tool.captureArea()
     let second = try await selectArea()
+    try await press("边框形状", in: second)
+    try await press("矩形", in: second)
+    draw(in: second, from: CGPoint(x: 107, y: 210), to: CGPoint(x: 154, y: 247))
     try await press("复制到剪贴板 (Return)", in: second)
     try await wait("Second capture did not complete") { !tool.busy }
     precondition(tool.recent?.id != firstID && tool.recent?.file == nil && board.data(forType: .png) != nil)
+    let originalMarks = tool.recent?.editDocument?.marks
+    precondition(originalMarks?.map(\.tool) == [.rectangle])
+    let originallyCopied = board.data(forType: .png)
     let secondID = tool.recent?.id
     let card = activeWindow("截图结果")!
     precondition(!card.canBecomeKey && !card.canBecomeMain)
@@ -638,9 +713,9 @@ try checkRepeatedAndScrollingCapture()
     precondition(tool.pinnedCount == 1 && !pin.canBecomeKey && !pin.styleMask.contains(.titled))
     precondition(pin.contentView is CapturePinView)
     let pinView = pin.contentView!
-    func pinEvent(_ type: NSEvent.EventType, _ point: CGPoint) -> NSEvent {
+    func pinEvent(_ type: NSEvent.EventType, _ point: CGPoint, clickCount: Int = 1) -> NSEvent {
         NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
-                           timestamp: 0, windowNumber: pin.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+                           timestamp: 0, windowNumber: pin.windowNumber, context: nil, eventNumber: 1, clickCount: clickCount, pressure: 1)!
     }
     let pinGrip = CGPoint(x: pinView.bounds.maxX - 7, y: 7)
     pinView.mouseDown(with: pinEvent(.leftMouseDown, pinGrip))
@@ -664,6 +739,56 @@ try checkRepeatedAndScrollingCapture()
     tool.cancel()
     try await wait("Cancellation did not restore windows") { !tool.busy }
     precondition(pin.isVisible && pin.frame == resizedPin && tool.recent?.id == secondID && board.changeCount == pendingBoard)
+
+    try await press("背景…", in: activeWindow("截图结果")!.contentView!)
+    let backgroundDuringPinEdit = activeWindow("截图背景")!
+    let backgroundHost = backgroundDuringPinEdit.contentView as! NSHostingView<CaptureBackgroundView>
+    let originalBackground = backgroundHost.rootView.source.image
+    precondition(pixel(originalBackground, x: 80, bottomY: 36) != [0, 0, 0, 255])
+    let pinCenter = CGPoint(x: pinView.bounds.midX, y: pinView.bounds.midY)
+    pinView.mouseMoved(with: pinEvent(.mouseMoved, pinCenter))
+    precondition(find("编辑钉图", in: pinView)?.isHiddenOrHasHiddenAncestor == false)
+    try await press("编辑钉图", in: pinView)
+    try await wait("Pinned screenshot editor did not open") { activeWindow("编辑钉图") != nil }
+    precondition(tool.busy && !pin.isVisible && !backgroundDuringPinEdit.isVisible && frameIndex == beforeRepeat + 1)
+    let pinEditor = activeWindow("编辑钉图")!.contentView!
+    try await press("文字 (T)", in: pinEditor)
+    let center = CGPoint(x: pinEditor.bounds.midX, y: pinEditor.bounds.midY)
+    draw(in: pinEditor, from: center, to: center)
+    guard let label = pinEditor.subviews.compactMap({ $0 as? NSTextField }).first,
+          let labelEditor = label.currentEditor() as? NSTextView else {
+        throw NSError(domain: "CaptureIntegration", code: 2, userInfo: [NSLocalizedDescriptionKey: "Pin text field did not receive focus"])
+    }
+    labelEditor.string = "钉图补充"
+    precondition(label.delegate?.control?(label, textView: labelEditor, doCommandBy: #selector(NSResponder.insertNewline(_:))) == true)
+    try await press("实心遮盖 (B)", in: pinEditor)
+    draw(in: pinEditor, from: CGPoint(x: center.x - 125, y: center.y - 90),
+         to: CGPoint(x: center.x - 66, y: center.y - 56))
+    try await press("完成编辑 (Return)", in: pinEditor)
+    try await wait("Editing did not restore the original pin") { !tool.busy && pin.isVisible }
+    let edited = tool.recent!
+    precondition(edited.id == secondID && edited.isEdited && Array(edited.editDocument!.marks.dropLast(2)) == originalMarks)
+    precondition(edited.editDocument?.marks.contains(where: { $0.caption == "钉图补充" }) == true && edited.file == nil)
+    precondition(pin.frame == resizedPin && pin.contentView === pinView && tool.pinnedCount == 1)
+    precondition(board.changeCount == pendingBoard && board.data(forType: .png) == originallyCopied)
+    precondition(activeWindow("截图背景") === backgroundDuringPinEdit && backgroundHost.rootView.source.image === edited.image)
+    precondition(pixel(backgroundHost.rootView.source.image, x: 80, bottomY: 36) == [0, 0, 0, 255])
+    backgroundDuringPinEdit.close()
+    try await wait("Closing background did not return to the edited result") {
+        !tool.ownsBackgroundFocus && activeWindow("截图结果") != nil
+    }
+
+    pinView.mouseDown(with: pinEvent(.leftMouseDown, pinCenter, clickCount: 2))
+    try await wait("Double-click did not reopen the pin editor") { activeWindow("编辑钉图") != nil }
+    let reopenedEditor = activeWindow("编辑钉图")!.contentView!
+    try await press("图片阴影", in: reopenedEditor)
+    try await press("取消 (Esc)", in: reopenedEditor)
+    try await wait("Cancel did not restore the edited pin") { !tool.busy && pin.isVisible }
+    precondition(tool.recent?.editDocument?.shadow == false && pin.frame == resizedPin)
+    pinView.mouseMoved(with: pinEvent(.mouseMoved, pinCenter))
+    try await press("复制钉图", in: pinView)
+    let updatedPNG = try CaptureRaster.encode(edited.image, format: "png")
+    precondition(updatedPNG != originallyCopied && board.data(forType: .png) == updatedPNG)
 
     let beforeBackground = activeWindow("截图结果")!
     try await press("背景…", in: beforeBackground.contentView!)
@@ -694,7 +819,7 @@ try checkRepeatedAndScrollingCapture()
     try await wait("Scrolling capture did not finish") { !tool.busy }
     precondition(tool.recent?.mode == .scroll && tool.recent?.image.height == 214 && tool.recent?.image.width == 152)
     tool.showsResultCard = false
-    print("ScreenshotTool save A/copy B, private clipboard, Quick Access, pin exclusion and restoration, repeat, cancellation, background window and long screenshot passed")
+    print("ScreenshotTool save/copy, Quick Access, in-place pin editing and cancellation, latest pin copy, background and scrolling passed")
 }
 
 Task { @MainActor in

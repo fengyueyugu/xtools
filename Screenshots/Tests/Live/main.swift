@@ -139,7 +139,7 @@ Task { @MainActor in
             editor.beginDrag(.init(x: start.x+360, y: start.y+100))
             editor.endDrag(.init(x: start.x+282, y: start.y+48))
             editor.setTool(.cover)
-            editor.beginDrag(.init(x: start.x+107, y: start.y+25))
+            editor.beginDrag(.init(x: start.x+112, y: start.y+25))
             editor.endDrag(.init(x: start.x+270, y:start.y+60))
             try await Task.sleep(nanoseconds: 180_000_000)
             let share = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)

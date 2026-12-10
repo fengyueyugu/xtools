@@ -5,7 +5,26 @@ import ScreenCaptureKit
 import UniformTypeIdentifiers
 
 enum MarkupTool: CaseIterable, Equatable {
-    case arrow, rectangle, cover, text, number
+    case arrow, rectangle, circle, ellipse, cover, text, number
+
+    static let borders: [Self] = [.rectangle, .circle, .ellipse]
+    var isBorder: Bool { Self.borders.contains(self) }
+
+    var borderLabel: String {
+        switch self {
+        case .circle: return "圆形"
+        case .ellipse: return "椭圆"
+        default: return "矩形"
+        }
+    }
+
+    var borderGlyph: CaptureGlyph {
+        switch self {
+        case .circle: return .circle
+        case .ellipse: return .ellipse
+        default: return .rectangle
+        }
+    }
 }
 
 struct CaptureMark: Equatable {
@@ -19,12 +38,48 @@ struct CaptureMark: Equatable {
     let start: CGPoint
     var end: CGPoint
     var caption = ""
+    var isSealed = false
 
     var isEditableLabel: Bool { tool == .text || tool == .number }
 
     func editableBounds(in bounds: CGRect) -> CGRect? {
-        guard isEditableLabel, let layout = captionLayout(in: bounds) else { return nil }
-        return layout.frame.intersection(bounds)
+        guard !isSealed else { return nil }
+        return visibleBounds(in: bounds)
+    }
+
+    func visibleBounds(in bounds: CGRect) -> CGRect? {
+        guard isVisible else { return nil }
+        let region: CGRect
+        if isEditableLabel {
+            guard let layout = captionLayout(in: bounds) else { return nil }
+            region = layout.frame
+        } else if tool == .cover {
+            region = CaptureGeometry.rect(between: start, and: end)
+        } else { region = strokePath.boundingBoxOfPath.insetBy(dx: -2.25, dy: -2.25) }
+        let visible = region.intersection(bounds)
+        return visible.isEmpty ? nil : visible
+    }
+
+    func covers(_ point: CGPoint) -> Bool {
+        tool == .cover && CaptureGeometry.rect(between: start, and: end).contains(point)
+    }
+
+    func isCovered(by cover: CGRect, visible region: CGRect) -> Bool {
+        guard cover.intersects(region) else { return false }
+        if isEditableLabel { return true }
+        let ink = strokePath.copy(strokingWithWidth: 5.5, lineCap: .round, lineJoin: .round,
+                                  miterLimit: 1, transform: .identity)
+        return ink.intersects(CGPath(rect: cover, transform: nil))
+    }
+
+    func hitTest(_ point: CGPoint, in bounds: CGRect, tolerance: CGFloat) -> Bool {
+        guard !isSealed, isVisible, bounds.contains(point) else { return false }
+        if isEditableLabel { return editableBounds(in: bounds)?.contains(point) == true }
+        if tool == .cover { return covers(point) }
+        let path = strokePath
+        guard path.boundingBoxOfPath.insetBy(dx: -tolerance, dy: -tolerance).contains(point) else { return false }
+        return path.copy(strokingWithWidth: 2 * tolerance, lineCap: .round, lineJoin: .round,
+                         miterLimit: 1, transform: .identity).contains(point)
     }
 
     func editableAnchor(in bounds: CGRect) -> CGPoint? {
@@ -37,13 +92,13 @@ struct CaptureMark: Equatable {
     func translated(x: CGFloat, y: CGFloat) -> Self {
         Self(tool: tool,
              start: CGPoint(x: start.x + x, y: start.y + y),
-             end: CGPoint(x: end.x + x, y: end.y + y), caption: caption)
+             end: CGPoint(x: end.x + x, y: end.y + y), caption: caption, isSealed: isSealed)
     }
 
     var isVisible: Bool {
         switch tool {
         case .arrow: return hypot(end.x - start.x, end.y - start.y) >= 4
-        case .rectangle, .cover: return abs(end.x - start.x) >= 2 && abs(end.y - start.y) >= 2
+        case .rectangle, .circle, .ellipse, .cover: return abs(end.x - start.x) >= 2 && abs(end.y - start.y) >= 2
         case .text, .number: return !caption.isEmpty
         }
     }
@@ -51,7 +106,6 @@ struct CaptureMark: Equatable {
     /// Coordinates are in points, relative to the lower-left corner of the captured region.
     func draw(in context: CGContext, bounds: CGRect = .infinite) {
         guard isVisible else { return }
-        let path = CGMutablePath()
         switch tool {
         case .text, .number:
             drawCaption(in: context, bounds: bounds)
@@ -63,8 +117,24 @@ struct CaptureMark: Equatable {
             context.fill(CaptureGeometry.rect(between: start, and: end))
             context.restoreGState()
             return
-        case .rectangle:
-            path.addRect(CaptureGeometry.rect(between: start, and: end))
+        case .rectangle, .circle, .ellipse, .arrow: break
+        }
+        let path = strokePath
+        context.saveGState()
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        for (color, width) in [(CGColor(gray: 1, alpha: 0.9), 4.5), (CGColor(srgbRed: 0.91, green: 0.16, blue: 0.13, alpha: 1), 3.0)] {
+            context.setLineWidth(width); context.setStrokeColor(color)
+            context.addPath(path); context.strokePath()
+        }
+        context.restoreGState()
+    }
+
+    private var strokePath: CGPath {
+        let path = CGMutablePath()
+        switch tool {
+        case .rectangle: path.addRect(CaptureGeometry.rect(between: start, and: end))
+        case .circle, .ellipse: path.addEllipse(in: CaptureGeometry.rect(between: start, and: end))
         case .arrow:
             let dx = end.x - start.x, dy = end.y - start.y
             let length = hypot(dx, dy)
@@ -75,15 +145,9 @@ struct CaptureMark: Equatable {
             path.move(to: CGPoint(x: base.x - dy / length * wing, y: base.y + dx / length * wing))
             path.addLine(to: end)
             path.addLine(to: CGPoint(x: base.x + dy / length * wing, y: base.y - dx / length * wing))
+        case .cover, .text, .number: break
         }
-        context.saveGState()
-        context.setLineCap(.round)
-        context.setLineJoin(.round)
-        for (color, width) in [(CGColor(gray: 1, alpha: 0.9), 4.5), (CGColor(srgbRed: 0.91, green: 0.16, blue: 0.13, alpha: 1), 3.0)] {
-            context.setLineWidth(width); context.setStrokeColor(color)
-            context.addPath(path); context.strokePath()
-        }
-        context.restoreGState()
+        return path
     }
 
     private func captionLayout(in bounds: CGRect) -> CaptionLayout? {
@@ -140,6 +204,41 @@ struct CaptureMark: Equatable {
     }
 }
 
+struct CaptureEditDocument {
+    let image: CGImage
+    let size: CGSize
+    let marks: [CaptureMark]
+    let shadow: Bool
+
+    init(image: CGImage, size: CGSize, marks: [CaptureMark] = [], shadow: Bool = false) throws {
+        // Future edits start from the redacted pixels. Preserve the draw order by sealing covered annotations.
+        let covers = marks.filter { $0.tool == .cover && !$0.isSealed }
+        self.image = try CaptureRaster.render(image: image, size: size, marks: covers)
+        self.size = size
+        self.shadow = shadow
+        let bounds = CGRect(origin: .zero, size: size)
+        var covered: [CGRect] = []
+        self.marks = marks.reversed().map { original in
+            var mark = original
+            guard let visible = mark.visibleBounds(in: bounds) else { return mark }
+            if mark.tool == .cover {
+                mark.isSealed = true
+                covered.append(visible)
+            } else if covered.contains(where: { mark.isCovered(by: $0, visible: visible) }) {
+                mark.isSealed = true
+            }
+            return mark
+        }.reversed()
+    }
+
+    func rendered() throws -> CGImage {
+        let annotated = try CaptureRaster.render(image: image, size: size, marks: marks)
+        guard shadow else { return annotated }
+        let scale = max(CGFloat(annotated.width) / size.width, CGFloat(annotated.height) / size.height)
+        return try CaptureImageShadow.adding(to: annotated, scale: scale)
+    }
+}
+
 enum CaptureStepBadge {
     static func outline(in frame: CGRect) -> CGPath {
         func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
@@ -155,24 +254,6 @@ enum CaptureStepBadge {
         return path
     }
 
-    @MainActor static func toolbarImage() -> NSImage {
-        let icon = NSImage(size: CGSize(width: 16, height: 18), flipped: false) { frame in
-            guard let context = NSGraphicsContext.current?.cgContext else { return false }
-            context.setStrokeColor(CGColor(gray: 1, alpha: 1))
-            context.setLineWidth(1.35)
-            context.addPath(outline(in: frame.insetBy(dx: 1.8, dy: 1)))
-            context.strokePath()
-            let attributes: [NSAttributedString.Key: Any] = [
-                .font: NSFont.monospacedDigitSystemFont(ofSize: 8, weight: .semibold),
-                .foregroundColor: NSColor.white
-            ]
-            let size = ("1" as NSString).size(withAttributes: attributes)
-            ("1" as NSString).draw(at: CGPoint(x: frame.midX - size.width / 2, y: frame.midY - 1), withAttributes: attributes)
-            return true
-        }
-        icon.isTemplate = true
-        return icon
-    }
 }
 
 struct CaptureMarkChange {
@@ -306,6 +387,14 @@ enum CaptureGeometry {
 
     static func point(_ point: CGPoint, inside rect: CGRect) -> CGPoint {
         CGPoint(x: min(rect.maxX, max(rect.minX, point.x)), y: min(rect.maxY, max(rect.minY, point.y)))
+    }
+
+    static func circleEnd(from start: CGPoint, toward end: CGPoint, within bounds: CGRect) -> CGPoint {
+        let right = end.x >= start.x, up = end.y >= start.y
+        let dx = right ? bounds.maxX - start.x : start.x - bounds.minX
+        let dy = up ? bounds.maxY - start.y : start.y - bounds.minY
+        let side = max(0, min(max(abs(end.x - start.x), abs(end.y - start.y)), dx, dy))
+        return CGPoint(x: start.x + (right ? side : -side), y: start.y + (up ? side : -side))
     }
 
     /// ScreenCaptureKit uses display-local top-left source coordinates, unlike NSScreen.

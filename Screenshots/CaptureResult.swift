@@ -7,15 +7,20 @@ struct CaptureResult: Identifiable {
     let format: String
     let file: URL?
     let displayID: CGDirectDisplayID?
+    let editDocument: CaptureEditDocument?
+    let isEdited: Bool
     private let fileIdentity: FileIdentity?
 
-    init(id: UUID = UUID(), image: CGImage, mode: CaptureMode, format: String, file: URL?, displayID: CGDirectDisplayID?) {
+    init(id: UUID = UUID(), image: CGImage, mode: CaptureMode, format: String, file: URL?, displayID: CGDirectDisplayID?,
+         editDocument: CaptureEditDocument? = nil, isEdited: Bool = false) {
         self.id = id
         self.image = image
         self.mode = mode
         self.format = format
         self.file = file
         self.displayID = displayID
+        self.editDocument = editDocument
+        self.isEdited = isEdited
         fileIdentity = file.flatMap(FileIdentity.init)
     }
 
@@ -25,7 +30,8 @@ struct CaptureResult: Identifiable {
     }
 
     func saving(to file: URL) -> Self {
-        Self(id: id, image: image, mode: mode, format: format, file: file, displayID: displayID)
+        Self(id: id, image: image, mode: mode, format: format, file: file, displayID: displayID,
+             editDocument: editDocument, isEdited: isEdited)
     }
 
     private struct FileIdentity: Equatable {

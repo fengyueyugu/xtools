@@ -4,7 +4,7 @@ import SwiftUI
 @MainActor final class CapturePresentation: NSObject, NSWindowDelegate {
     private struct Pin {
         let window: NSPanel
-        let result: CaptureResult
+        var result: CaptureResult
     }
     private struct BackgroundReturn {
         let application: NSRunningApplication?
@@ -16,6 +16,7 @@ import SwiftUI
     private let save: (CaptureResult) throws -> Void
     private let reveal: (CaptureResult) throws -> Void
     private let background: (CaptureResult) -> Void
+    private let edit: (CaptureResult, NSScreen?) -> Void
     private let pinnedChanged: (Int) -> Void
     private let reportError: (String) -> Void
     private var card: NSPanel?
@@ -23,6 +24,7 @@ import SwiftUI
     private var pins: [Pin] = []
     private var activeDrags: [ObjectIdentifier: CaptureDragView] = [:]
     private var backgroundWindow: CaptureBackgroundPanel?
+    private var backgroundSource: CaptureBackgroundSource?
     private var backgroundReturn: BackgroundReturn?
     private var returningFromBackground = false
     private var suspended = false
@@ -34,11 +36,13 @@ import SwiftUI
 
     init(copy: @escaping (CaptureResult) throws -> Void, save: @escaping (CaptureResult) throws -> Void,
          reveal: @escaping (CaptureResult) throws -> Void, background: @escaping (CaptureResult) -> Void,
-         pinnedChanged: @escaping (Int) -> Void, reportError: @escaping (String) -> Void) {
+         pinnedChanged: @escaping (Int) -> Void, reportError: @escaping (String) -> Void,
+         edit: @escaping (CaptureResult, NSScreen?) -> Void = { _, _ in }) {
         self.copy = copy
         self.save = save
         self.reveal = reveal
         self.background = background
+        self.edit = edit
         self.pinnedChanged = pinnedChanged
         self.reportError = reportError
         super.init()
@@ -55,11 +59,12 @@ import SwiftUI
         backgroundWindow?.orderOut(nil)
     }
 
-    func resumeAfterCapture(showing result: CaptureResult?, replaced: Bool) {
+    func resumeAfterCapture(showing result: CaptureResult?, replaced: Bool, updatedPin: CaptureResult? = nil) {
         suspended = false
         pins.forEach { $0.window.orderFrontRegardless() }
         backgroundWindow?.orderFrontRegardless()
         if let result { showCard(for: result) }
+        else if let updatedPin, cardResult?.id == updatedPin.id { showCard(for: updatedPin) }
         else if replaced { dismissCard() }
         else if backgroundWindow == nil {
             card?.orderFrontRegardless()
@@ -194,8 +199,7 @@ import SwiftUI
             return
         }
         guard pins.count < 3 else { throw PinError.limit }
-        let pixels = pins.reduce(result.image.width * result.image.height) { $0 + $1.result.image.width * $1.result.image.height }
-        guard pixels <= 36_000_000 else { throw PinError.size }
+        try checkPinBudget(result)
         guard let display = screen(for: result) else { throw AreaCaptureError.displayChanged }
         let image = try CaptureRaster.preview(result.image, maxSide: 1920)
         let visible = display.visibleFrame
@@ -212,10 +216,14 @@ import SwiftUI
         window.hasShadow = true
         window.acceptsMouseMovedEvents = true
         window.delegate = self
-        let view = CapturePinView(frame: frame, image: image) { [weak self] in
-            guard let self else { return false }
+        let id = result.id
+        let view = CapturePinView(frame: frame, image: image, edit: { [weak self] in
+            guard let self, let pin = self.pins.first(where: { $0.result.id == id }) else { return }
+            self.edit(pin.result, pin.window.screen)
+        }) { [weak self] in
+            guard let self, let pin = self.pins.first(where: { $0.result.id == id }) else { return false }
             do {
-                try self.copy(result)
+                try self.copy(pin.result)
                 return true
             } catch {
                 self.reportError(error.localizedDescription)
@@ -229,6 +237,24 @@ import SwiftUI
         pins.append(Pin(window: window, result: result))
         pinnedChanged(pins.count)
         if !suspended { window.orderFrontRegardless() }
+    }
+
+    private func checkPinBudget(_ result: CaptureResult) throws {
+        let others = pins.filter { $0.result.id != result.id }
+        let pixels = others.reduce(result.image.width * result.image.height) {
+            $0 + $1.result.image.width * $1.result.image.height
+        }
+        guard pixels <= 36_000_000 else { throw PinError.size }
+    }
+
+    func updatePin(_ result: CaptureResult) throws {
+        guard let index = pins.firstIndex(where: { $0.result.id == result.id }),
+              let view = pins[index].window.contentView as? CapturePinView else { throw PinError.closed }
+        try checkPinBudget(result)
+        let image = try CaptureRaster.preview(result.image, maxSide: 1920)
+        pins[index].result = result
+        view.updateImage(image)
+        if backgroundSource?.id == result.id { backgroundSource?.image = result.image }
     }
 
     func closePins() {
@@ -249,6 +275,7 @@ import SwiftUI
     private func finishBackground() {
         let previous = backgroundReturn
         backgroundWindow = nil
+        backgroundSource = nil
         backgroundReturn = nil
         returningFromBackground = true
         DispatchQueue.main.async { [weak self] in
@@ -292,7 +319,8 @@ import SwiftUI
         pauseTimer()
         hovering = false
         card?.orderOut(nil)
-        let view = CaptureBackgroundView(image: result.image, deliver: deliver)
+        let source = CaptureBackgroundSource(result: result)
+        let view = CaptureBackgroundView(source: source, deliver: deliver)
         let window = CaptureBackgroundPanel(contentRect: CGRect(x: 0, y: 0, width: 675, height: 510),
                                             styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
                                             backing: .buffered, defer: false, screen: screen(for: result))
@@ -304,16 +332,18 @@ import SwiftUI
         window.contentView = NSHostingView(rootView: view)
         window.delegate = self
         backgroundWindow = window
+        backgroundSource = source
         window.center()
         window.makeKeyAndOrderFront(nil)
     }
 
     private enum PinError: LocalizedError {
-        case limit, size
+        case limit, size, closed
         var errorDescription: String? {
             switch self {
             case .limit: return "最多钉住三张截图，请先关闭一张。"
             case .size: return "参考图占用过大，请先关闭一张或缩小截图。"
+            case .closed: return "这张钉图已经关闭。"
             }
         }
     }
@@ -374,7 +404,8 @@ import SwiftUI
         } else { material.addSubview(content) }
         dragView.frame = CGRect(x: 11, y: 48, width: 85, height: 64)
         content.addSubview(dragView)
-        let title = NSTextField(labelWithString: result.mode.rawValue + (result.file == nil ? " · 已复制" : " · 已保存"))
+        let delivery = result.file != nil ? "已保存" : result.isEdited ? "已编辑" : "已复制"
+        let title = NSTextField(labelWithString: result.mode.rawValue + " · " + delivery)
         title.font = .systemFont(ofSize: 14, weight: .semibold)
         title.frame = CGRect(x: 106, y: 87, width: 163, height: 21)
         content.addSubview(title)
@@ -392,6 +423,10 @@ import SwiftUI
         for (label, selector, width) in actions {
             let button = NSButton(title: label, target: self, action: selector)
             button.bezelStyle = .rounded
+            if selector == #selector(backgroundClick) {
+                button.image = CaptureGlyph.background.image()
+                button.imagePosition = .imageLeading
+            }
             button.frame = CGRect(x: left, y: 11, width: width, height: 29)
             content.addSubview(button)
             if selector == #selector(saveClick) { fileButton = button }
