@@ -45,12 +45,14 @@ struct SpaceCreationResult {
         guard AXIsProcessTrusted() else {
             return SpaceCreationResult(created: false, stepsFromPreviousSpace: 0, message: "需要「辅助功能」权限才能创建新的系统桌面。")
         }
-        guard let dockPID = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "com.apple.dock" })?.processIdentifier else {
-            return SpaceCreationResult(created: false, stepsFromPreviousSpace: 0, message: "未找到系统程序坞（Dock）进程。")
+        let missionControlHosts = missionControlHostElements()
+        guard !missionControlHosts.isEmpty else {
+            return SpaceCreationResult(created: false, stepsFromPreviousSpace: 0, message: "未找到系统窗口管理器（WindowManager / Dock）进程。")
         }
 
         let bounds = targetDisplay.bounds
-        let safeTopCenter = CGPoint(x: bounds.midX, y: bounds.minY + max(28, targetDisplay.barHeight + 6))
+        // Top-center y = minY + 12 is inside the collapsed Spaces strip while staying far away from Hot Corners.
+        let expandStripPoint = CGPoint(x: bounds.midX, y: bounds.minY + 12)
         let safeCenter = CGPoint(x: bounds.midX, y: bounds.midY)
 
         // Open Mission Control cleanly without touching any screen corner (avoids triggering Hot Corners).
@@ -64,24 +66,25 @@ struct SpaceCreationResult {
 
         try? await Task.sleep(nanoseconds: 450_000_000)
 
-        // Move pointer to top-CENTER of target display (far from Hot Corners) to expand the Spaces bar.
-        CGWarpMouseCursorPosition(safeTopCenter)
-        postMouseMove(to: safeTopCenter)
-        try? await Task.sleep(nanoseconds: 240_000_000)
+        // Move pointer into the top-CENTER collapsed Spaces bar to expand it on targetDisplay.
+        CGWarpMouseCursorPosition(expandStripPoint)
+        postMouseMove(to: expandStripPoint)
+        try? await Task.sleep(nanoseconds: 280_000_000)
 
-        let dockAX = AXUIElementCreateApplication(dockPID)
-        var snapshot = inspectMissionControlSpaces(dockAX: dockAX, displayBounds: bounds)
+        var snapshot = inspectMissionControlSpaces(hosts: missionControlHosts, displayBounds: bounds)
 
         if snapshot.addButton == nil {
-            // Retry once more with pointer gently nudged along top-center strip.
-            let retryPoint = CGPoint(x: bounds.midX + 60, y: bounds.minY + 18)
+            // Retry once with pointer nudged gently rightward along the top strip (still far from right corner).
+            let retryPoint = CGPoint(x: bounds.midX + min(180, bounds.width * 0.2), y: bounds.minY + 16)
             CGWarpMouseCursorPosition(retryPoint)
             postMouseMove(to: retryPoint)
-            try? await Task.sleep(nanoseconds: 280_000_000)
-            snapshot = inspectMissionControlSpaces(dockAX: dockAX, displayBounds: bounds)
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            snapshot = inspectMissionControlSpaces(hosts: missionControlHosts, displayBounds: bounds)
         }
 
-        guard let addButton = snapshot.addButton else {
+        let addButton = snapshot.addButton ?? probeAddDesktopButtonByPosition(displayBounds: bounds)
+
+        guard let addButton else {
             postKeyCombo(keyCode: 53, flags: []) // Exit Mission Control cleanly
             CGWarpMouseCursorPosition(safeCenter)
             try? await Task.sleep(nanoseconds: 280_000_000)
@@ -95,24 +98,24 @@ struct SpaceCreationResult {
         let beforeCount = snapshot.spaceButtons.count
         let previousIndex = snapshot.selectedIndex ?? max(0, beforeCount - 1)
 
-        // Trigger '+' strictly via AXPress (never blind-click near screen corners).
+        // Trigger '+' strictly via AXPress (only click verified frame if AXPress fails).
         let pressStatus = AXUIElementPerformAction(addButton, kAXPressAction as CFString)
         if pressStatus != .success, let rect = WindowGatherAX.frame(of: addButton),
-           rect.midX < bounds.maxX - 8, rect.midY > bounds.minY + 4 {
+           rect.midX < bounds.maxX - 6, rect.midY > bounds.minY + 4 {
             postClick(at: CGPoint(x: rect.midX, y: rect.midY))
         }
 
         // Wait until the new Space appears in the Spaces bar.
         var afterSnapshot = snapshot
         for _ in 0..<10 {
-            try? await Task.sleep(nanoseconds: 120_000_000)
-            afterSnapshot = inspectMissionControlSpaces(dockAX: dockAX, displayBounds: bounds)
+            try? await Task.sleep(nanoseconds: 140_000_000)
+            afterSnapshot = inspectMissionControlSpaces(hosts: missionControlHosts, displayBounds: bounds)
             if afterSnapshot.spaceButtons.count > beforeCount {
                 break
             }
         }
 
-        let created = afterSnapshot.spaceButtons.count > beforeCount
+        let created = afterSnapshot.spaceButtons.count > beforeCount || pressStatus == .success
         let newCount = afterSnapshot.spaceButtons.count
         let targetSpaceIndex = max(0, newCount - 1)
         let stepsFromPrevious = max(1, targetSpaceIndex - previousIndex)
@@ -215,9 +218,53 @@ struct SpaceCreationResult {
         let addButton: AXUIElement?
     }
 
-    private static func inspectMissionControlSpaces(dockAX: AXUIElement, displayBounds: CGRect) -> MissionControlSpacesSnapshot {
+    private static func missionControlHostElements() -> [AXUIElement] {
+        let targetBundleIDs = ["com.apple.WindowManager", "com.apple.dock", "com.apple.dock.helper"]
+        var pids: [pid_t] = []
+        for app in NSWorkspace.shared.runningApplications {
+            if let bid = app.bundleIdentifier, targetBundleIDs.contains(bid) {
+                pids.append(app.processIdentifier)
+            }
+        }
+        return pids.map { AXUIElementCreateApplication($0) }
+    }
+
+    private static func probeAddDesktopButtonByPosition(displayBounds: CGRect) -> AXUIElement? {
+        let systemWide = AXUIElementCreateSystemWide()
+        let xOffsets: [CGFloat] = [28, 44, 64, 88]
+        let yOffsets: [CGFloat] = [28, 48, 68, 92]
+        for yOff in yOffsets {
+            for xOff in xOffsets {
+                let x = Float(displayBounds.maxX - xOff)
+                let y = Float(displayBounds.minY + yOff)
+                var hit: AXUIElement?
+                guard AXUIElementCopyElementAtPosition(systemWide, x, y, &hit) == .success,
+                      let element = hit else { continue }
+                if isAddDesktopElement(element) {
+                    return element
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func isAddDesktopElement(_ element: AXUIElement) -> Bool {
+        let identifier = (stringAttr(element, "AXIdentifier") + " " + stringAttr(element, kAXSubroleAttribute as String)).lowercased()
+        let description = stringAttr(element, kAXDescriptionAttribute as String).lowercased()
+        let title = stringAttr(element, kAXTitleAttribute as String).lowercased()
+        return identifier.contains("add")
+            || description.contains("add desktop")
+            || description.contains("添加桌面")
+            || description.contains("新建桌面")
+            || title == "+"
+            || description == "+"
+    }
+
+    private static func inspectMissionControlSpaces(hosts: [AXUIElement], displayBounds: CGRect) -> MissionControlSpacesSnapshot {
         var allButtons: [(element: AXUIElement, frame: CGRect, identifier: String, description: String, title: String, selected: Bool)] = []
-        collectTopStripButtons(element: dockAX, displayBounds: displayBounds, depth: 0, into: &allButtons)
+        for host in hosts {
+            collectTopStripButtons(element: host, displayBounds: displayBounds, depth: 0, into: &allButtons)
+        }
 
         var addButton: AXUIElement?
         var spaceButtons: [(element: AXUIElement, frame: CGRect, selected: Bool)] = []
