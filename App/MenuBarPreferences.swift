@@ -54,7 +54,12 @@ enum MenuBarScope: String, CaseIterable, Codable {
 
 struct MenuBarDisplaySettings: Codable, Equatable {
     var scope = MenuBarScope.all
-    var followsSystemOverflow = false
+    var replacesSystemOverflow = false
+
+    private enum CodingKeys: String, CodingKey {
+        case scope
+        case replacesSystemOverflow = "followsSystemOverflow"
+    }
 }
 
 @MainActor final class MenuBarPreferences: ObservableObject {
@@ -62,6 +67,7 @@ struct MenuBarDisplaySettings: Codable, Equatable {
     private let defaults: UserDefaults
     @Published private var settings: [String: MenuBarDisplaySettings]
     @Published private(set) var displays: [MenuBarDisplay] = []
+    @Published private(set) var systemOverflowInputActive = false
     @Published var selectedDisplay: String?
     var onChange: (() -> Void)?
 
@@ -80,6 +86,10 @@ struct MenuBarDisplaySettings: Codable, Equatable {
     }
 
     func settings(for id: String) -> MenuBarDisplaySettings { settings[id] ?? MenuBarDisplaySettings() }
+
+    func updateSystemOverflowInput(active: Bool) {
+        if systemOverflowInputActive != active { systemOverflowInputActive = active }
+    }
 
     func update(_ profile: MenuBarDisplaySettings, for id: String) {
         guard profile != settings(for: id) else { return }

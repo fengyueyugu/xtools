@@ -71,21 +71,25 @@ struct MenuBarSettingsView: View {
                 .font(.caption).foregroundStyle(.secondary)
             if #available(macOS 27.0, *) {
                 Divider()
-                let title = "点击系统双箭头时展开 XTools"
+                let title = "用 XTools 接管系统双箭头"
                 HStack {
                     Text(title).accessibilityHidden(true)
                     Spacer()
                     Toggle(title, isOn: Binding(
-                        get: { preferences.settings(for: display.id).followsSystemOverflow },
+                        get: { preferences.settings(for: display.id).replacesSystemOverflow },
                         set: { enabled in
                             var profile = preferences.settings(for: display.id)
-                            profile.followsSystemOverflow = enabled
+                            profile.replacesSystemOverflow = enabled
                             preferences.update(profile, for: display.id)
                         }))
                         .toggleStyle(.switch).labelsHidden().accessibilityLabel(title)
                 }
-                Text("系统显示溢出项时，XTools 面板也会在这块屏幕下方展开。")
+                Text("单击打开或收起 XTools 面板。按住 ⌥ 点击可使用 macOS 展开。")
                     .font(.caption).foregroundStyle(.secondary)
+                if trusted && preferences.settings(for: display.id).replacesSystemOverflow && !preferences.systemOverflowInputActive {
+                    Text("当前双箭头使用 macOS 展开。可用「在此屏幕预览」打开 XTools 面板。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             if !trusted {
                 Button("授权辅助功能", action: authorize).workbenchGlassButton(prominent: true)

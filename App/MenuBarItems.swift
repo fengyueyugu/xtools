@@ -53,28 +53,13 @@ enum MenuBarItems {
         var overflow: CGRect?
     }
 
-    struct OverflowHit {
-        let action: SystemMenuBarOverflow
-        let frame: CGRect
-    }
-
-    static func overflowHit(at point: CGPoint, on display: MenuBarDisplay, agent: pid_t) -> OverflowHit? {
+    static func overflowHit(at point: CGPoint, on display: MenuBarDisplay, agent: pid_t) -> CGRect? {
         guard AXIsProcessTrusted(), display.statusArea.contains(point), let hit = elementAt(point),
-              let button = overflowButton(hit, agent: agent), button.frame.contains(point),
+              let button = overflowFrame(hit, agent: agent), button.contains(point),
               let parent = element(attribute(hit, kAXParentAttribute)),
               isBarWindow(parent), let rect = frame(parent),
               matchesDisplay(rect, display) else { return nil }
         return button
-    }
-
-    static func overflowButton(on display: MenuBarDisplay, agent: pid_t) -> OverflowHit? {
-        let host = AXUIElementCreateApplication(agent)
-        _ = AXUIElementSetMessagingTimeout(host, 0.15)
-        let windows = attribute(host, kAXWindowsAttribute) as? [AXUIElement] ?? []
-        guard let window = windows.first(where: {
-            isBarWindow($0) && frame($0).map { matchesDisplay($0, display) } == true
-        }) else { return nil }
-        return children(of: window).lazy.compactMap { overflowButton($0, agent: agent) }.first
     }
 
     static func commandsForHiddenItem(_ item: MenuBarItem, on screen: CGRect) -> [MenuBarCommand] {
@@ -146,8 +131,8 @@ enum MenuBarItems {
             if isSelected {
                 result.selectedBar = rect
                 for node in children(of: window) {
-                    if let button = overflowButton(node, agent: pid) {
-                        result.overflow = button.frame
+                    if let button = overflowFrame(node, agent: pid) {
+                        result.overflow = button
                     } else if let box = frame(node), let owner = statusElement(in: node, depth: 3) {
                         result.slots.append(MenuBarIconPosition(owner: process(of: owner),
                             identifier: string(owner, kAXIdentifierAttribute), frame: box))
@@ -168,12 +153,12 @@ enum MenuBarItems {
             abs(rect.width - display.bounds.width) < 3
     }
 
-    private static func overflowButton(_ element: AXUIElement, agent: pid_t) -> OverflowHit? {
+    private static func overflowFrame(_ element: AXUIElement, agent: pid_t) -> CGRect? {
         guard process(of: element) == agent, string(element, kAXRoleAttribute) == kAXButtonRole,
               attribute(element, kAXEnabledAttribute) as? Bool != false,
-              let text = string(element, kAXDescriptionAttribute), let action = SystemMenuBarOverflow.action(for: text),
-              let box = frame(element) else { return nil }
-        return OverflowHit(action: action, frame: box)
+              let text = string(element, kAXDescriptionAttribute),
+              SystemMenuBarOverflow.action(for: text) != nil else { return nil }
+        return frame(element)
     }
 
     private static func statusElement(in node: AXUIElement, depth: Int) -> AXUIElement? {

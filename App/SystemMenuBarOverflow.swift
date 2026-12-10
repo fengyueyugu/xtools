@@ -20,5 +20,6 @@ enum SystemMenuBarOverflow: Equatable {
         return labels
     }()
 
+    static func prepareLabels() { _ = labels }
     static func action(for label: String) -> Self? { labels[label] }
 }

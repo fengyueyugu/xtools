@@ -24,7 +24,6 @@ struct MenuBarExpansionLayout {
         let display: MenuBarDisplay
         let x: CGFloat
         let statusItemArea: CGRect?
-        var fromSystemOverflow = false
     }
 
     private enum Selection {
@@ -51,7 +50,7 @@ struct MenuBarExpansionLayout {
     }
 
     func preferencesChanged() {
-        overflowMonitor.onChange = { [weak self] display, button in self?.followSystemOverflow(on: display, button: button) }
+        overflowMonitor.onClick = { [weak self] display, button in self?.toggleFromSystemOverflow(on: display, button: button) }
         overflowMonitor.update()
         guard let placement else { return }
         state.scope = preferences.settings(for: placement.display.id).scope
@@ -63,15 +62,15 @@ struct MenuBarExpansionLayout {
         overflowMonitor.stop()
     }
 
-    private func followSystemOverflow(on display: MenuBarDisplay, button: MenuBarItems.OverflowHit) {
-        if button.action == .expand {
-            if placement?.display.id == display.id && placement?.fromSystemOverflow == true { close() }
+    private func toggleFromSystemOverflow(on display: MenuBarDisplay, button: CGRect) {
+        if placement?.display.id == display.id && panel?.isVisible == true {
+            close()
             return
         }
-        let center = display.appKitPoint(CGPoint(x: button.frame.midX, y: button.frame.midY))
-        let hitArea = CGRect(x: center.x - button.frame.width / 2 - 3, y: center.y - button.frame.height / 2 - 3,
-                             width: button.frame.width + 6, height: button.frame.height + 6)
-        show(at: Placement(display: display, x: center.x, statusItemArea: hitArea, fromSystemOverflow: true))
+        let center = display.appKitPoint(CGPoint(x: button.midX, y: button.midY))
+        let hitArea = CGRect(x: center.x - button.width / 2 - 3, y: center.y - button.height / 2 - 3,
+                             width: button.width + 6, height: button.height + 6)
+        show(at: Placement(display: display, x: center.x, statusItemArea: hitArea))
     }
 
     func toggle(statusButton: NSStatusBarButton, event: NSEvent?) {
