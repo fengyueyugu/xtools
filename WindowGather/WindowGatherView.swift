@@ -4,6 +4,9 @@ import SwiftUI
 struct WindowGatherView: View {
     @ObservedObject var controller: WindowGatherController
     @Environment(\.colorScheme) private var scheme
+    @State private var savingGroupID: UUID?
+    @State private var workspaceNameDraft = ""
+    @State private var saveFeedback: String?
     let trusted: Bool
     let authorize: () -> Void
 
@@ -29,8 +32,33 @@ struct WindowGatherView: View {
                     .font(.callout)
                     .workbenchSecondaryText()
             }
+            WorkspaceRestoreView(controller: controller)
         }
         .onAppear { controller.refreshDiscovery() }
+        .alert("保存为工作区", isPresented: Binding(
+            get: { savingGroupID != nil },
+            set: { if !$0 { savingGroupID = nil } }
+        )) {
+            TextField("工作区名称（如：开发、会议）", text: $workspaceNameDraft)
+            Button("取消", role: .cancel) { savingGroupID = nil }
+            Button("保存") {
+                if let gid = savingGroupID {
+                    do {
+                        let captured = try controller.saveGroupAsWorkspace(gid, name: workspaceNameDraft)
+                        if captured.skipped.isEmpty {
+                            saveFeedback = "已保存工作区「\(workspaceNameDraft)」。"
+                        } else {
+                            saveFeedback = "已保存工作区，跳过 \(captured.skipped.count) 个重复或无标识应用。"
+                        }
+                    } catch {
+                        saveFeedback = error.localizedDescription
+                    }
+                }
+                savingGroupID = nil
+            }
+        } message: {
+            Text(saveFeedback ?? "将当前分组的应用、布局与归一化范围保存为模板。")
+        }
     }
 
     private var targetDisplayBanner: some View {
@@ -526,6 +554,12 @@ struct WindowGatherView: View {
                         .font(.caption).workbenchSecondaryText()
                 }
                 Spacer()
+                Button("保存为工作区") {
+                    workspaceNameDraft = group.name
+                    saveFeedback = nil
+                    savingGroupID = group.id
+                }
+                .workbenchActionButton().controlSize(.small)
                 Button("编辑分组") { controller.beginEditing(group.id) }
                     .workbenchActionButton().controlSize(.small)
                 Menu {

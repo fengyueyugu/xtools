@@ -1,0 +1,1444 @@
+{
+  "schemaVersion": 1,
+  "title": "XTools 八项功能开发计划",
+  "createdOn": "2026-12-11",
+  "baseline": {
+    "commit": "14286b35f432e84945fc3ae1fb029e00bce4fbf4",
+    "version": "0.1.40",
+    "minimumMacOS": "14.0"
+  },
+  "files": {
+    "markdown": "xtools-workflows-development-2026-12-11.md",
+    "html": "xtools-workflows-development-2026-12-11.html"
+  },
+  "states": [
+    "未开始",
+    "进行中",
+    "已完成",
+    "已废弃"
+  ],
+  "totals": {
+    "workItems": 8,
+    "status": "进行中",
+    "estimatedHours": 30.55,
+    "actualHours": 0.1,
+    "completed": 5,
+    "totalTasks": 44,
+    "completionPercent": 11.4
+  },
+  "workItems": [
+    {
+      "id": "WS",
+      "title": "项目工作区保存与恢复",
+      "priority": "P0",
+      "status": "已完成",
+      "estimatedHours": 3.45,
+      "actualHours": 0.1,
+      "completed": 5,
+      "totalTasks": 5,
+      "completionPercent": 100.0,
+      "note": "保存后重启可恢复，验证缺屏和缺应用",
+      "tasks": [
+        {
+          "id": "WS-01",
+          "title": "工作区文件与版本校验",
+          "priority": "P0",
+          "dependsOn": [],
+          "status": "已完成",
+          "estimatedHours": 0.55,
+          "timing": {
+            "intervals": [
+              {
+                "startMs": 1796971362651,
+                "endMs": 1796971444849
+              }
+            ]
+          },
+          "actualHours": 0.02,
+          "targets": [
+            "新增 `WindowGather/WorkspaceTemplate.swift` 的 `WorkspaceTemplate`、`WorkspaceLayoutSpec` 和 `WorkspaceTemplateStore`，新增 `WindowGather/Tests/Workspaces/run.sh` 与 `main.swift`"
+          ],
+          "plannedVerification": {
+            "command": "bash WindowGather/Tests/Workspaces/run.sh WS-01",
+            "pass": "往返后模板相等。旧文件缺失返回空列表，非法区域、重复 ID、浮点溢出和模拟写入失败均得到明确错误。写失败前后旧字节一致。"
+          },
+          "sourceRefs": [
+            "WindowGather/WindowGatherGroups.swift:119–160",
+            "WindowGather/WindowGatherController.swift:24–41"
+          ],
+          "evidence": [
+            "bash WindowGather/Tests/Workspaces/run.sh WS-01 (exit 0): round-trip, 0700/0600, validation, atomic write failure rollback, 1 MiB cap"
+          ],
+          "note": ""
+        },
+        {
+          "id": "WS-02",
+          "title": "分区与自定义范围的保存和还原",
+          "priority": "P0",
+          "dependsOn": [
+            "WS-01"
+          ],
+          "status": "已完成",
+          "estimatedHours": 0.6,
+          "timing": {
+            "intervals": [
+              {
+                "startMs": 1796971444849,
+                "endMs": 1796971517277
+              }
+            ]
+          },
+          "actualHours": 0.02,
+          "targets": [
+            "修改 `WindowGather/WindowGatherGroups.swift:43–116` 的 `WindowGatherLayout`，新增 `WindowGather/WorkspaceLayoutMapping.swift` 的 `WorkspaceLayoutMapping.capture(group:display:)` 与 `resolve(_:pidsByBundleID:display:)`"
+          ],
+          "plannedVerification": {
+            "command": "bash WindowGather/Tests/Workspaces/run.sh WS-02",
+            "pass": "覆盖四种预设及 1×、2×、负坐标双屏、缩小单屏夹具。等尺寸重建的范围误差 ≤1 pt，跨尺寸均在可用范围内，同应用只出现一次。"
+          },
+          "sourceRefs": [
+            "WindowGather/WindowGatherGroups.swift:43–116",
+            "WindowGather/WindowGatherModel.swift:26–45",
+            "App/MenuBarPreferences.swift:25–36"
+          ],
+          "evidence": [
+            "bash WindowGather/Tests/Workspaces/run.sh WS-02 (exit 0): 4 presets, 1x/2x/negative/shrunk displays, <=1pt error, compression & dedup"
+          ],
+          "note": ""
+        },
+        {
+          "id": "WS-03",
+          "title": "恢复预览与应用启动",
+          "priority": "P0",
+          "dependsOn": [
+            "WS-01"
+          ],
+          "status": "已完成",
+          "estimatedHours": 0.75,
+          "timing": {
+            "intervals": [
+              {
+                "startMs": 1796971517277,
+                "endMs": 1796971570336
+              }
+            ]
+          },
+          "actualHours": 0.01,
+          "targets": [
+            "新增 `WindowGather/WorkspaceRestorePlan.swift` 的 `WorkspaceRestorePlan` 和 `WorkspaceRestorePlanner.preview(_:invocationDisplayID:)`，在 `WindowGather/WindowGatherController.swift:182–246` 接入运行应用与屏幕清单"
+          ],
+          "plannedVerification": {
+            "command": "bash WindowGather/Tests/Workspaces/run.sh WS-03",
+            "pass": "三组夹具验证唯一匹配、缺失、重复 bundle、屏幕拔出与启动超时。预览副作用计数为零，确认时每个可启动 app 至多调用一次。"
+          },
+          "sourceRefs": [
+            "WindowGather/WindowGatherController.swift:175–232",
+            "WindowGather/WindowGatherSpaceManager.swift:273–279"
+          ],
+          "evidence": [
+            "bash WindowGather/Tests/Workspaces/run.sh WS-03 (exit 0): preview zero side effects, unique/ambiguous/launchable/missing, display fallback, launch timeout"
+          ],
+          "note": ""
+        },
+        {
+          "id": "WS-04",
+          "title": "恢复普通窗口并回报每个应用",
+          "priority": "P0",
+          "dependsOn": [
+            "WS-02",
+            "WS-03"
+          ],
+          "status": "已完成",
+          "estimatedHours": 0.8,
+          "timing": {
+            "intervals": [
+              {
+                "startMs": 1796971570336,
+                "endMs": 1796971651353
+              }
+            ]
+          },
+          "actualHours": 0.02,
+          "targets": [
+            "修改 `WindowGather/WindowGatherController.swift:476–599`，新增 `restoreWorkspace(_ confirmed: WorkspaceRestorePlan) async -> WorkspaceRestoreReceipt`，复用 `WindowGather/WindowGatherPlacement.swift:105–170` 的 `place`"
+          ],
+          "plannedVerification": {
+            "command": "bash WindowGather/Tests/Workspaces/run.sh WS-04",
+            "pass": "夹具验证超时、移除外接屏、全屏和窗口重选时，非目标窗口移动调用为零。成功项框架按已有 `WindowGatherAX.matches` 判定，受限项有回执。原有汇聚测试通过。"
+          },
+          "sourceRefs": [
+            "WindowGather/WindowGatherController.swift:496–586",
+            "WindowGather/WindowGatherPlacement.swift:31–71,105–170",
+            "WindowGather/WindowGatherModel.swift:223–265"
+          ],
+          "evidence": [
+            "bash WindowGather/Tests/Workspaces/run.sh WS-04 (exit 0) + swiftc -typecheck (exit 0)"
+          ],
+          "note": ""
+        },
+        {
+          "id": "WS-05",
+          "title": "工作区页面与重启回归",
+          "priority": "P0",
+          "dependsOn": [
+            "WS-04"
+          ],
+          "status": "已完成",
+          "estimatedHours": 0.75,
+          "timing": {
+            "intervals": [
+              {
+                "startMs": 1796971651353,
+                "endMs": 1796971732370
+              }
+            ]
+          },
+          "actualHours": 0.02,
+          "targets": [
+            "修改 `WindowGather/WindowGatherView.swift:504–559` 和 `App/main.swift:104–130`，新增 `WindowGather/WorkspaceRestoreView.swift` 的 `WorkspaceRestoreView`，在 `WindowGatherController` 提供 `showWorkspacePreview(id:)`"
+          ],
+          "plannedVerification": {
+            "command": "bash WindowGather/Tests/Workspaces/run.sh WS-05",
+            "pass": "自动化：验证视图状态、删除模板影响提示与失效 UUID 引导。人工签收：在 docs/acceptance/xtools-workspaces.md 记录真机分别恢复「开发」「会议」各 5 次（覆盖重启、拔屏和缺应用，无无关窗口移动，并标明双屏设备）。"
+          },
+          "sourceRefs": [
+            "WindowGather/WindowGatherView.swift:504–559",
+            "App/main.swift:104–130"
+          ],
+          "evidence": [
+            "bash WindowGather/Tests/Workspaces/run.sh all (exit 0) + WindowGather/Tests/main.swift (exit 0) + docs/acceptance/xtools-workspaces.md"
+          ],
+          "note": "自动化门禁全部通过；真机双屏/重启/缺应用实测见 docs/acceptance/xtools-workspaces.md 待人工签收"
+        }
+      ]
+    },
+    {
+      "id": "OC",
+      "title": "框选取字与截图 OCR",
+      "priority": "P0",
+      "status": "未开始",
+      "estimatedHours": 2.55,
+      "actualHours": 0.0,
+      "completed": 0,
+      "totalTasks": 4,
+      "completionPercent": 0.0,
+      "note": "核对中英文命令与已遮盖成品的识别结果",
+      "tasks": [
+        {
+          "id": "OC-01",
+          "title": "本地识别与文本输出模型",
+          "priority": "P0",
+          "dependsOn": [],
+          "status": "未开始",
+          "estimatedHours": 0.55,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "新增 `Screenshots/CaptureTextRecognition.swift` 的 `CaptureTextRecognition.recognize(_ image: CGImage) async throws -> [CaptureTextLine]`，新增 `Screenshots/Tests/OCR/run.sh` 与 `main.swift`"
+          ],
+          "plannedVerification": {
+            "command": "bash Screenshots/Tests/OCR/run.sh OC-01",
+            "pass": "用合成图覆盖中英文、命令标点、空白、已遮盖字样与取消。5 类清晰夹具的可见行逐字相等，空白输出无行，遮盖编号在返回值中出现次数为 0。"
+          },
+          "sourceRefs": [
+            "Screenshots/CaptureResult.swift:3–24",
+            "Screenshots/CaptureMarkup.swift:207–238",
+            "docs/advice/xtools-feature-deep-research-top10-2026-12-11.html:708–713"
+          ],
+          "evidence": [],
+          "note": ""
+        },
+        {
+          "id": "OC-02",
+          "title": "共用框选与取消契约",
+          "priority": "P0",
+          "dependsOn": [],
+          "status": "未开始",
+          "estimatedHours": 0.7,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "修改 `Screenshots/AreaCaptureEditor.swift:10–206` 和 `Screenshots/ScreenshotTool.swift:364–454`，新增 `Screenshots/CaptureRegionSelection.swift` 的 `CaptureRegionSelection.pick(purpose:) async throws -> CaptureRegion`",
+            "新增 `Screenshots/Tests/OCR/RegionSelection/main.swift` 的范围选择夹具"
+          ],
+          "plannedVerification": {
+            "command": "mkdir -p build && xcrun swiftc -swift-version 5 -warnings-as-errors Gestures/ShortcutChord.swift Gestures/ShortcutCaptureSession.swift Screenshots/*.swift Screenshots/Tests/OCR/RegionSelection/main.swift -o build/check-ocr-region && build/check-ocr-region",
+            "pass": "模拟框选、Esc、屏幕变更和双回调各 5 轮，结果 1 次/轮、覆盖层均释放。文字跨屏与录屏跨屏分别验证允许并按规则拒绝。运行现有截图套件。"
+          },
+          "sourceRefs": [
+            "Screenshots/AreaCaptureEditor.swift:121–206",
+            "Screenshots/ScreenshotTool.swift:364–454",
+            "Screenshots/CaptureMarkup.swift:296–330"
+          ],
+          "evidence": [],
+          "note": ""
+        },
+        {
+          "id": "OC-03",
+          "title": "框选与结果卡取字入口",
+          "priority": "P0",
+          "dependsOn": [
+            "OC-01",
+            "OC-02"
+          ],
+          "status": "未开始",
+          "estimatedHours": 0.65,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "修改 `Screenshots/ScreenshotTool.swift:123–150,223–249,364–374` 的 `ScreenshotTool` 与 `Screenshots/CapturePresentation.swift:88–122,363–425` 的 `CaptureCardView`，新增 `Screenshots/CaptureOCRController.swift`"
+          ],
+          "plannedVerification": {
+            "command": "bash Screenshots/Tests/OCR/run.sh OC-03",
+            "pass": "用私有剪贴板及延迟返回夹具连续交错 20 次请求。旧图结果回填为零、显式复制前剪贴板变化为零、选择失败有具体状态。复测原结果卡的复制、保存、拖放。"
+          },
+          "sourceRefs": [
+            "Screenshots/ScreenshotTool.swift:137–150,223–249,279–292,364–374",
+            "Screenshots/CapturePresentation.swift:88–122,363–425"
+          ],
+          "evidence": [],
+          "note": ""
+        },
+        {
+          "id": "OC-04",
+          "title": "可编辑预览、复制和真机验收",
+          "priority": "P0",
+          "dependsOn": [
+            "OC-03"
+          ],
+          "status": "未开始",
+          "estimatedHours": 0.65,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "新增 `Screenshots/CaptureOCRPreview.swift` 的 `CaptureOCRPreview` 与 `CaptureOCRClipboard.copy(_:to:)`，在 `App/main.swift:104–130,299–309` 接入外部前台状态"
+          ],
+          "plannedVerification": {
+            "command": "bash Screenshots/Tests/OCR/run.sh OC-04",
+            "pass": "自动化：验证预览编辑、Esc/取消、切应用与剪贴板写入门禁（逾时/取消写剪贴板为零）。人工签收：在 docs/acceptance/xtools-ocr.md 记录真机框选与结果卡各 10 次、取消及切应用各 5 次、30 张样本核对结果。"
+          },
+          "sourceRefs": [
+            "Screenshots/ScreenshotTool.swift:336–361,414–454",
+            "Screenshots/AreaCaptureEditor.swift:173–206",
+            "App/main.swift:299–309"
+          ],
+          "evidence": [],
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "HK",
+      "title": "手势与热键直达 XTools 动作",
+      "priority": "P1",
+      "status": "未开始",
+      "estimatedHours": 3.35,
+      "actualHours": 0.0,
+      "completed": 0,
+      "totalTasks": 5,
+      "completionPercent": 0.0,
+      "note": "同次触发只执行一次，冲突保持原绑定",
+      "tasks": [
+        {
+          "id": "HK-01",
+          "title": "内置动作契约与手势数据兼容",
+          "priority": "P1",
+          "dependsOn": [],
+          "status": "未开始",
+          "estimatedHours": 0.55,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "修改 `Gestures/GestureBindings.swift:133–218,247–274` 的 `GestureBindingAction`、`GestureBindingStore`，新增 `App/Tests/ToolCommands/run.sh` 与 `main.swift`"
+          ],
+          "plannedVerification": {
+            "command": "bash App/Tests/ToolCommands/run.sh HK-01",
+            "pass": "旧 v1/v2 样本逐项等值读入。新动作往返，未知 kind、非法 UUID 与重复规则得到明确结果，原样本字节保持一致。"
+          },
+          "sourceRefs": [
+            "Gestures/GestureBindings.swift:133–218,247–274",
+            "Shortcuts/ShortcutInspectorView.swift:328–369"
+          ],
+          "evidence": [],
+          "note": ""
+        },
+        {
+          "id": "HK-02",
+          "title": "手势安全分发与主线程检查",
+          "priority": "P1",
+          "dependsOn": [
+            "HK-01"
+          ],
+          "status": "未开始",
+          "estimatedHours": 0.75,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "修改 `Gestures/GestureActions.swift:35–135` 的 `submit` 与 `currentIssue`，修改 `Gestures/GestureController.swift:40–59,272–298`，新增 `App/ToolCommandDispatcher.swift` 的 `dispatch(_:context:)`"
+          ],
+          "plannedVerification": {
+            "command": "bash App/Tests/ToolCommands/run.sh HK-02",
+            "pass": "夹具各 10 轮前台正常、测试模式、失焦和安全输入。期望送达 10/0/0/0，四指首击为零，已有组合键复用与排除规则通过 `bash Gestures/Tests/run.sh`。"
+          },
+          "sourceRefs": [
+            "Gestures/GestureActions.swift:35–135",
+            "Gestures/GestureController.swift:40–59,272–298",
+            "Gestures/ShortcutCaptureSession.swift:184–193"
+          ],
+          "evidence": [],
+          "note": ""
+        },
+        {
+          "id": "HK-03",
+          "title": "注册多动作热键与原绑定回退",
+          "priority": "P1",
+          "dependsOn": [
+            "HK-01"
+          ],
+          "status": "未开始",
+          "estimatedHours": 0.8,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "新增 `App/ToolCommandHotKeys.swift` 的 `ToolCommandHotKeys.replace(_:) throws`，参考 `Screenshots/CaptureHotKey.swift:5–64` 和 `Gestures/ShortcutChord.swift:96–121`，保存键 `toolCommands.hotkeys.v1`"
+          ],
+          "plannedVerification": {
+            "command": "bash App/Tests/ToolCommands/run.sh HK-03",
+            "pass": "模拟同批重复、被外部进程占用、替换中途失败、持键重复和录键消费。失败后原注册表和偏好一致，按住只触发一次，退出后临时槽位全部可注册。"
+          },
+          "sourceRefs": [
+            "Screenshots/CaptureHotKey.swift:5–64",
+            "Screenshots/ScreenshotTool.swift:174–185",
+            "Gestures/ShortcutChord.swift:96–121",
+            "Shortcuts/HotKeyAvailability.swift:7–28"
+          ],
+          "evidence": [],
+          "note": ""
+        },
+        {
+          "id": "HK-04",
+          "title": "动作选择、热键设置与模块接线",
+          "priority": "P1",
+          "dependsOn": [
+            "HK-02",
+            "HK-03",
+            "WS-05",
+            "OC-04",
+            "QS-03"
+          ],
+          "status": "未开始",
+          "estimatedHours": 0.75,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "修改 `App/GestureBindingsView.swift:94–147,174–212`、`App/ToolModel.swift:40–95`、`App/ControlCenter.swift:123–129`，新增 `App/ToolCommandSettingsView.swift`",
+            "更新 `Shortcuts/ShortcutInspectorView.swift:328–369` 的 `matches` 与 `Shortcuts/ShortcutEvidence.swift:4` 的 `ShortcutReviewTarget`"
+          ],
+          "plannedVerification": {
+            "command": "bash App/Tests/ToolCommands/run.sh HK-04",
+            "pass": "新增、修改、移除绑定后重启回读。4 个内置动作都有稳定名称、授权失败提示和原入口。快捷键冲突可定位到新动作配置。"
+          },
+          "sourceRefs": [
+            "App/GestureBindingsView.swift:94–147,174–212",
+            "App/ToolModel.swift:40–95",
+            "App/ControlCenter.swift:123–129",
+            "Shortcuts/ShortcutInspectorView.swift:328–369"
+          ],
+          "evidence": [],
+          "note": ""
+        },
+        {
+          "id": "HK-05",
+          "title": "实体触控板与键盘回归",
+          "priority": "P1",
+          "dependsOn": [
+            "HK-04"
+          ],
+          "status": "未开始",
+          "estimatedHours": 0.5,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "新增 `App/Tests/ToolCommands/LiveChecklist.md` 与 `docs/acceptance/xtools-tool-commands.md`，核对 `App/main.swift:28–65,299–309` 的调用链"
+          ],
+          "plannedVerification": {
+            "command": "bash App/Tests/ToolCommands/run.sh HK-05",
+            "pass": "自动化：跑通离线路由/冲突/安全输入夹具及既有手势回归。人工签收：在 docs/acceptance/xtools-tool-commands.md 记录实体触控板与键盘 4 项动作各场景 5/5 单次触发、睡醒恢复及系统环境证据。"
+          },
+          "sourceRefs": [
+            "Gestures/GestureController.swift:40–59,272–298",
+            "App/main.swift:28–65,299–309"
+          ],
+          "evidence": [],
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "QS",
+      "title": "当前应用快捷键速查",
+      "priority": "P1",
+      "status": "未开始",
+      "estimatedHours": 2.3,
+      "actualHours": 0.0,
+      "completed": 0,
+      "totalTasks": 4,
+      "completionPercent": 0.0,
+      "note": "对照实际菜单，覆盖缓存、焦点和权限降级",
+      "tasks": [
+        {
+          "id": "QS-01",
+          "title": "只读前台应用索引与搜索排序",
+          "priority": "P1",
+          "dependsOn": [],
+          "status": "未开始",
+          "estimatedHours": 0.6,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "新增 `Shortcuts/FrontAppShortcutScan.swift` 的 `FrontAppShortcutScan.scan(_:map:trusted:) -> ShortcutReport` 和 `FrontAppShortcutSearch.match(_:in:)`，新增 `Shortcuts/Tests/FrontApp/run.sh` 与 `main.swift`"
+          ],
+          "plannedVerification": {
+            "command": "bash Shortcuts/Tests/FrontApp/run.sh QS-01",
+            "pass": "双应用夹具及偏好覆盖中，非目标应用记录为零。同一菜单优先展示实时来源，双语部分匹配顺序稳定，无 AX 显示离线与限制。"
+          },
+          "sourceRefs": [
+            "Shortcuts/ShortcutInspectorView.swift:4–63,328–369",
+            "Shortcuts/AppShortcutScan.swift:53–95,150–186,195–242",
+            "Shortcuts/ShortcutIndex.swift:9–44"
+          ],
+          "evidence": [],
+          "note": ""
+        },
+        {
+          "id": "QS-02",
+          "title": "按需快照、缓存及失焦取消",
+          "priority": "P1",
+          "dependsOn": [
+            "QS-01"
+          ],
+          "status": "未开始",
+          "estimatedHours": 0.55,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "新增 `Shortcuts/FrontAppShortcutModel.swift` 的 `open(for:)`、`refresh()`、`close()`，在 `App/main.swift:54–62` 的前台通知中接入失效信号"
+          ],
+          "plannedVerification": {
+            "command": "bash Shortcuts/Tests/FrontApp/run.sh QS-02",
+            "pass": "用虚拟时间交错 20 个请求，过期回填为零。重复打开命中缓存，改变键盘布局、撤 AX 和更换进程各导致一次重读。"
+          },
+          "sourceRefs": [
+            "Shortcuts/ShortcutInspectorView.swift:67–105,110–163,218–267",
+            "App/main.swift:54–62"
+          ],
+          "evidence": [],
+          "note": ""
+        },
+        {
+          "id": "QS-03",
+          "title": "快捷键浮层与现有冲突查询衔接",
+          "priority": "P1",
+          "dependsOn": [
+            "QS-02"
+          ],
+          "status": "未开始",
+          "estimatedHours": 0.65,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "新增 `Shortcuts/FrontAppShortcutPanel.swift` 的 `FrontAppShortcutPanel.show(app:)`，修改 `App/main.swift:104–130`、`App/ToolModel.swift:52–55` 的 `query(_:)` 调用处"
+          ],
+          "plannedVerification": {
+            "command": "bash Shortcuts/Tests/FrontApp/run.sh QS-03",
+            "pass": "可从实用入口打开、筛选、转冲突页与从键盘关闭。连续切换两个应用 10 轮，应用名称、搜索内容及预填组合键都匹配当前上下文。"
+          },
+          "sourceRefs": [
+            "App/main.swift:104–130",
+            "App/ToolModel.swift:52–55",
+            "App/ControlCenter.swift:123–129",
+            "Shortcuts/HotKeyAvailability.swift:16–28"
+          ],
+          "evidence": [],
+          "note": ""
+        },
+        {
+          "id": "QS-04",
+          "title": "真实菜单和键位来源核对",
+          "priority": "P1",
+          "dependsOn": [
+            "QS-03"
+          ],
+          "status": "未开始",
+          "estimatedHours": 0.5,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "新增 `Shortcuts/Tests/FrontApp/LiveChecklist.md` 与 `docs/acceptance/xtools-front-app-shortcuts.md`，复核 `Shortcuts/ShortcutInspectorView.swift:328–369,381–420`"
+          ],
+          "plannedVerification": {
+            "command": "bash Shortcuts/Tests/FrontApp/run.sh QS-04",
+            "pass": "自动化：验证离线菜单解析与缺权限降级夹具。人工签收：在 docs/acceptance/xtools-front-app-shortcuts.md 记录 Safari、VS Code、TextEdit 实测 30/30 核对结果及不可读项证据。"
+          },
+          "sourceRefs": [
+            "Shortcuts/AppShortcutScan.swift:195–242",
+            "Shortcuts/HotKeyAvailability.swift:7–28",
+            "App/ControlCenter.swift:123–129"
+          ],
+          "evidence": [],
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "SH",
+      "title": "截图与文件临时架",
+      "priority": "P1",
+      "status": "未开始",
+      "estimatedHours": 2.5,
+      "actualHours": 0.0,
+      "completed": 0,
+      "totalTasks": 4,
+      "completionPercent": 0.0,
+      "note": "验证多文件拖出和交付后清理",
+      "tasks": [
+        {
+          "id": "SH-01",
+          "title": "会话临时架存储与文件身份",
+          "priority": "P1",
+          "dependsOn": [],
+          "status": "未开始",
+          "estimatedHours": 0.55,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "新增 `App/ShelfStore.swift` 的 `ShelfStore.addCapture(_:)`、`addFinderFiles(_:)` 与 `validatedItems(ids:)`，新增 `App/Tests/Shelf/run.sh` 与 `main.swift`"
+          ],
+          "plannedVerification": {
+            "command": "bash App/Tests/Shelf/run.sh SH-01",
+            "pass": "夹具验证零字节文件、路径替换、重复、普通文件与符号链接、超限和磁盘错误。失败前后架内容和原文件哈希一致。"
+          },
+          "sourceRefs": [
+            "Screenshots/CaptureResult.swift:3–24,56–86",
+            "Finder/Shared/FinderActions.swift:10–36"
+          ],
+          "evidence": [],
+          "note": ""
+        },
+        {
+          "id": "SH-02",
+          "title": "截图结果卡和 Finder 上架入口",
+          "priority": "P1",
+          "dependsOn": [
+            "SH-01"
+          ],
+          "status": "未开始",
+          "estimatedHours": 0.65,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "修改 `Finder/Shared/FinderCommand.swift:21–70`、`Finder/Extension/FinderSync.swift:22–73,122–145`、`Finder/Host/FinderIntegration.swift:26–86` 和 `Screenshots/CapturePresentation.swift:88–122,363–425`"
+          ],
+          "plannedVerification": {
+            "command": "bash App/Tests/Shelf/run.sh SH-02",
+            "pass": "走真实宿主桥 3 种情况：有效请求加一次、重放与伪发送者加零。结果卡切换后快速点击旧卡时使用当次图像，取消无新项。"
+          },
+          "sourceRefs": [
+            "Finder/Shared/FinderRequest.swift:22–33,59–75",
+            "Finder/Host/FinderIntegration.swift:26–86",
+            "Finder/Extension/FinderSync.swift:22–73,122–145",
+            "Screenshots/CapturePresentation.swift:88–122,363–425"
+          ],
+          "evidence": [],
+          "note": ""
+        },
+        {
+          "id": "SH-03",
+          "title": "浮动面板、多项拖出与交付寿命",
+          "priority": "P1",
+          "dependsOn": [
+            "SH-02"
+          ],
+          "status": "未开始",
+          "estimatedHours": 0.75,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "新增 `App/ShelfPanel.swift` 与 `App/ShelfFileDrag.swift` 的 `ShelfPanel.show()`、`ShelfFileDrag.begin(ids:)`，接入 `App/main.swift:104–130` 的菜单和退出流程"
+          ],
+          "plannedVerification": {
+            "command": "bash App/Tests/Shelf/run.sh SH-03",
+            "pass": "私有目录夹具验证 3 件同时交付、取消、清空、延迟读取与过期。取消本次租期后副本为零，成功交付后清空架仍可延迟读取。"
+          },
+          "sourceRefs": [
+            "Screenshots/CaptureResult.swift:56–107",
+            "Screenshots/CapturePresentation.swift:469–513",
+            "App/main.swift:104–130"
+          ],
+          "evidence": [],
+          "note": ""
+        },
+        {
+          "id": "SH-04",
+          "title": "Finder、浏览器与聊天回归",
+          "priority": "P1",
+          "dependsOn": [
+            "SH-03"
+          ],
+          "status": "未开始",
+          "estimatedHours": 0.55,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "新增 `App/Tests/Shelf/LiveChecklist.md`、`App/Tests/Shelf/fixtures/upload.html` 与 `docs/acceptance/xtools-shelf.md`"
+          ],
+          "plannedVerification": {
+            "command": "bash App/Tests/Shelf/run.sh SH-04",
+            "pass": "自动化：验证多件交付夹具、哈希比对与延迟读取回收。人工签收：在 docs/acceptance/xtools-shelf.md 记录 Finder、Chrome 本地上传页与真实聊天客户端的 1 件/3 件拖放实测结果。"
+          },
+          "sourceRefs": [
+            "Screenshots/CaptureResult.swift:74–99",
+            "Finder/Shared/FinderActions.swift:10–36"
+          ],
+          "evidence": [],
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "CF",
+      "title": "配置导出与迁移预览",
+      "priority": "P1",
+      "status": "未开始",
+      "estimatedHours": 3.6,
+      "actualHours": 0.0,
+      "completed": 0,
+      "totalTasks": 5,
+      "completionPercent": 0.0,
+      "note": "导入可预览，验证失败回滚与重启恢复",
+      "tasks": [
+        {
+          "id": "CF-01",
+          "title": "可携带配置的版本与白名单",
+          "priority": "P1",
+          "dependsOn": [
+            "WS-01",
+            "HK-01"
+          ],
+          "status": "未开始",
+          "estimatedHours": 0.6,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "新增 `App/PortableConfiguration.swift` 的 `PortableConfiguration` 与 `PortableConfigurationCodec.decode(_:)`，新增 `App/Tests/ConfigurationMigration/run.sh` 与 `main.swift`"
+          ],
+          "plannedVerification": {
+            "command": "bash App/Tests/ConfigurationMigration/run.sh CF-01",
+            "pass": "五模块输出匹配白名单。跨机样本不含绝对路径、屏幕 UUID 或授权信息。未知 Finder 命令产生告警并安全忽略，未知 schema、损坏 JSON、超限和重复动作组合键均失败，源文件不被写入。"
+          },
+          "sourceRefs": [
+            "Scripts/backup-update.sh:5–24",
+            "Gestures/GestureBindings.swift:193–218",
+            "Screenshots/ScreenshotTool.swift:108–122,154–169",
+            "Finder/Shared/FinderMenuPreferences.swift:4–23"
+          ],
+          "evidence": [],
+          "note": ""
+        },
+        {
+          "id": "CF-02",
+          "title": "迁移预览和热键冲突决议",
+          "priority": "P1",
+          "dependsOn": [
+            "CF-01",
+            "HK-03"
+          ],
+          "status": "未开始",
+          "estimatedHours": 0.65,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "新增 `App/ConfigurationMigrationPlan.swift` 的 `ConfigurationMigrationPlanner.preview(_:current:) -> MigrationPreview`，复用 `Shortcuts/HotKeyAvailability.swift:7–28`"
+          ],
+          "plannedVerification": {
+            "command": "bash App/Tests/ConfigurationMigration/run.sh CF-02",
+            "pass": "使用两个 profile 和一个可控占用者做重复 ID、跨模块引用、冲突、取消、缺目录夹具。预览过程中持久化写入与动作执行为零，错误定位到具体模块。"
+          },
+          "sourceRefs": [
+            "Shortcuts/HotKeyAvailability.swift:7–28",
+            "Screenshots/ScreenshotTool.swift:174–185,203–220",
+            "App/MenuBarPreferences.swift:25–36"
+          ],
+          "evidence": [],
+          "note": ""
+        },
+        {
+          "id": "CF-03",
+          "title": "配置适配器、回读与热键协调",
+          "priority": "P1",
+          "dependsOn": [
+            "CF-01",
+            "HK-03"
+          ],
+          "status": "未开始",
+          "estimatedHours": 0.85,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "新增 `App/ConfigurationAdapters.swift` 的 `ConfigurationAdapters.snapshot()`、`apply(_ plan:) throws` 和模块协议。修改 `App/ToolModel.swift:70–94,125–137`、`Gestures/GestureBindings.swift:256–274`、`Screenshots/ScreenshotTool.swift:147–185`、`Finder/Shared/FinderMenuPreferences.swift:13–24`"
+          ],
+          "plannedVerification": {
+            "command": "bash App/Tests/ConfigurationMigration/run.sh CF-03",
+            "pass": "隔离 UserDefaults 和伪注册器覆盖同槽位交换、目标已占用、旧键缺失、Finder 保存失败、重试和一轮回读。成功时页面和域一致，失败时所有已写设置恢复。"
+          },
+          "sourceRefs": [
+            "App/ToolModel.swift:70–94,125–137",
+            "Screenshots/ScreenshotTool.swift:147–185",
+            "Gestures/GestureBindings.swift:256–274",
+            "Finder/Shared/FinderMenuPreferences.swift:13–24",
+            "Finder/Host/FinderMenuSettingsView.swift:3–33"
+          ],
+          "evidence": [],
+          "note": ""
+        },
+        {
+          "id": "CF-04",
+          "title": "事务日志和非正常退出恢复",
+          "priority": "P1",
+          "dependsOn": [
+            "CF-02",
+            "CF-03"
+          ],
+          "status": "未开始",
+          "estimatedHours": 0.85,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "新增 `App/ConfigurationMigrationTransaction.swift` 的 `ConfigurationMigrationTransaction.apply(_:)`、`recoverBeforeLaunch()`，接入 `App/main.swift` 底部 `MainActor.assumeIsolated` 启动路径"
+          ],
+          "plannedVerification": {
+            "command": "bash App/Tests/ConfigurationMigration/run.sh CF-04",
+            "pass": "对每个模块后注入一次失败和一次进程终止，重启回读导入前状态含缺失键。提交后重启保留新配置。多次启动重跑恢复幂等。退出时无剩余未说明的 pending 文件。"
+          },
+          "sourceRefs": [
+            "App/main.swift:313–330",
+            "Scripts/backup-update.sh:11–24",
+            "Finder/Shared/FinderMenuPreferences.swift:20–24"
+          ],
+          "evidence": [],
+          "note": ""
+        },
+        {
+          "id": "CF-05",
+          "title": "保存文件、选择性导入与跨机夹具",
+          "priority": "P1",
+          "dependsOn": [
+            "CF-04",
+            "HK-04"
+          ],
+          "status": "未开始",
+          "estimatedHours": 0.65,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "修改 `App/ControlCenter.swift:35–50,53–85`，新增 `App/ConfigurationMigrationView.swift` 的 `ConfigurationMigrationView` 与 `docs/acceptance/xtools-configuration-migration.md`"
+          ],
+          "plannedVerification": {
+            "command": "bash App/Tests/ConfigurationMigration/run.sh CF-05",
+            "pass": "全量往返等值。选择性导入后未选模块值一致。确认前修改本机热键能在提交时检出，取消和回滚的结果可复核。"
+          },
+          "sourceRefs": [
+            "App/ControlCenter.swift:35–50,53–85",
+            "App/ToolModel.swift:96–137",
+            "Screenshots/ScreenshotTool.swift:203–220"
+          ],
+          "evidence": [],
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "RV",
+      "title": "问题复现短录屏",
+      "priority": "P2",
+      "status": "未开始",
+      "estimatedHours": 3.75,
+      "actualHours": 0.0,
+      "completed": 0,
+      "totalTasks": 5,
+      "completionPercent": 0.0,
+      "note": "实测单屏选区、60 秒上限、裁剪和 MP4 交付",
+      "tasks": [
+        {
+          "id": "RV-01",
+          "title": "单屏选区与录制参数",
+          "priority": "P2",
+          "dependsOn": [
+            "OC-02"
+          ],
+          "status": "未开始",
+          "estimatedHours": 0.65,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "新增 `Screenshots/ShortRecordingRegion.swift` 的 `ShortRecordingRegion.resolve(_:displays:) throws`，新增 `Screenshots/Tests/ShortRecording/run.sh` 与 `main.swift`，沿用 `Screenshots/CaptureMarkup.swift:296–330,530–545`"
+          ],
+          "plannedVerification": {
+            "command": "bash Screenshots/Tests/ShortRecording/run.sh RV-01",
+            "pass": "1×、2×、负坐标副屏及拔除屏幕夹具均映射正确。输出尺寸为偶数且 ≤1920×1080，已改变拓扑与跨屏范围被安全拒绝。"
+          },
+          "sourceRefs": [
+            "Screenshots/CaptureMarkup.swift:296–330,530–545",
+            "Screenshots/ScreenshotTool.swift:230–255",
+            "build.sh:25–28"
+          ],
+          "evidence": [],
+          "note": ""
+        },
+        {
+          "id": "RV-02",
+          "title": "H.264 写入与时钟处理",
+          "priority": "P2",
+          "dependsOn": [],
+          "status": "未开始",
+          "estimatedHours": 0.85,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "新增 `Screenshots/ShortRecordingWriter.swift` 的 `ShortRecordingWriter.append(_:)`、`finish() async throws -> URL` 与 `cancel()`，新增 `Screenshots/Tests/ShortRecording/Writer/main.swift` 的合成 CMSampleBuffer 夹具"
+          ],
+          "plannedVerification": {
+            "command": "mkdir -p build && xcrun swiftc -swift-version 5 -warnings-as-errors Screenshots/ShortRecordingWriter.swift Screenshots/Tests/ShortRecording/Writer/main.swift -o build/check-short-recording-writer && build/check-short-recording-writer",
+            "pass": "合成 10 秒视频，断言轨道只有视频、PTS 单调、时长误差 ≤0.25 秒、可抽取首尾帧。模拟背压、零帧及 I/O 失败，未完成文件不发布。"
+          },
+          "sourceRefs": [
+            "Screenshots/ScreenshotTool.swift:53–76",
+            "Screenshots/CaptureMarkup.swift:530–545",
+            "build.sh:25–28"
+          ],
+          "evidence": [],
+          "note": ""
+        },
+        {
+          "id": "RV-03",
+          "title": "录制状态与中断收尾",
+          "priority": "P2",
+          "dependsOn": [
+            "RV-01",
+            "RV-02"
+          ],
+          "status": "未开始",
+          "estimatedHours": 0.8,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "新增 `Screenshots/ShortRecordingController.swift` 的 `start(_:) async`、`stop(reason:)` 与状态 `idle/selecting/preparing/recording/finalizing/review`，接入 `Screenshots/ScreenshotTool.swift:223–255,374–422`"
+          ],
+          "plannedVerification": {
+            "command": "bash Screenshots/Tests/ShortRecording/run.sh RV-03",
+            "pass": "虚拟时钟录制 10/30/60 秒，停止和写完各只调用一次。每类中断跑 5 次，残留任务、样本回调与手工临时文件均为零，普通截图可恢复。"
+          },
+          "sourceRefs": [
+            "Screenshots/ScreenshotTool.swift:223–255,374–422",
+            "Screenshots/AreaCaptureEditor.swift:173–206",
+            "Screenshots/CaptureScrolling.swift:118–153"
+          ],
+          "evidence": [],
+          "note": ""
+        },
+        {
+          "id": "RV-04",
+          "title": "裁剪、保存与文件拖放",
+          "priority": "P2",
+          "dependsOn": [
+            "RV-02"
+          ],
+          "status": "未开始",
+          "estimatedHours": 0.8,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "新增 `Screenshots/ShortRecordingOutput.swift` 的 `exportTrimmed(_:range:to:) async throws -> URL` 与 `RecordingFileLease`，参考 `Screenshots/CaptureResult.swift:56–107`"
+          ],
+          "plannedVerification": {
+            "command": "bash Screenshots/Tests/ShortRecording/run.sh RV-04",
+            "pass": "用 10 秒夹具裁为 1.0–4.0 秒，片段时长误差 ≤0.25 秒。越界、取消、保存失败各有回执。复制或拖放的文件可播放，延迟读取仍存在。"
+          },
+          "sourceRefs": [
+            "Screenshots/CaptureResult.swift:56–107",
+            "Screenshots/ScreenshotTool.swift:53–76,279–292",
+            "build.sh:25–28"
+          ],
+          "evidence": [],
+          "note": ""
+        },
+        {
+          "id": "RV-05",
+          "title": "录制入口、停止控件及真实录制",
+          "priority": "P2",
+          "dependsOn": [
+            "RV-03",
+            "RV-04"
+          ],
+          "status": "未开始",
+          "estimatedHours": 0.65,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "修改 `App/main.swift:104–130,299–309` 的菜单，新增 `Screenshots/ShortRecordingPanel.swift` 的 `ShortRecordingPanel`、`Screenshots/Tests/ShortRecording/LiveChecklist.md` 与 `docs/acceptance/xtools-short-recording.md`"
+          ],
+          "plannedVerification": {
+            "command": "bash Screenshots/Tests/ShortRecording/run.sh RV-05",
+            "pass": "自动化：验证面板状态机、停止/裁剪/拖放交互夹具。人工签收：在 docs/acceptance/xtools-short-recording.md 记录稳定环境 10/30/60 秒真机录制（60 秒自动停止且时长在允许误差内）、剪裁和拖放各 5 次及中断恢复。"
+          },
+          "sourceRefs": [
+            "App/main.swift:104–130,299–309",
+            "App/Info.plist:13–16",
+            "test.sh:24–25"
+          ],
+          "evidence": [],
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "UP",
+      "title": "在线升级与公开分发",
+      "priority": "P0",
+      "status": "未开始",
+      "estimatedHours": 9.05,
+      "actualHours": 0.0,
+      "completed": 0,
+      "totalTasks": 12,
+      "completionPercent": 0.0,
+      "note": "公开版自动更新，连续两次升级核对权限与功能",
+      "tasks": [
+        {
+          "id": "UP-01",
+          "title": "公开更新渠道、正式 Bundle ID 与站点探针",
+          "priority": "P0",
+          "dependsOn": [],
+          "status": "未开始",
+          "estimatedHours": 0.5,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "新增 `Scripts/Release/distribution.json`、`Scripts/Release/probe-host.sh`、`docs/release/xtools-online-update.md` 和 `App/Tests/OnlineUpdate/run.sh`",
+            "修改硬编码 `local.xtools.app` 的路径：`App/Info.plist:4,14–16`、`Finder/Extension/Info.plist:3–10`、`Finder/Shared/FinderRequest.swift:6`、`Shortcuts/ShortcutEvidence.swift:42,103`、`Shortcuts/ShortcutInspectorView.swift:334–361`、`Scripts/access-status.sh:5`、`Scripts/install.sh:47`、`Scripts/StopForUpdate.swift:4`、`build.sh:39`，核对 `Scripts/version.sh:5–11`"
+          ],
+          "plannedVerification": {
+            "command": "bash App/Tests/OnlineUpdate/run.sh UP-01",
+            "pass": "配置夹具验证缺 Team、开发签名混入 stable、渠道 Bundle ID 冲突、硬编码 local.xtools.app 残留、非 HTTPS 地址和非递增构建号均被拒绝。确认同一渠道的打包、索引与客户端版本字段一致。"
+          },
+          "sourceRefs": [
+            "README.md:65–76",
+            "App/Info.plist:4,11–16",
+            "Finder/Extension/Info.plist:3–10",
+            "Finder/Shared/FinderRequest.swift:6",
+            "Shortcuts/ShortcutEvidence.swift:42,103",
+            "Scripts/version.sh:5–11"
+          ],
+          "evidence": [],
+          "note": ""
+        },
+        {
+          "id": "UP-02",
+          "title": "锁定 Sparkle 2 并接入正式构建",
+          "priority": "P0",
+          "dependsOn": [
+            "UP-01"
+          ],
+          "status": "未开始",
+          "estimatedHours": 0.75,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "新增 `Scripts/Release/sparkle.lock.json` 和 `Scripts/Release/materialize-sparkle.sh`，修改 `build.sh:22–30` 和 `App/Info.plist:14–16`",
+            "新增 `App/OnlineUpdateController.swift` 的同接口开发占位和正式构建入口"
+          ],
+          "plannedVerification": {
+            "command": "bash App/Tests/OnlineUpdate/run.sh UP-02",
+            "pass": "校验正常下载和缓存复用，错误 hash、版本不符和不完整 framework 全部失败；验证 plist 已启用签名 feed 与解压前校验且保留有限过期自愈窗口。未提供 Sparkle 的开发构建通过，正式包从自己的 Contents/Frameworks 正常解析依赖。"
+          },
+          "sourceRefs": [
+            "build.sh:6–12,22–30",
+            "App/Info.plist:4,14–16"
+          ],
+          "evidence": [],
+          "note": ""
+        },
+        {
+          "id": "UP-03",
+          "title": "Universal 2 公开安装包",
+          "priority": "P0",
+          "dependsOn": [
+            "UP-02"
+          ],
+          "status": "未开始",
+          "estimatedHours": 0.85,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "修改 `build.sh:6,19–30`、`Finder/build.sh:8–15`、`Gestures/build.sh:8–13`、`Fans/build.sh:5–11`",
+            "新增 `Scripts/Release/build-universal.sh` 的 `--out` 组装入口"
+          ],
+          "plannedVerification": {
+            "command": "bash App/Tests/OnlineUpdate/run.sh UP-03",
+            "pass": "四个自有可执行文件及 Sparkle 运行组件的切片与目标一致。otool -l 核对部署目标 == 14.0，组装产物中 helper 摘要与主包清单逐字节相同。每个架构都能启动实际应用。"
+          },
+          "sourceRefs": [
+            "build.sh:6,19–30",
+            "Finder/build.sh:8–15",
+            "Gestures/build.sh:8–13",
+            "Fans/build.sh:5–11",
+            "Fans/FanController.swift:196–215"
+          ],
+          "evidence": [],
+          "note": ""
+        },
+        {
+          "id": "UP-04",
+          "title": "Developer ID、公证、Hardened Runtime 兼容与签名门禁",
+          "priority": "P0",
+          "dependsOn": [
+            "UP-03"
+          ],
+          "status": "未开始",
+          "estimatedHours": 0.85,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "新增 `Scripts/Release/sign-notarize.sh`、`Scripts/Release/verify-public-artifact.sh`",
+            "修改 `Scripts/sign-code.sh:1–5` 的正式签名参数，复用 `Scripts/signing-continuity.py:14–36` 并核对 `Fans/FanController.swift:218–243`、`Gestures/Capture/main.c:219–224` 与 `WindowGather/WindowGatherSpaceManager.swift:34–94`"
+          ],
+          "plannedVerification": {
+            "command": "bash App/Tests/OnlineUpdate/run.sh UP-04",
+            "pass": "构建连续两版后主应用、Finder 扩展与两个 helper 都满足旧指定要求，XToolsFan 二进制 SHA-256 与主应用 Info.plist 逐字节相等，Hardened Runtime 下的触控板/窗口汇聚跨桌面/风扇控制冒烟通过；错误 Team、临时签名、受损归档、未公证和无票据包均被拒绝。"
+          },
+          "sourceRefs": [
+            "Scripts/sign-code.sh:1–5",
+            "Scripts/signing-env.sh:1–7",
+            "Scripts/signing-continuity.py:14–36",
+            "Fans/FanController.swift:218–243",
+            "Gestures/Capture/main.c:219–224",
+            "WindowGather/WindowGatherSpaceManager.swift:34–94",
+            "README.md:65–69"
+          ],
+          "evidence": [],
+          "note": ""
+        },
+        {
+          "id": "UP-05",
+          "title": "版本检查、默认自动更新与设置入口",
+          "priority": "P0",
+          "dependsOn": [
+            "UP-02"
+          ],
+          "status": "未开始",
+          "estimatedHours": 0.8,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "扩展 `App/OnlineUpdateController.swift` 的 `start()`、`checkNow()` 和 `phase`",
+            "修改 `App/VersionUpdatePanel.swift:24–59,88–104`、`App/ControlCenter.swift:35–50` 和 `App/main.swift:14–28,245–253`"
+          ],
+          "plannedVerification": {
+            "command": "bash App/Tests/OnlineUpdate/run.sh UP-05",
+            "pass": "伪源或适配夹具覆盖启动、手动检查、下载、有最新、无更新、离线及重复点击。只报告实际的版本和状态，关闭自动选项后重新启动仍沿用用户选择。"
+          },
+          "sourceRefs": [
+            "App/VersionUpdatePanel.swift:24–59,88–104",
+            "App/main.swift:14–28,245–253,311–324",
+            "App/ControlCenter.swift:35–50"
+          ],
+          "evidence": [],
+          "note": ""
+        },
+        {
+          "id": "UP-06",
+          "title": "等待工具空闲并安装重启",
+          "priority": "P0",
+          "dependsOn": [
+            "UP-05"
+          ],
+          "status": "未开始",
+          "estimatedHours": 0.85,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "新增 `App/UpdateReadiness.swift` 和 `OnlineUpdateController.stageInstall`",
+            "复用 `App/main.swift:245–253`、`Screenshots/ScreenshotTool.swift:100–106`、`WindowGather/WindowGatherController.swift:25–41`、`Finder/Host/FinderIntegration.swift:7–22` 与 `Fans/FanController.swift:30–36,265–274`"
+          ],
+          "plannedVerification": {
+            "command": "bash App/Tests/OnlineUpdate/run.sh UP-06",
+            "pass": "对截图、窗口汇聚（含活跃分组）、钉图、临时架非空、OCR/录屏预览、Finder 写入、风扇授权和模拟录制/迁移分别验证忙时或有会话态时零次自动触发。最后一项结束并达到空闲阈值后只调用一次回调，正常及手动路径各完成一次重新打开。同一版本目标不重复装。"
+          },
+          "sourceRefs": [
+            "App/main.swift:245–253",
+            "Screenshots/ScreenshotTool.swift:100–106,223–228",
+            "WindowGather/WindowGatherController.swift:25–41",
+            "Finder/Host/FinderIntegration.swift:7–22",
+            "Fans/FanController.swift:30–36,265–274"
+          ],
+          "evidence": [],
+          "note": ""
+        },
+        {
+          "id": "UP-07",
+          "title": "OpenResty HTTPS 静态下载位置",
+          "priority": "P0",
+          "dependsOn": [
+            "UP-01"
+          ],
+          "status": "未开始",
+          "estimatedHours": 0.65,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "新增 `Deploy/OpenResty/xtools-release-location.conf.example`，复用 `UP-01` 的 `Scripts/Release/probe-host.sh`",
+            "在 `docs/release/xtools-online-update.md` 记录生效站点、绝对目录和回退配置"
+          ],
+          "plannedVerification": {
+            "command": "bash App/Tests/OnlineUpdate/run.sh UP-07",
+            "pass": "在隔离 OpenResty 夹具中，appcast GET/HEAD 成功，版本 ZIP 的 Range 返回 206。目录、非选定方法、私有目录和临时文件不可读取。原站点路由抽样正常。"
+          },
+          "sourceRefs": [
+            "README.md:65–69"
+          ],
+          "evidence": [],
+          "note": ""
+        },
+        {
+          "id": "UP-08",
+          "title": "生成并验证签名 appcast",
+          "priority": "P0",
+          "dependsOn": [
+            "UP-04",
+            "UP-05"
+          ],
+          "status": "未开始",
+          "estimatedHours": 0.75,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "新增 `Scripts/Release/create-appcast.sh` 和 `Scripts/Release/validate-appcast.py`",
+            "在 `App/Tests/OnlineUpdate/fixtures/` 放带相继构建号的发布夹具"
+          ],
+          "plannedVerification": {
+            "command": "bash App/Tests/OnlineUpdate/run.sh UP-08",
+            "pass": "使用本机测试 key 验证合法 appcast 成功，XML 篡改、ZIP 篡改、未知 key、缺失元数据、错误尺寸、较旧版本和不同最低系统要求按用例拒绝或跳过。"
+          },
+          "sourceRefs": [
+            "Scripts/version.sh:5–11",
+            "build.sh:14–18,29–34",
+            "Scripts/signing-continuity.py:14–36"
+          ],
+          "evidence": [],
+          "note": ""
+        },
+        {
+          "id": "UP-09",
+          "title": "SSH 发布与原子切换索引",
+          "priority": "P0",
+          "dependsOn": [
+            "UP-07",
+            "UP-08"
+          ],
+          "status": "未开始",
+          "estimatedHours": 0.85,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "新增 `Scripts/Release/publish.sh --out <已验证目录> --host ubuntu@dockerun.com --dry-run|--publish` 与远端置换脚本 `Scripts/Release/activate-remote.sh`",
+            "在发布说明补上撤回流程"
+          ],
+          "plannedVerification": {
+            "command": "bash App/Tests/OnlineUpdate/run.sh UP-09",
+            "pass": "隔离 SSH 目标夹具做 5 类异常和至少两次标准发布。失败时旧 appcast 哈希保持一致，成功时每个实际 `enclosure` 都能完整下载并与摘要相符，旧签名 feed 可原子撤回。"
+          },
+          "sourceRefs": [
+            "build.sh:31–34",
+            "Scripts/backup-update.sh:11–25"
+          ],
+          "evidence": [],
+          "note": ""
+        },
+        {
+          "id": "UP-10",
+          "title": "断网、篡改和旧版可用性回归",
+          "priority": "P0",
+          "dependsOn": [
+            "UP-06",
+            "UP-09"
+          ],
+          "status": "未开始",
+          "estimatedHours": 0.7,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "新增 `App/Tests/OnlineUpdate/UpdateScenarios.swift` 与 `App/Tests/OnlineUpdate/fixtures/`",
+            "复用 `App/OnlineUpdateController.swift` 及 `Scripts/Release/` 的已验证产物"
+          ],
+          "plannedVerification": {
+            "command": "bash App/Tests/OnlineUpdate/run.sh UP-10",
+            "pass": "各异常用例的旧版仍可启动，权限诊断保持原先状态，篡改的内容均未安装。重新放回正常包后同一路径自动完成升级并重启。"
+          },
+          "sourceRefs": [
+            "Scripts/install.sh:37–62",
+            "Scripts/access-status.sh:8–18",
+            "App/main.swift:311–324"
+          ],
+          "evidence": [],
+          "note": ""
+        },
+        {
+          "id": "UP-11",
+          "title": "所有正式用户的权限继承矩阵",
+          "priority": "P0",
+          "dependsOn": [
+            "UP-10"
+          ],
+          "status": "未开始",
+          "estimatedHours": 0.85,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "新增 `App/Tests/OnlineUpdate/LiveChecklist.md`、`docs/acceptance/xtools-online-update.md`",
+            "复用 `Scripts/signing-continuity.py`、`Scripts/access-status.sh <实际.app>` 与 `Scripts/verify-permission-upgrades.py` 的观测方法"
+          ],
+          "plannedVerification": {
+            "command": "bash App/Tests/OnlineUpdate/run.sh UP-11",
+            "pass": "自动化：验证权限诊断脚本与矩阵报告校验工具。人工签收：在 docs/acceptance/xtools-online-update.md 为每个声明支持的矩阵组合保留 A→B→C 的版本、实际路径、权限回读与全模块功能证据；同一正式身份的两次正常升级应均为零次重新授权，失败的组合保留真实说明并阻断该组合的正式可用声明。"
+          },
+          "sourceRefs": [
+            "docs/acceptance/xtools-0.1.9.md:5–24",
+            "Scripts/verify-permission-upgrades.py:11–13,29–64",
+            "Scripts/signing-continuity.py:23–36",
+            "App/main.swift:311–324"
+          ],
+          "evidence": [],
+          "note": ""
+        },
+        {
+          "id": "UP-12",
+          "title": "正式发布、初次引导与撤回演练",
+          "priority": "P0",
+          "dependsOn": [
+            "UP-11"
+          ],
+          "status": "未开始",
+          "estimatedHours": 0.65,
+          "timing": {
+            "intervals": []
+          },
+          "actualHours": 0.0,
+          "targets": [
+            "新增 `Scripts/Release/release.sh` 的 `--dry-run` 与 `--publish`",
+            "更新 `docs/release/xtools-online-update.md` 和 `README.md:45–76` 的公开安装、自动更新与支持范围"
+          ],
+          "plannedVerification": {
+            "command": "bash App/Tests/OnlineUpdate/run.sh UP-12",
+            "pass": "正式入口的包和 feed 在外网可读，下载和安装身份与验收基线相符。用普通用户环境核对引导和在线更新，放错版本时能撤回 feed 且客户端不会自动降级。"
+          },
+          "sourceRefs": [
+            "README.md:45–76",
+            "Scripts/version.sh:5–11",
+            "Scripts/backup-update.sh:11–25"
+          ],
+          "evidence": [],
+          "note": ""
+        }
+      ]
+    }
+  ],
+  "handoff": {
+    "next": [
+      "OC-01",
+      "OC-02",
+      "OC-03",
+      "OC-04"
+    ],
+    "revisions": [
+      {
+        "date": "2026-12-11",
+        "summary": "按评审结论修订计划：stable 切换正式反向域名 com.dockerun.xtools（.dev/.staging 隔离）并动态化源码中 local.xtools.app；UP-01 前置只读站点探针；UP-02 保留 Sparkle 默认 20 天过期窗口支持在线自愈；UP-04 补齐重签 XToolsFan 后回写 XToolsFanSHA256 与 Hardened Runtime 全模块兼容冒烟；UP-06 将临时架/钉图/活跃汇聚/未关闭预览纳入空闲重启保护；CF-01 宽容忽略未知 Finder 命令，CF-05 明确导入导出边界；OC/RV 禁止 Screenshots/*.swift 反向依赖 App/；UP-03 部署目标改为 == 14.0；明确合并发布节奏与自动化/人工真机验收分离。"
+      }
+    ]
+  }
+}

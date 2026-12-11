@@ -141,6 +141,11 @@ enum WindowGatherAX {
         primaryCandidates(for: pid).windows
     }
 
+    static func focusedOrMainWindow(for pid: pid_t) -> AXUIElement? {
+        let (_, focused, main) = primaryCandidates(for: pid)
+        return focused ?? main
+    }
+
     private static func primaryCandidates(for pid: pid_t) -> (windows: [AXUIElement], focused: AXUIElement?, main: AXUIElement?) {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.6)

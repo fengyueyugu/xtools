@@ -111,6 +111,17 @@ import SwiftUI
         }
         _ = add("打开 XTools 工具面板", #selector(showPanelFromMenu))
         _ = add("窗口汇聚…", #selector(showWindowGather))
+        if !model.windowGather.workspaceTemplates.isEmpty {
+            let wsMenu = NSMenu(title: "恢复工作区")
+            for template in model.windowGather.workspaceTemplates {
+                let item = wsMenu.addItem(withTitle: template.name, action: #selector(previewWorkspaceFromMenu(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = template.id
+            }
+            let wsRoot = NSMenuItem(title: "恢复工作区", action: nil, keyEquivalent: "")
+            wsRoot.submenu = wsMenu
+            menu.addItem(wsRoot)
+        }
         _ = add("展开菜单栏图标", #selector(toggleMenuBar))
         _ = add("菜单栏设置…", #selector(showMenuBarSettings))
         menu.addItem(.separator())
@@ -278,6 +289,12 @@ import SwiftUI
     @objc private func showWindowGather() {
         model.page = .windowGather
         presentPanel(on: currentInteractionScreen())
+    }
+    @objc private func previewWorkspaceFromMenu(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID else { return }
+        model.page = .windowGather
+        let displayID = currentInteractionScreen().flatMap(MenuBarDisplay.init(screen:))?.id
+        _ = model.windowGather.showWorkspacePreview(id: id, invocationDisplayID: displayID)
     }
     @objc private func showMenuBarSettings() {
         let screen = currentInteractionScreen()

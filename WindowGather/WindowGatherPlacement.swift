@@ -102,20 +102,31 @@ import ApplicationServices
         }
     }
 
-    static func place(_ prepared: Prepared, in group: WindowGatherGroup, frame: CGRect, on display: MenuBarDisplay) async -> Result {
+    enum PlacementPolicy: Equatable {
+        case allowSpaceMigration
+        case currentDesktopOnly
+    }
+
+    static func place(
+        _ prepared: Prepared,
+        in group: WindowGatherGroup,
+        frame: CGRect,
+        on display: MenuBarDisplay,
+        policy: PlacementPolicy = .allowSpaceMigration
+    ) async -> Result {
         var result = Result()
         let eligible = prepared.accessible.filter { !WindowGatherAX.isFullscreen($0.element) }
         for window in prepared.accessible where WindowGatherAX.isFullscreen(window.element) {
             result.issues[window.item.pid] = "窗口仍处于系统全屏"
         }
-        let offSpace = group.location.spaceID == nil ? [] : prepared.offSpace
+        let offSpace = (policy == .currentDesktopOnly || group.location.spaceID == nil) ? [] : prepared.offSpace
         let items = eligible.map(\.item) + offSpace
         let frames = Dictionary(uniqueKeysWithValues: items.map { ($0.pid, group.frame(for: $0.pid, in: frame)) })
         let displays = NSScreen.screens.compactMap(MenuBarDisplay.init(screen:))
         let bounds = displays.map(\.bounds)
         let targetIndex = displays.firstIndex { $0.id == display.id }
         var proxies = Dictionary(uniqueKeysWithValues: eligible.map { ($0.item.pid, $0) })
-        if let space = group.location.spaceID {
+        if policy == .allowSpaceMigration, let space = group.location.spaceID {
             let moving = items.filter { !belongs($0, to: space, on: display) }
             let ids = moving.compactMap(\.windowID)
             if WindowGatherSpaceManager.requestMove(ids, to: space) {
