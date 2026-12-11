@@ -2,7 +2,11 @@
 # Launch the signed bundle so diagnostics have the application's attribution.
 set -euo pipefail
 bundle=${1:-"$HOME/Applications/XTools.app"}
-[[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$bundle/Contents/Info.plist")" == local.xtools.app ]]
+bid=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$bundle/Contents/Info.plist")
+case "$bid" in
+  com.dockerun.xtools|com.dockerun.xtools.staging|com.dockerun.xtools.dev|local.xtools.app) ;;
+  *) echo "不支持的 XTools Bundle ID: $bid" >&2; exit 1 ;;
+esac
 result=$(mktemp "${TMPDIR:-/tmp}/xtools-access.XXXXXX")
 trap 'unlink "$result"' EXIT
 /usr/bin/open -n -g --stdout "$result" "$bundle" --args --access-status

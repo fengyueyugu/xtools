@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "minimumMacOS": "14.0",
+  "channels": {
+    "developer": {
+      "bundleID": "com.dockerun.xtools.dev",
+      "legacyCompatibleBundleID": "local.xtools.app",
+      "finderExtensionBundleID": "com.dockerun.xtools.dev.finder",
+      "requireDeveloperID": false,
+      "feedURL": null,
+      "allowAdHocSigning": true
+    },
+    "staging": {
+      "bundleID": "com.dockerun.xtools.staging",
+      "finderExtensionBundleID": "com.dockerun.xtools.staging.finder",
+      "requireDeveloperID": true,
+      "teamID": "${XTOOLS_APPLE_TEAM_ID}",
+      "feedURL": "https://dockerun.com/xtools/releases/staging/appcast.xml",
+      "archivePattern": "XTools-{build}.zip",
+      "allowAdHocSigning": false
+    },
+    "stable": {
+      "bundleID": "com.dockerun.xtools",
+      "finderExtensionBundleID": "com.dockerun.xtools.finder",
+      "requireDeveloperID": true,
+      "teamID": "${XTOOLS_APPLE_TEAM_ID}",
+      "feedURL": "https://dockerun.com/xtools/releases/stable/appcast.xml",
+      "archivePattern": "XTools-{build}.zip",
+      "allowAdHocSigning": false,
+      "sparkle": {
+        "requireSignedFeed": true,
+        "verifyUpdateBeforeExtraction": true,
+        "enableAutomaticChecks": true,
+        "automaticallyUpdate": true,
+        "scheduledCheckInterval": 86400,
+        "signedFeedFailureExpirationInterval": 1728000
+      }
+    }
+  }
+}

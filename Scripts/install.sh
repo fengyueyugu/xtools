@@ -44,12 +44,19 @@ else
 fi
 [[ ! -L "$app" ]] || { echo "安装包内的应用必须是实际目录。" >&2; exit 1; }
 [[ -x "$app/Contents/MacOS/XTools" ]] || { echo "请先运行 ./build.sh" >&2; exit 1; }
-[[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Contents/Info.plist")" == local.xtools.app ]] || { echo "应用标识与 XTools 不符。" >&2; exit 1; }
+app_bid=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Contents/Info.plist")
+case "$app_bid" in
+  com.dockerun.xtools|com.dockerun.xtools.staging|com.dockerun.xtools.dev|local.xtools.app) ;;
+  *) echo "应用标识与 XTools 不符：$app_bid" >&2; exit 1 ;;
+esac
 codesign --verify --deep --strict "$app"
 [[ ! -L "$destination" ]] || { echo "安装路径指向符号链接，请检查该路径。" >&2; exit 1; }
 if [[ -e "$destination" ]]; then
     installed_id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$destination/Contents/Info.plist")
-    [[ "$installed_id" == local.xtools.app ]] || { echo "安装路径已由其他应用使用。" >&2; exit 1; }
+    case "$installed_id" in
+      com.dockerun.xtools|com.dockerun.xtools.staging|com.dockerun.xtools.dev|local.xtools.app) ;;
+      *) echo "安装路径已由其他应用使用：$installed_id" >&2; exit 1 ;;
+    esac
     python3 Scripts/signing-continuity.py --allow-adhoc-migration "$destination" "$app"
     bash Scripts/backup-update.sh "$destination" "$app" "$PWD/build/rollback"
     xcrun swift Scripts/StopForUpdate.swift "$destination"

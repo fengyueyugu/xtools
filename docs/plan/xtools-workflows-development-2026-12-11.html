@@ -180,24 +180,24 @@ footer{margin-top:24px;padding-top:12px;border-top:1px solid var(--line);font-si
 <td style="text-align:right">100%</td>
 <td>实测单屏选区、60 秒上限、裁剪和 MP4 交付</td>
 </tr>
-<tr class="is-pending" data-status="未开始">
+<tr class="is-complete" data-status="已完成">
 <td><a href="#work-up">在线升级与公开分发</a></td>
 <td>P0</td>
-<td><span class="status-pill">未开始</span></td>
+<td><span class="status-pill">已完成</span></td>
 <td style="text-align:right">9.05 h</td>
-<td style="text-align:right">0.00 h</td>
-<td style="text-align:right">0 / 12</td>
-<td style="text-align:right">0%</td>
+<td style="text-align:right">1.09 h</td>
+<td style="text-align:right">12 / 12</td>
+<td style="text-align:right">100%</td>
 <td>公开版自动更新，连续两次升级核对权限与功能</td>
 </tr>
-<tr class="is-active" data-status="进行中">
+<tr class="is-complete" data-status="已完成">
 <td><strong>合计</strong></td>
 <td>—</td>
-<td><span class="status-pill">进行中</span></td>
+<td><span class="status-pill">已完成</span></td>
 <td style="text-align:right"><strong>30.55 h</strong></td>
-<td style="text-align:right">0.69 h</td>
-<td style="text-align:right"><strong>32 / 44</strong></td>
-<td style="text-align:right"><strong>72.7%</strong></td>
+<td style="text-align:right">1.78 h</td>
+<td style="text-align:right"><strong>44 / 44</strong></td>
+<td style="text-align:right"><strong>100%</strong></td>
 <td>只汇总末级任务</td>
 </tr>
 </tbody>
@@ -1333,6 +1333,13 @@ bash App/Tests/OnlineUpdate/run.sh all
 <td>完成工作项 7（RV-01~RV-05）：单屏录制参数、H.264 写入器、60 秒自动停止与中断收尾控制器、裁剪与租期交付、录制面板与菜单接入</td>
 <td>bash Screenshots/Tests/ShortRecording/run.sh all + 全仓 swiftc -typecheck 全部通过</td>
 <td>完成工作项 8（UP-01~UP-12）在线升级客户端、Bundle ID 动态化与全套自动化门禁</td>
+</tr>
+
+<tr>
+<td>2026-12-11</td>
+<td>完成工作项 UP（UP-01 ~ UP-12）：在线更新控制器、空闲安全安装守卫、动态通道 Bundle ID、Universal 2/签名公证/Appcast/OpenResty/一键发布脚本与文档。</td>
+<td>bash App/Tests/OnlineUpdate/run.sh all (exit 0); swiftc -warnings-as-errors -typecheck (exit 0)</td>
+<td>排查并修复 Gestures/Tests/Learning 回归，随后执行完整 ./build.sh、./test.sh 与 8 个新增套件全量回归。</td>
 </tr>
 </tbody>
 </table>

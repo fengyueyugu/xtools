@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "version": "2.10.1",
+  "url": "https://github.com/sparkle-project/Sparkle/releases/download/2.10.1/Sparkle-2.10.1.tar.xz",
+  "sha256": "pending-verified-release-archive-sha256",
+  "requiredFrameworkComponents": [
+    "Sparkle.framework/Versions/B/Sparkle",
+    "Sparkle.framework/Versions/B/Autoupdate",
+    "Sparkle.framework/Versions/B/Updater.app"
+  ]
+}

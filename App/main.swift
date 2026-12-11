@@ -53,6 +53,9 @@ import SwiftUI
         }
         model.showGestureBindings = { [weak self] in self?.showPanel() }
         model.onShowFrontAppShortcuts = { [weak self] in self?.showFrontAppShortcuts() }
+        model.shelfItemCountProvider = { [weak self] in self?.shelfPanel.store.items.count ?? 0 }
+        model.workbenchFocusedProvider = { [weak self] in self?.window?.isKeyWindow == true }
+        model.onlineUpdater.start()
         model.screenshots.onNeedsAttention = { [weak self] in
             guard let self else { return }
             if self.model.page == .screenshots && self.window?.isKeyWindow == true { return }
@@ -307,6 +310,7 @@ import SwiftUI
         menuBarExpansion.stop()
         shelfPanel.shutdown()
         model.toolCommandHotKeys.shutdown()
+        model.onlineUpdater.stop()
         model.stop()
     }
 

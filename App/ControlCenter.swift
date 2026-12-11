@@ -44,7 +44,7 @@ struct ControlCenter: View {
         .background { WorkbenchBackdrop().ignoresSafeArea() }
         .tint(WorkbenchColors.controlTint(for: scheme))
         .sheet(isPresented: $model.showingPermissions) { PermissionPanel(model: model) }
-        .sheet(isPresented: $showingVersionHistory) { VersionUpdatePanel(version: model.version) }
+        .sheet(isPresented: $showingVersionHistory) { VersionUpdatePanel(updater: model.onlineUpdater, version: model.version) }
         .alert("XTools", isPresented: Binding(get: { model.feedback != nil }, set: { if !$0 { model.feedback = nil } })) {
             Button("好") { model.feedback = nil }
         } message: { Text(model.feedback ?? "") }

@@ -66,12 +66,13 @@ XTools 是一个原生 macOS 工具箱。菜单栏提供快捷入口，Dock 和 
 
 本机开发自动复用已配置的 XTools 专用签名。在另一台 Mac 上可运行一次 `python3 Scripts/local-signing.py setup` 创建自用身份。私钥由用户专用钥匙串保存，有开发证书时可通过 `CODE_SIGN_IDENTITY` 显式指定。安装器检查新包是否满足旧版的指定签名要求，并验证旧版的回滚备份。沿用同一签名身份原地升级时可以保留已授予的辅助功能和屏幕录制权限。从 ad hoc 或本机自用证书迁移至另一签名身份时，首次运行可能需要重新授权。
 
-对外分发的版本使用同一 Apple Developer Team 的 Developer ID Application 身份和同一 Bundle ID，并按 Apple 要求启用 Hardened Runtime、加安全时间戳和完成公证。发布前用上一版和候选版核对指定签名要求，再验证两项系统授权能否继承。可运行 `Scripts/access-status.sh` 查询当前安装版，或用 `Scripts/verify-permission-upgrades.py A B C` 在隔离路径验证三份不同的 ZIP 或应用包。
+对外分发的公开版本通过独立发布管道（`Scripts/Release/release.sh`）构建为 Universal 2（`arm64 + x86_64`，最低要求 macOS 14.0），使用固定正式通道 Bundle ID（`com.dockerun.xtools` / `com.dockerun.xtools.finder`；灰度通道 `com.dockerun.xtools.staging`，本机开发通道 `com.dockerun.xtools.dev`）与同一 Apple Developer Team 的 Developer ID Application 身份，由内向外签名（`XToolsFan` 签名后先回写 `XToolsFanSHA256` 再签主包）并完成公证与装订。公开直装推荐将正式包安装至 `/Applications/XTools.app`。发布前可运行 `Scripts/access-status.sh` 查询当前安装版，或用 `Scripts/verify-permission-upgrades.py A B C` 在隔离路径验证三份不同的 ZIP 或应用包。
 
+## 版本与在线更新
 
-## 版本
+工作台侧栏的「版本与更新」可查看版本记录、当前更新渠道与本机检查结果，并提供「检查更新」「立即安装并重启」「打开下载页」与「自动检查更新」「静默下载更新」开关。
 
-工作台侧栏的「版本与更新」可查看版本记录和本机检查结果。
+公开正式版接入固定版本的 Sparkle 2（锁定见 `Scripts/Release/sparkle.lock.json`），通过 `https://dockerun.com/downloads/xtools/appcast.xml`（灰度通道 `appcast-staging.xml`）接收 EdDSA 签名的 HTTPS 更新源，并强制要求签名 Feed 与解压前校验；为支持密钥轮换后的在线自愈，保留 Sparkle 2 默认 20 天（`1728000` 秒）过期窗口。更新器仅在活跃工具安全空闲时触发自动安装重启（截屏/OCR 预览、短录屏、多文件暂存栏非空、钉图未关闭、窗口收纳进行中、风扇限时控制生效或权限窗口打开时会延迟重启）。完整运维与发布流程见 [docs/release/xtools-online-update.md](docs/release/xtools-online-update.md)。
 
 `Scripts/version.sh` 根据 Git 提交历史自动计算版本。以已有版本最后一次提交作为固定起点，新增的第一个提交生成 0.1.1，后续每次提交递增补丁号。合并时计入新接入的提交以及合并提交本身。无需 Git hook。应用和 Finder 扩展在打包时写入相同的版本与构建号，侧栏显示已安装版本。版本测试在临时仓库中核对连续提交、分支合并和构建号递增。
 

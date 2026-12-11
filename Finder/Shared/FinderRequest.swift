@@ -3,7 +3,12 @@ import Foundation
 
 struct FinderRequest: Codable {
     static let scheme = "xtools-finder"
-    static let extensionID = "local.xtools.app.finder"
+    static var extensionID: String {
+        guard let current = Bundle.main.bundleIdentifier, !current.isEmpty else {
+            return "local.xtools.app.finder"
+        }
+        return current.hasSuffix(".finder") ? current : current + ".finder"
+    }
     static let folderName = "XToolsFinderRequests"
     static let lifetime: TimeInterval = 90
     static let maximumSize = 8 * 1024 * 1024

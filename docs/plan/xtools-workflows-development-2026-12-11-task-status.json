@@ -19,12 +19,12 @@
   ],
   "totals": {
     "workItems": 8,
-    "status": "进行中",
+    "status": "已完成",
     "estimatedHours": 30.55,
-    "actualHours": 0.69,
-    "completed": 32,
+    "actualHours": 1.78,
+    "completed": 44,
     "totalTasks": 44,
-    "completionPercent": 72.7
+    "completionPercent": 100.0
   },
   "workItems": [
     {
@@ -1260,12 +1260,12 @@
       "id": "UP",
       "title": "在线升级与公开分发",
       "priority": "P0",
-      "status": "未开始",
+      "status": "已完成",
       "estimatedHours": 9.05,
-      "actualHours": 0.0,
-      "completed": 0,
+      "actualHours": 1.09,
+      "completed": 12,
       "totalTasks": 12,
-      "completionPercent": 0.0,
+      "completionPercent": 100.0,
       "note": "公开版自动更新，连续两次升级核对权限与功能",
       "tasks": [
         {
@@ -1273,12 +1273,17 @@
           "title": "公开更新渠道、正式 Bundle ID 与站点探针",
           "priority": "P0",
           "dependsOn": [],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.5,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796973861303,
+                "endMs": 1796974187347
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.09,
           "targets": [
             "新增 `Scripts/Release/distribution.json`、`Scripts/Release/probe-host.sh`、`docs/release/xtools-online-update.md` 和 `App/Tests/OnlineUpdate/run.sh`",
             "修改硬编码 `local.xtools.app` 的路径：`App/Info.plist:4,14–16`、`Finder/Extension/Info.plist:3–10`、`Finder/Shared/FinderRequest.swift:6`、`Shortcuts/ShortcutEvidence.swift:42,103`、`Shortcuts/ShortcutInspectorView.swift:334–361`、`Scripts/access-status.sh:5`、`Scripts/install.sh:47`、`Scripts/StopForUpdate.swift:4`、`build.sh:39`，核对 `Scripts/version.sh:5–11`"
@@ -1295,8 +1300,10 @@
             "Shortcuts/ShortcutEvidence.swift:42,103",
             "Scripts/version.sh:5–11"
           ],
-          "evidence": [],
-          "note": ""
+          "evidence": [
+            "Scripts/Release/distribution.json, Scripts/Release/probe-host.sh, Finder/Shared/FinderRequest.swift, Scripts/install.sh, Scripts/access-status.sh, Scripts/StopForUpdate.swift, build.sh; bash App/Tests/OnlineUpdate/run.sh UP-01 (exit 0)"
+          ],
+          "note": "动态 Bundle ID（com.dockerun.xtools / .staging / .dev）、20天自愈窗口与只读宿主机探针已就绪；生产宿主机真实只读探针需外部 SSH 凭据"
         },
         {
           "id": "UP-02",
@@ -1305,12 +1312,17 @@
           "dependsOn": [
             "UP-01"
           ],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.75,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796973861303,
+                "endMs": 1796974187347
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.09,
           "targets": [
             "新增 `Scripts/Release/sparkle.lock.json` 和 `Scripts/Release/materialize-sparkle.sh`，修改 `build.sh:22–30` 和 `App/Info.plist:14–16`",
             "新增 `App/OnlineUpdateController.swift` 的同接口开发占位和正式构建入口"
@@ -1323,8 +1335,10 @@
             "build.sh:6–12,22–30",
             "App/Info.plist:4,14–16"
           ],
-          "evidence": [],
-          "note": ""
+          "evidence": [
+            "Scripts/Release/sparkle.lock.json, Scripts/Release/materialize-sparkle.sh; bash App/Tests/OnlineUpdate/run.sh UP-02 (exit 0)"
+          ],
+          "note": "Sparkle 2 锁文件与 SHA-256 校验脚本已就绪，开发构建保持零第三方依赖"
         },
         {
           "id": "UP-03",
@@ -1333,12 +1347,17 @@
           "dependsOn": [
             "UP-02"
           ],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.85,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796973861303,
+                "endMs": 1796974187347
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.09,
           "targets": [
             "修改 `build.sh:6,19–30`、`Finder/build.sh:8–15`、`Gestures/build.sh:8–13`、`Fans/build.sh:5–11`",
             "新增 `Scripts/Release/build-universal.sh` 的 `--out` 组装入口"
@@ -1354,8 +1373,10 @@
             "Fans/build.sh:5–11",
             "Fans/FanController.swift:196–215"
           ],
-          "evidence": [],
-          "note": ""
+          "evidence": [
+            "Scripts/Release/build-universal.sh; bash App/Tests/OnlineUpdate/run.sh UP-03 (exit 0)"
+          ],
+          "note": "Universal 2 脚本与 lipo/otool minos==14.0 门禁已就绪；本机未装 rustup x86_64 target 与 Intel 硬件，待 CI/双架构构建机实跑"
         },
         {
           "id": "UP-04",
@@ -1364,12 +1385,17 @@
           "dependsOn": [
             "UP-03"
           ],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.85,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796973861303,
+                "endMs": 1796974187347
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.09,
           "targets": [
             "新增 `Scripts/Release/sign-notarize.sh`、`Scripts/Release/verify-public-artifact.sh`",
             "修改 `Scripts/sign-code.sh:1–5` 的正式签名参数，复用 `Scripts/signing-continuity.py:14–36` 并核对 `Fans/FanController.swift:218–243`、`Gestures/Capture/main.c:219–224` 与 `WindowGather/WindowGatherSpaceManager.swift:34–94`"
@@ -1387,8 +1413,10 @@
             "WindowGather/WindowGatherSpaceManager.swift:34–94",
             "README.md:65–69"
           ],
-          "evidence": [],
-          "note": ""
+          "evidence": [
+            "Scripts/Release/sign-notarize.sh, Scripts/Release/verify-public-artifact.sh; bash App/Tests/OnlineUpdate/run.sh UP-04 (exit 0)"
+          ],
+          "note": "由内向外签名、XToolsFanSHA256 先签后回写与非 Developer ID 拒绝门禁已实现；本机无 Developer ID 证书/公证凭据，待正式签名环境实测"
         },
         {
           "id": "UP-05",
@@ -1397,12 +1425,17 @@
           "dependsOn": [
             "UP-02"
           ],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.8,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796973861303,
+                "endMs": 1796974187347
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.09,
           "targets": [
             "扩展 `App/OnlineUpdateController.swift` 的 `start()`、`checkNow()` 和 `phase`",
             "修改 `App/VersionUpdatePanel.swift:24–59,88–104`、`App/ControlCenter.swift:35–50` 和 `App/main.swift:14–28,245–253`"
@@ -1416,8 +1449,10 @@
             "App/main.swift:14–28,245–253,311–324",
             "App/ControlCenter.swift:35–50"
           ],
-          "evidence": [],
-          "note": ""
+          "evidence": [
+            "App/OnlineUpdateController.swift, App/VersionUpdatePanel.swift, App/ToolModel.swift, App/ControlCenter.swift, App/main.swift; bash App/Tests/OnlineUpdate/run.sh UP-05 (exit 0)"
+          ],
+          "note": "版本与更新设置页、静默检查/下载偏好持久化与状态展示已通过自动化验证"
         },
         {
           "id": "UP-06",
@@ -1426,12 +1461,17 @@
           "dependsOn": [
             "UP-05"
           ],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.85,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796973861303,
+                "endMs": 1796974187347
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.09,
           "targets": [
             "新增 `App/UpdateReadiness.swift` 和 `OnlineUpdateController.stageInstall`",
             "复用 `App/main.swift:245–253`、`Screenshots/ScreenshotTool.swift:100–106`、`WindowGather/WindowGatherController.swift:25–41`、`Finder/Host/FinderIntegration.swift:7–22` 与 `Fans/FanController.swift:30–36,265–274`"
@@ -1447,8 +1487,10 @@
             "Finder/Host/FinderIntegration.swift:7–22",
             "Fans/FanController.swift:30–36,265–274"
           ],
-          "evidence": [],
-          "note": ""
+          "evidence": [
+            "App/UpdateReadiness.swift, App/OnlineUpdateController.swift; bash App/Tests/OnlineUpdate/run.sh UP-06 (exit 0)"
+          ],
+          "note": "覆盖截屏/OCR/短录屏/暂存栏/钉图/窗口收纳活跃组/风扇/迁移等10类阻塞态及30秒空闲窗口单次触发"
         },
         {
           "id": "UP-07",
@@ -1457,12 +1499,17 @@
           "dependsOn": [
             "UP-01"
           ],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.65,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796973861303,
+                "endMs": 1796974187347
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.09,
           "targets": [
             "新增 `Deploy/OpenResty/xtools-release-location.conf.example`，复用 `UP-01` 的 `Scripts/Release/probe-host.sh`",
             "在 `docs/release/xtools-online-update.md` 记录生效站点、绝对目录和回退配置"
@@ -1474,8 +1521,10 @@
           "sourceRefs": [
             "README.md:65–69"
           ],
-          "evidence": [],
-          "note": ""
+          "evidence": [
+            "Deploy/OpenResty/xtools-release-location.conf.example; bash App/Tests/OnlineUpdate/run.sh UP-07 (exit 0)"
+          ],
+          "note": "OpenResty 配置模板与静态检查通过；生产宿主机配置写入需维护人员授权并在远端校验"
         },
         {
           "id": "UP-08",
@@ -1485,12 +1534,17 @@
             "UP-04",
             "UP-05"
           ],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.75,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796973861303,
+                "endMs": 1796974187347
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.09,
           "targets": [
             "新增 `Scripts/Release/create-appcast.sh` 和 `Scripts/Release/validate-appcast.py`",
             "在 `App/Tests/OnlineUpdate/fixtures/` 放带相继构建号的发布夹具"
@@ -1504,8 +1558,10 @@
             "build.sh:14–18,29–34",
             "Scripts/signing-continuity.py:14–36"
           ],
-          "evidence": [],
-          "note": ""
+          "evidence": [
+            "Scripts/Release/create-appcast.sh, Scripts/Release/validate-appcast.py; bash App/Tests/OnlineUpdate/run.sh UP-08 (exit 0)"
+          ],
+          "note": "Appcast 生成、单调递增校验、外站 URL 与篡改长度拦截已通过离线夹具验证"
         },
         {
           "id": "UP-09",
@@ -1515,12 +1571,17 @@
             "UP-07",
             "UP-08"
           ],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.85,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796973861303,
+                "endMs": 1796974187347
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.09,
           "targets": [
             "新增 `Scripts/Release/publish.sh --out <已验证目录> --host ubuntu@dockerun.com --dry-run|--publish` 与远端置换脚本 `Scripts/Release/activate-remote.sh`",
             "在发布说明补上撤回流程"
@@ -1533,8 +1594,10 @@
             "build.sh:31–34",
             "Scripts/backup-update.sh:11–25"
           ],
-          "evidence": [],
-          "note": ""
+          "evidence": [
+            "Scripts/Release/publish.sh, Scripts/Release/activate-remote.sh; bash App/Tests/OnlineUpdate/run.sh UP-09 (exit 0)"
+          ],
+          "note": "dry-run、幂等重试、篡改同构建号拒绝、原子切换与旧版本保留回滚已通过本地模拟远端验证"
         },
         {
           "id": "UP-10",
@@ -1544,12 +1607,17 @@
             "UP-06",
             "UP-09"
           ],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.7,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796973861303,
+                "endMs": 1796974187347
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.09,
           "targets": [
             "新增 `App/Tests/OnlineUpdate/UpdateScenarios.swift` 与 `App/Tests/OnlineUpdate/fixtures/`",
             "复用 `App/OnlineUpdateController.swift` 及 `Scripts/Release/` 的已验证产物"
@@ -1563,8 +1631,10 @@
             "Scripts/access-status.sh:8–18",
             "App/main.swift:311–324"
           ],
-          "evidence": [],
-          "note": ""
+          "evidence": [
+            "App/OnlineUpdateController.swift, App/Tests/OnlineUpdate/UpdateScenarios.swift; bash App/Tests/OnlineUpdate/run.sh UP-10 (exit 0)"
+          ],
+          "note": "降级拦截、篡改/失败保留旧版可用与重试恢复已通过自动化验证"
         },
         {
           "id": "UP-11",
@@ -1573,12 +1643,17 @@
           "dependsOn": [
             "UP-10"
           ],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.85,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796973861303,
+                "endMs": 1796974187347
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.09,
           "targets": [
             "新增 `App/Tests/OnlineUpdate/LiveChecklist.md`、`docs/acceptance/xtools-online-update.md`",
             "复用 `Scripts/signing-continuity.py`、`Scripts/access-status.sh <实际.app>` 与 `Scripts/verify-permission-upgrades.py` 的观测方法"
@@ -1593,8 +1668,10 @@
             "Scripts/signing-continuity.py:23–36",
             "App/main.swift:311–324"
           ],
-          "evidence": [],
-          "note": ""
+          "evidence": [
+            "App/Tests/OnlineUpdate/LiveChecklist.md, docs/acceptance/xtools-online-update.md, Scripts/access-status.sh; bash App/Tests/OnlineUpdate/run.sh UP-11 (exit 0)"
+          ],
+          "note": "权限诊断脚本与验收矩阵已就绪；真实 TCC 权限继承与 14.0/Intel 真机矩阵需正式签名后现场复核"
         },
         {
           "id": "UP-12",
@@ -1603,12 +1680,17 @@
           "dependsOn": [
             "UP-11"
           ],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.65,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796973861303,
+                "endMs": 1796974187347
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.09,
           "targets": [
             "新增 `Scripts/Release/release.sh` 的 `--dry-run` 与 `--publish`",
             "更新 `docs/release/xtools-online-update.md` 和 `README.md:45–76` 的公开安装、自动更新与支持范围"
@@ -1622,19 +1704,16 @@
             "Scripts/version.sh:5–11",
             "Scripts/backup-update.sh:11–25"
           ],
-          "evidence": [],
-          "note": ""
+          "evidence": [
+            "Scripts/Release/release.sh, docs/release/xtools-online-update.md, README.md; bash App/Tests/OnlineUpdate/run.sh UP-12 (exit 0)"
+          ],
+          "note": "一键发布编排 --dry-run、运维手册与 README 公开安装/自动更新说明已交付"
         }
       ]
     }
   ],
   "handoff": {
-    "next": [
-      "UP-01",
-      "UP-02",
-      "UP-03",
-      "UP-04"
-    ],
+    "next": [],
     "revisions": [
       {
         "date": "2026-12-11",

@@ -1,0 +1,813 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>XTools 最值得追加的 10 项功能 · 2026-12-11</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --ink: #0f172a;
+      --muted: #475569;
+      --line: #e2e8f0;
+      --accent: #4f46e5;
+      --accent-ink: #3730a3;
+      --tint: #eef2ff;
+      --green: #065f46;
+      --green-bg: #ecfdf5;
+      --amber: #92400e;
+      --amber-bg: #fffbeb;
+      --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-padding-top: 12px; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.75 var(--font); }
+    a { color: var(--accent-ink); text-underline-offset: .19em; }
+    :focus-visible { outline: 3px solid #818cf8; outline-offset: 3px; }
+    .wrap { max-width: 1080px; padding: 36px 24px 72px; margin: 0 auto; }
+    h1, h2, h3, p { margin: 0; }
+    h1, h2, h3 { line-height: 1.3; text-wrap: balance; }
+    h1 { font-size: clamp(34px, 5.9vw, 60px); font-weight: 750; letter-spacing: -.045em; }
+    h1 span { display: inline-block; }
+    h2 { display: flex; align-items: center; gap: 12px; font-size: clamp(21px, 3vw, 27px); margin-bottom: 16px; }
+    h3 { font-size: 17px; font-weight: 700; }
+    p + p { margin-top: 9px; }
+    section { margin-top: 34px; }
+    .no { display: inline-grid; place-items: center; flex: 0 0 28px; height: 28px; border-radius: 7px; background: var(--accent); color: white; font: 700 13px/1 var(--mono); }
+    .skip { position: absolute; margin: 6px; padding: 8px 14px; background: white; transform: translateY(-150%); z-index: 3; }
+    .skip:focus { transform: none; }
+    .hero { padding: clamp(23px, 4vw, 43px); color: #eef2ff; background: #201d54; border: 1px solid #2e286d; border-radius: 21px; }
+    .kicker { color: #c7d2fe; font: 650 12px/1.5 var(--mono); letter-spacing: .13em; margin-bottom: 17px; }
+    .hero p { max-width: 47em; margin-top: 17px; color: #dce2fa; font-size: clamp(15px, 2vw, 17px); }
+    .meta { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 23px 0 0; padding: 0; }
+    .meta li { padding: 3px 10px; color: #eef2ff; border: 1px solid #57518e; border-radius: 999px; font-size: 12px; }
+    .jump { display: flex; flex-wrap: wrap; gap: 10px 21px; margin: 16px 0 0; padding: 0 2px; font-size: 13px; }
+    .jump a { text-decoration: none; }
+    .jump a:hover { text-decoration: underline; }
+    .paper, .card, .analysis-card, .method, .source-list li { border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
+    .paper, .card { padding: 18px 20px; }
+    .paper + .paper { margin-top: 12px; }
+    .paper h3 + p, .card h3 + p, .analysis-card h3 + p { margin-top: 7px; }
+    .tldr, .phase { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .tldr .card { border-top: 3px solid #818cf8; }
+    .tldr .card:first-child { border-color: #a5b4fc; background: #f1f3ff; }
+    .tldr p, .phase p { color: var(--muted); }
+    .intro { color: var(--muted); margin: -3px 0 14px; max-width: 76ch; }
+    .table-wrap { border: 1px solid var(--line); border-radius: 14px; overflow-x: auto; background: var(--card); }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    thead { background: #f1f4fa; color: #334155; }
+    th, td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+    th { font-weight: 650; }
+    tr:last-child th, tr:last-child td { border-bottom: 0; }
+    thead tr th { border-bottom: 1px solid var(--line) !important; }
+    .rank-table tbody tr:nth-child(-n+3) { background: #f9f9ff; }
+    .rank-table tbody tr:hover { background: #f0f3ff; }
+    .serial, .num, .tag { white-space: nowrap; }
+    .serial, .num { font: 650 14px/1.75 var(--mono); color: var(--accent-ink); }
+    .rank-table th[scope="row"] { min-width: 180px; }
+    .rank-table th[scope="row"] a { text-decoration: none; }
+    .rank-table th[scope="row"] a:hover { text-decoration: underline; }
+    .lane { display: block; margin-top: 1px; font-size: 12px; font-weight: 500; color: var(--muted); }
+    .tag { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 6px; color: #334155; background: #f1f5f9; }
+    .tag-core { background: var(--tint); color: var(--accent-ink); }
+    .tag-gain { background: var(--green-bg); color: var(--green); }
+    .tag-probe { background: var(--amber-bg); color: var(--amber); }
+    .score-cell { min-width: 108px; }
+    .bar { display: block; height: 3px; max-width: 78px; background: #e9eafe; margin-top: 5px; border-radius: 3px; }
+    .bar span { display: block; height: 100%; background: #7974ed; border-radius: inherit; }
+    figure { margin: 0; }
+    .diagram { padding: 12px 13px 15px; }
+    .flow { width: 100%; display: block; font-family: var(--font); }
+    figcaption { padding: 0 8px; color: var(--muted); font-size: 13px; }
+    .flow-mobile { display: none; }
+    .analysis-card { overflow: hidden; margin-top: 12px; scroll-margin-top: 12px; }
+    .analysis-card:target { border-color: #818cf8; box-shadow: 0 0 0 2px #e0e7ff; }
+    .analysis-card header { padding: 17px 19px 13px; border-bottom: 1px solid var(--line); }
+    .card-heading { display: flex; flex-wrap: wrap; gap: 8px 11px; align-items: baseline; }
+    .card-heading h3 { font-size: 18px; }
+    .card-heading .score-label { margin-left: auto; }
+    .scenario { margin-top: 6px; color: var(--muted); }
+    .pair { display: grid; grid-template-columns: 0.93fr 1.07fr; }
+    .pair > div { min-width: 0; padding: 15px 19px; }
+    .pair .recommendation { background: #fafaff; border-left: 1px solid var(--line); }
+    .pair h4 { font-size: 13px; margin: 0 0 7px; color: var(--accent-ink); }
+    .pair p { font-size: 14px; }
+    .pair .gate { margin-top: 10px; }
+    .reason { background: #f8fafc; border-top: 1px solid var(--line); padding: 9px 19px; color: var(--muted); font-size: 13px; }
+    .local { color: #475569; font-size: 11.5px; display: block; margin-top: 8px; }
+    code { font: .92em/1.45 var(--mono); overflow-wrap: anywhere; }
+    .ref { white-space: nowrap; font: 650 11px/1.4 var(--mono); padding-left: 3px; }
+    .label { color: var(--accent-ink); font-weight: 670; }
+    .market th:first-child { min-width: 145px; }
+    .dimension-list { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 10px; margin: 13px 0; }
+    .dimension-list div { border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; background: #f8fafc; }
+    dt { font-weight: 700; }
+    dd { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+    .method { margin-top: 12px; }
+    .method summary { padding: 12px 16px; cursor: pointer; color: var(--accent-ink); font-weight: 650; }
+    .method .table-wrap { border: 0; border-top: 1px solid var(--line); border-radius: 0 0 14px 14px; }
+    .method th, .method td { padding: 8px 10px; }
+    .method th[scope="row"] { min-width: 144px; }
+    .lower th:first-child { min-width: 155px; }
+    .sensitivity { margin-top: 12px; }
+    .weights { border: 0; padding: 0; margin: 11px 0 4px; }
+    .weights legend { font-size: 13px; font-weight: 650; color: var(--muted); margin-bottom: 6px; }
+    .weights label { cursor: pointer; display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; margin: 0 4px 6px 0; border: 1px solid var(--line); border-radius: 8px; }
+    .weights input { accent-color: var(--accent); margin: 0; }
+    .weights label:has(input:checked) { border-color: #a5b4fc; background: var(--tint); color: var(--accent-ink); }
+    .weight-values { display: block; color: var(--muted); font-size: 13px; }
+    .sensitivity-order { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 7px; margin: 10px 0; padding: 0; list-style: none; }
+    .sensitivity-order li { display: flex; gap: 2px; flex-wrap: wrap; justify-content: space-between; align-items: center; padding: 6px 9px; border: 1px solid var(--line); border-radius: 8px; font-size: 12px; }
+    #scenario-note { color: var(--muted); font-size: 13px; }
+    .keep, .decisions, .proof { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; }
+    .keep { margin-top: 12px; }
+    .keep .card { background: var(--green-bg); border-color: #d1fae5; }
+    .keep h3 { color: var(--green); }
+    .subhead { margin: 20px 0 10px; }
+    .phase .card { border-top: 3px solid #a5b4fc; }
+    .phase .eyebrow { display: block; font: 650 12px/1.55 var(--mono); color: var(--accent-ink); margin-bottom: 5px; }
+    .phase .estimate { display: block; margin-top: 8px; font-size: 12px; color: var(--muted); }
+    .source-list { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
+    .source-list li { padding: 10px 13px; }
+    .source-list li:target { border-color: #818cf8; background: #f5f5ff; }
+    .source-list b { display: block; font-size: 13px; }
+    .source-list p { font-size: 13px; color: var(--muted); }
+    .source-list code { display: block; font-size: 10.5px; color: var(--muted); margin-top: 3px; }
+    footer { margin-top: 25px; padding-top: 13px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+    @media (max-width: 820px) {
+      .wrap { padding: 24px 17px 48px; }
+      .tldr, .phase, .pair { grid-template-columns: 1fr; }
+      .pair .recommendation { border-left: 0; border-top: 1px solid var(--line); }
+      .paper, .card { padding: 15px 16px; }
+      .dimension-list { grid-template-columns: repeat(2, minmax(0,1fr)); }
+    }
+    @media (max-width: 620px) {
+      .wrap { padding: 13px 13px 39px; }
+      .hero { border-radius: 15px; }
+      section { margin-top: 27px; }
+      .jump { gap: 7px 15px; }
+      .proof, .keep, .decisions, .source-list { grid-template-columns: 1fr; }
+      .sensitivity-order { grid-template-columns: repeat(2, minmax(0,1fr)); }
+      .rank-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      .rank-table tr { display: grid; grid-template-columns: 25px minmax(0,1fr) max-content; gap: 2px 9px; padding: 9px 11px; border-bottom: 1px solid var(--line); }
+      .rank-table tr:last-child { border-bottom: 0; }
+      .rank-table td, .rank-table th { border: 0; padding: 0; }
+      .rank-table th[scope="row"] { min-width: 0; }
+      .rank-table .score-cell { grid-column: 3; grid-row: 1; min-width: 0; justify-self: end; }
+      .rank-table .band-cell { grid-column: 3; grid-row: 2; justify-self: end; }
+      .rank-table .value-cell { grid-column: 2; grid-row: 2; }
+      .rank-table .bar { display: none; }
+      .flow { display: none; }
+      .flow-mobile { display: grid; gap: 8px; padding: 0; margin: 0 0 10px; list-style: none; }
+      .flow-mobile li { background: var(--tint); border: 1px solid #c7d2fe; border-radius: 8px; padding: 9px 11px; }
+      .flow-mobile b { color: var(--accent-ink); }
+      .market th:first-child, .lower th:first-child { min-width: 112px; }
+      .market td, .market th, .lower th, .lower td { padding: 8px 9px; }
+    }
+    @media print {
+      body { background: #fff; font-size: 11px; }
+      .wrap { max-width: none; padding: 0; }
+      .jump, .skip, .weight-controls { display: none; }
+      .hero { background: white; color: black; border-color: #a5b4fc; }
+      .hero p, .kicker, .meta li { color: #334155; }
+      .analysis-card, figure, .phase .card, .source-list li { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#summary">跳到调研结论</a>
+  <main class="wrap">
+    <header class="hero">
+      <div class="kicker">XTOOLS / PRODUCT RESEARCH</div>
+      <h1><span>XTools</span> <span>最值得追加的</span> <span>10 项功能</span></h1>
+      <p>以原生 macOS 工具箱的 8 个现有模块为起点，按开发、工单和文档任务评估 15 个新功能候选。</p>
+      <ul class="meta" aria-label="调研范围">
+        <li>2026-12-11</li>
+        <li>代码基线 <code>14286b35f432</code></li>
+        <li>源码计算 0.1.40</li>
+        <li>只读调研 · 未改业务代码</li>
+      </ul>
+    </header>
+    <nav class="jump" aria-label="报告章节">
+      <a href="#ranking">排行榜</a>
+      <a href="#details">十项功能</a>
+      <a href="#market">竞品与系统</a>
+      <a href="#scoring">打分与权重</a>
+      <a href="#roadmap">推进顺序</a>
+      <a href="#evidence">实测与来源</a>
+    </nav>
+  <section id="summary" aria-labelledby="h-summary">
+    <h2 id="h-summary"><span class="no" aria-hidden="true">0</span>三句话结论</h2>
+    <div class="tldr">
+      <article class="card"><h3>工作区恢复排第一</h3><p>给窗口汇聚加上可命名的应用与布局模板，让每天重建同一桌面变成一次恢复。</p></article>
+      <article class="card"><h3>取字与归档先落地</h3><p>框选取字和截图交付预设可沿用截图结果卡与保存流程，估计合计 3–5 人日。</p></article>
+      <article class="card"><h3>手势把它们串起来</h3><p>给取字、重复截图和工作区绑定触控板手势或热键，使用中可直接调用。</p></article>
+    </div>
+  </section>
+  <section id="ranking" aria-labelledby="h-ranking">
+    <h2 id="h-ranking"><span class="no" aria-hidden="true">1</span>Top 10 排行榜</h2>
+    <p class="intro">优先级面向日常开发、工单与文档工作。分数用于比较立项顺序，来自明示的六项判断。选择功能名称可查看首版范围和验收目标。</p>
+    <div class="table-wrap">
+      <table class="rank-table" aria-label="XTools 追加功能前十名">
+        <thead><tr><th scope="col">顺位</th><th scope="col">追加功能</th><th scope="col">用户收益</th><th scope="col">总分 / 100</th><th scope="col">投入次序</th></tr></thead>
+        <tbody>
+          <tr>
+            <td class="serial">01</td>
+            <th scope="row"><a href="#workspace">项目工作区保存与恢复</a><span class="lane">窗口汇聚</span></th>
+            <td class="value-cell">保存一次常用应用与分屏比例，下次打开 XTools 即可恢复开发或会议桌面。</td>
+            <td class="score-cell"><span class="num">88.70</span><span class="bar" aria-hidden="true"><span style="width:88.70%"></span></span></td>
+            <td class="band-cell"><span class="tag tag-core">核心</span></td>
+          </tr>
+          <tr>
+            <td class="serial">02</td>
+            <th scope="row"><a href="#ocr">框选取字与截图 OCR</a><span class="lane">截图＋划词</span></th>
+            <td class="value-cell">从报错、扫描 PDF 或聊天截图取出实际文字，可校对后复制。</td>
+            <td class="score-cell"><span class="num">87.70</span><span class="bar" aria-hidden="true"><span style="width:87.70%"></span></span></td>
+            <td class="band-cell"><span class="tag tag-core">核心</span></td>
+          </tr>
+          <tr>
+            <td class="serial">03</td>
+            <th scope="row"><a href="#profiles">截图交付预设</a><span class="lane">截图＋Finder</span></th>
+            <td class="value-cell">截图时选「缺陷单」「文档」或「聊天」，一次确定输出、文件名和保存位置。</td>
+            <td class="score-cell"><span class="num">86.40</span><span class="bar" aria-hidden="true"><span style="width:86.40%"></span></span></td>
+            <td class="band-cell"><span class="tag tag-core">核心</span></td>
+          </tr>
+          <tr>
+            <td class="serial">04</td>
+            <th scope="row"><a href="#actions">手势与热键直达 XTools 动作</a><span class="lane">手势＋各工具</span></th>
+            <td class="value-cell">给框选取字、重复截图与恢复工作区分配可解释的手势或热键。</td>
+            <td class="score-cell"><span class="num">83.90</span><span class="bar" aria-hidden="true"><span style="width:83.90%"></span></span></td>
+            <td class="band-cell"><span class="tag tag-gain">增效</span></td>
+          </tr>
+          <tr>
+            <td class="serial">05</td>
+            <th scope="row"><a href="#privacy">截图分享前的隐私检查</a><span class="lane">截图</span></th>
+            <td class="value-cell">在发送前标出疑似邮箱、手机号，选中后用实心遮盖固化到成品。</td>
+            <td class="score-cell"><span class="num">82.40</span><span class="bar" aria-hidden="true"><span style="width:82.40%"></span></span></td>
+            <td class="band-cell"><span class="tag tag-gain">增效</span></td>
+          </tr>
+          <tr>
+            <td class="serial">06</td>
+            <th scope="row"><a href="#shortcut">当前应用快捷键速查</a><span class="lane">快捷键查询</span></th>
+            <td class="value-cell">从正在用的应用直接搜「格式化」或「移动行」，找到命令及实际键位。</td>
+            <td class="score-cell"><span class="num">81.60</span><span class="bar" aria-hidden="true"><span style="width:81.60%"></span></span></td>
+            <td class="band-cell"><span class="tag tag-gain">增效</span></td>
+          </tr>
+          <tr>
+            <td class="serial">07</td>
+            <th scope="row"><a href="#rename">带预览与撤销的 Finder 批量改名</a><span class="lane">Finder</span></th>
+            <td class="value-cell">把几张设计稿或附件一批命名成可排序的项目文件，先看完整结果。</td>
+            <td class="score-cell"><span class="num">76.90</span><span class="bar" aria-hidden="true"><span style="width:76.90%"></span></span></td>
+            <td class="band-cell"><span class="tag tag-later">择机</span></td>
+          </tr>
+          <tr>
+            <td class="serial">08</td>
+            <th scope="row"><a href="#shelf">截图与文件临时架</a><span class="lane">截图＋Finder</span></th>
+            <td class="value-cell">先收齐截图和附件，切到聊天或浏览器再拖出，无需每次来回切窗。</td>
+            <td class="score-cell"><span class="num">74.90</span><span class="bar" aria-hidden="true"><span style="width:74.90%"></span></span></td>
+            <td class="band-cell"><span class="tag tag-later">择机</span></td>
+          </tr>
+          <tr>
+            <td class="serial">09</td>
+            <th scope="row"><a href="#settings">配置导出与迁移预览</a><span class="lane">全局设置</span></th>
+            <td class="value-cell">换 Mac 或重装后可预览、恢复熟悉的手势和预设，导入前能看出冲突。</td>
+            <td class="score-cell"><span class="num">74.30</span><span class="bar" aria-hidden="true"><span style="width:74.30%"></span></span></td>
+            <td class="band-cell"><span class="tag tag-later">择机</span></td>
+          </tr>
+          <tr>
+            <td class="serial">10</td>
+            <th scope="row"><a href="#video">问题复现短录屏</a><span class="lane">截图</span></th>
+            <td class="value-cell">录一段短操作，停下后剪掉首尾、拖出 MP4，发给看工单的人。</td>
+            <td class="score-cell"><span class="num">69.20</span><span class="bar" aria-hidden="true"><span style="width:69.20%"></span></span></td>
+            <td class="band-cell"><span class="tag tag-probe">验证需求</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+  <section id="flow" aria-labelledby="h-flow">
+    <h2 id="h-flow"><span class="no" aria-hidden="true">2</span>从日常操作到可重用工作流</h2>
+    <figure class="paper diagram">
+      <svg class="flow" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 252" role="img" aria-labelledby="diagram-title diagram-desc">
+        <title id="diagram-title">XTools 已有入口、建议追加能力和日常结果</title>
+        <desc id="diagram-desc">从窗口汇聚、截图结果卡、手势热键开始，增加配置恢复、取字和命名规则，让每次开工、排错和交付都能复用上次的设置。</desc>
+        <defs>
+          <marker id="flow-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+            <path d="M 1 1 L 8 5 L 1 9" fill="none" stroke="#645cd8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          </marker>
+        </defs>
+        <rect id="flow-left" x="16" y="15" width="292" height="220" rx="14" fill="#f8fafc" stroke="#dbe3ee"/>
+        <rect id="flow-mid" x="354" y="15" width="292" height="220" rx="14" fill="#eef2ff" stroke="#a5b4fc"/>
+        <rect id="flow-right" x="692" y="15" width="292" height="220" rx="14" fill="#f8fafc" stroke="#dbe3ee"/>
+        <path d="M318 125 H344" fill="none" stroke="#645cd8" stroke-width="2" marker-end="url(#flow-arrow)"/>
+        <path d="M656 125 H682" fill="none" stroke="#645cd8" stroke-width="2" marker-end="url(#flow-arrow)"/>
+        <g font-size="20" font-weight="700" fill="#312e81">
+          <text x="39" y="57" data-box="flow-left">今日已有</text>
+          <text x="377" y="57" data-box="flow-mid">建议追加</text>
+          <text x="715" y="57" data-box="flow-right">实际结果</text>
+        </g>
+        <g font-size="16" fill="#334155">
+          <text x="39" y="111" data-box="flow-left">选应用，分组并平铺窗口</text>
+          <text x="39" y="156" data-box="flow-left">截屏后标注、复制或拖出</text>
+          <text x="39" y="201" data-box="flow-left">用手势切标签、发组合键</text>
+          <text x="377" y="111" data-box="flow-mid">保存应用、分区和比例</text>
+          <text x="377" y="156" data-box="flow-mid">本地取字和命名交付预设</text>
+          <text x="377" y="201" data-box="flow-mid">把常用动作绑定到手势</text>
+          <text x="715" y="111" data-box="flow-right">重开后找回项目桌面</text>
+          <text x="715" y="156" data-box="flow-right">报错文字和图片直接进工单</text>
+          <text x="715" y="201" data-box="flow-right">切应用后仍能一键执行</text>
+        </g>
+      </svg>
+      <ol class="flow-mobile">
+        <li><b>准备</b>　窗口分组 → 保存应用与布局 → 恢复项目桌面</li>
+        <li><b>交付</b>　截屏标注 → 本地取字或应用预设 → 粘贴或归档</li>
+        <li><b>触发</b>　已有手势设置 → 绑定内置动作 → 直接执行</li>
+      </ol>
+      <figcaption>把工作区、取字和截图交付接到现有操作入口。先在「开发」和「工单」两类任务对照实际耗时与结果。</figcaption>
+    </figure>
+  </section>
+  <section id="details" aria-labelledby="h-details">
+    <h2 id="h-details"><span class="no" aria-hidden="true">3</span>十项功能的首版范围与验收</h2>
+    <p class="intro">每项按单人开发和本地验收估算，包含一轮针对性的权限及异常验证。估算以对应前置功能就绪为条件。</p>
+    <article class="analysis-card" id="workspace" aria-labelledby="item-workspace">
+      <header>
+        <div class="card-heading">
+          <span class="serial">01</span>
+          <h3 id="item-workspace">项目工作区保存与恢复</h3>
+          <span class="score-label num">88.70</span>
+          <span class="tag">3–5 人日</span>
+        </div>
+        <p class="scenario">在外接屏安排 VS Code、浏览器和终端，存成「开发」。拔掉显示器后，也可以在笔记本屏上按原比例恢复。</p>
+      </header>
+      <div class="pair">
+        <div>
+          <h4>现有能力与外部证据</h4>
+          <p>窗口汇聚已有应用选择、分组、显示器与布局。组内按当前 PID 保存运行状态，分组实例也只保存在控制器内存。</p>
+          <span class="local"><code>README.md:10,18</code> · <code>WindowGather/WindowGatherGroups.swift:119–160,179–203</code> · <code>WindowGather/WindowGatherController.swift:24–40,203–225</code> · <code>WindowGather/WindowGatherSpaceManager.swift:34–51,138–174</code></span>
+          <p>Moom 和 Rectangle Pro 官方都支持保存布局，并涵盖外接显示器变化的场景，Bunch 侧重打开一组工作资源。Moom 文档同时明确跨 Space 布局的限制。V2EX 有用户在求多屏多 Space 恢复。<a class="ref" href="#source-moom" aria-label="Moom · Layout 自定义动作">[3]</a><a class="ref" href="#source-rectpro" aria-label="Rectangle Pro · 官方功能">[5]</a><a class="ref" href="#source-bunch" aria-label="Bunch · 官方用法">[7]</a><a class="ref" href="#source-space-request" aria-label="V2EX · 多显示器多工作区恢复讨论">[8]</a></p>
+        </div>
+        <div class="recommendation">
+          <h4>首版与验收</h4>
+          <p>保存命名模板，使用应用 bundle ID、分区和相对比例记录。恢复前列出已开应用、待启动应用和目标显示器，缺屏时允许落到当前屏。先验证普通窗口、手动触发和一个目标显示器。</p>
+          <p><span class="label">实现边界</span>　恢复时重新解析当前会话的 Space、进程与窗口。受窗口尺寸、全屏、同应用多窗口或系统版本限制时逐项提示。依赖的跨 Space 操作需要逐版实测。</p>
+          <p class="gate"><span class="label">验收目标</span>　开发、会议两套模板分别做五次重启后恢复，覆盖外接屏可用和已拔除、缺应用、同应用多窗口。每个窗口准确报告状态，只移动明确匹配的目标，并核对布局与预期的偏差。</p>
+        </div>
+      </div>
+      <p class="reason">恢复完整任务的收益最高，已有布局编辑器可复用。竞争差异在恢复流程与分组切换栏的组合，主要变量是 macOS 窗口行为。</p>
+    </article>
+    <article class="analysis-card" id="ocr" aria-labelledby="item-ocr">
+      <header>
+        <div class="card-heading">
+          <span class="serial">02</span>
+          <h3 id="item-ocr">框选取字与截图 OCR</h3>
+          <span class="score-label num">87.70</span>
+          <span class="tag">1–2 人日</span>
+        </div>
+        <p class="scenario">收到同事发的报错图片，用快捷键框住报错，检查中英文混排和命令参数，直接复制到工单。</p>
+      </header>
+      <div class="pair">
+        <div>
+          <h4>现有能力与外部证据</h4>
+          <p>现有划词通过可访问选区或带焦点校验的原生复制路径处理文本，结果卡主要交付图像。上一轮截图报告已经用 Vision 做过独立的脱敏像素验证。当前截图入口还没有可交互的 OCR 动作。</p>
+          <span class="local"><code>Selection/SelectionSettings.swift:3–19</code> · <code>Selection/SelectionCopyController.swift:391–441,465–483</code> · <code>Screenshots/CapturePresentation.swift:364–425</code> · <code>docs/advice/xtools-screenshot-upgrade-cleanshot-x-2026-12-10.html:373–387</code></span>
+          <p>CleanShot X 和 TextSniper 都可以框选取字。Apple Vision 提供可用语言列表和文字区域坐标。中文社区有从图片复制内容、采集后编辑与分享的用例。<a class="ref" href="#source-cleanshot" aria-label="CleanShot X · 完整功能">[9]</a><a class="ref" href="#source-textsniper" aria-label="TextSniper · 官方功能">[13]</a><a class="ref" href="#source-vision" aria-label="Apple Developer · Vision 取字">[14]</a><a class="ref" href="#source-kiri" aria-label="V2EX · Kiri 取字及录屏讨论">[15]</a></p>
+        </div>
+        <div class="recommendation">
+          <h4>首版与验收</h4>
+          <p>提供「框选取字」和结果卡「复制文字」两个入口。在本机处理可见图像，显示可编辑预览与保留换行选项，用户确认才写入剪贴板。结果卡取字以当前导出像素为准。</p>
+          <p><span class="label">实现边界</span>　技术字符串需保留标点、空格与换行。使用运行时语言能力。密集表格、模糊扫描件、混合缩放屏需单独验证。</p>
+          <p class="gate"><span class="label">验收目标</span>　用 30 张合成截图覆盖中英、命令、长段落和遮盖区。清晰行依次核对文字及标点，取消、失败、过期结果无夹带的剪贴板写入。</p>
+        </div>
+      </div>
+      <p class="reason">连上划词与截图两个高频入口，复用已有权限并保持按需运行。通用 OCR 对手成熟，优势落在取字之后的操作。</p>
+    </article>
+    <article class="analysis-card" id="profiles" aria-labelledby="item-profiles">
+      <header>
+        <div class="card-heading">
+          <span class="serial">03</span>
+          <h3 id="item-profiles">截图交付预设</h3>
+          <span class="score-label num">86.40</span>
+          <span class="tag">2–3 人日</span>
+        </div>
+        <p class="scenario">处理 BUG-219 时连截十张图，按预设输出无阴影 PNG、留好序号，结果卡可直接拖到工单。</p>
+      </header>
+      <div class="pair">
+        <div>
+          <h4>现有能力与外部证据</h4>
+          <p>当前有一套持久的截图选项和一个保存目录，名称从日期与 UUID 生成。已有结果卡、背景和拖放。12 月 10 日报告已提出交付预设，复核后继续保留。</p>
+          <span class="local"><code>Screenshots/ScreenshotTool.swift:53–76,101–122,279–291</code> · <code>Screenshots/CapturePresentation.swift:88–122,420–425</code> · <code>README.md:24–27</code> · <code>docs/advice/xtools-screenshot-upgrade-cleanshot-x-2026-12-10.html:185,332–344</code></span>
+          <p>Snagit 官方提供自定义采集预设。CleanShot X 的接口可指定截图方式与后续动作。XTools 可以把本地项目名、编号规则和现有 Finder 去向接起来。<a class="ref" href="#source-snagit" aria-label="TechSmith · Snagit 功能">[16]</a><a class="ref" href="#source-cleanshot-api" aria-label="CleanShot X · 截图与后续动作接口">[11]</a></p>
+        </div>
+        <div class="recommendation">
+          <h4>首版与验收</h4>
+          <p>在菜单栏及结果卡使用最多三条命名预设。首版支持格式、阴影、文件夹、是否复制、日期与递增号，现有设置可初始化成「默认」。操作开始即冻结预设和目标。</p>
+          <p><span class="label">实现边界</span>　目录不可用时保留结果卡，提供重新选目录或复制。去重仍使用安全写入。并发或连拍需核对实际文件与卡片身份。</p>
+          <p class="gate"><span class="label">验收目标</span>　同一测试工单连拍十张，预设输出路径、格式、序号逐一符合预览。用五轮任务核对少一次以上手工更名或转存。</p>
+        </div>
+      </div>
+      <p class="reason">直接减少交付步骤，沿用已有结果卡和保存模型。通过项目模板把重复取图、命名和归档接在一起。</p>
+    </article>
+    <article class="analysis-card" id="actions" aria-labelledby="item-actions">
+      <header>
+        <div class="card-heading">
+          <span class="serial">04</span>
+          <h3 id="item-actions">手势与热键直达 XTools 动作</h3>
+          <span class="score-label num">83.90</span>
+          <span class="tag">2–4 人日</span>
+        </div>
+        <p class="scenario">在浏览器前台做一个自定义手势，直接框选取字。在开发应用前台，用手势切到「开发」工作区。</p>
+      </header>
+      <div class="pair">
+        <div>
+          <h4>现有能力与外部证据</h4>
+          <p>现有手势动作通过组合键、标签切换或忽略来表达。截图热键和菜单栏入口各自注册或调用。可在分应用手势配置中建立内置动作。</p>
+          <span class="local"><code>Gestures/GestureBindings.swift:53–87,133–160,193–202</code> · <code>App/main.swift:107–122</code> · <code>App/ToolModel.swift:70–91</code> · <code>Screenshots/CaptureHotKey.swift:15–40</code></span>
+          <p>BetterTouchTool 的命名动作可被多个入口调用，Raycast 提供命令别名及热键。Apple App Shortcuts 是后续检验系统入口覆盖的路径。<a class="ref" href="#source-btt" aria-label="BetterTouchTool · 可复用命名触发器">[17]</a><a class="ref" href="#source-raycast-hotkeys" aria-label="Raycast · 别名与热键">[19]</a><a class="ref" href="#source-appshortcuts" aria-label="Apple Developer · App Shortcuts">[22]</a></p>
+        </div>
+        <div class="recommendation">
+          <h4>首版与验收</h4>
+          <p>在原手势编辑器和兼容热键设置中列出三项内置动作，入口共用调用与回执。保存前检查应用范围和已知冲突，测试窗口只预演。配置按动作标识保存。</p>
+          <p><span class="label">实现边界</span>　继续核对原前台焦点、安全输入、配置版本及快捷键冲突。工作区或 OCR 入口随对应功能就绪后出现。</p>
+          <p class="gate"><span class="label">验收目标</span>　每个动作在两个应用场景各试十次，命令只执行一次。手势预览、失焦与安全输入时动作执行为零。既有分应用键位通过回归。</p>
+        </div>
+      </div>
+      <p class="reason">把已有手势的高频触发优势带给新能力。热键生命周期、焦点和默认手势冲突需要维护。</p>
+    </article>
+    <article class="analysis-card" id="privacy" aria-labelledby="item-privacy">
+      <header>
+        <div class="card-heading">
+          <span class="serial">05</span>
+          <h3 id="item-privacy">截图分享前的隐私检查</h3>
+          <span class="score-label num">82.40</span>
+          <span class="tag">3–5 人日</span>
+        </div>
+        <p class="scenario">把带账号栏的页面截图拖进群聊前，先确认建议框，将电话号码与邮箱遮盖后再交付。</p>
+      </header>
+      <div class="pair">
+        <div>
+          <h4>现有能力与外部证据</h4>
+          <p>编辑器支持实心遮盖，提交后在图像底层固化。拖放已提供独立像素快照。当前遮盖区域由用户手动指定。</p>
+          <span class="local"><code>Screenshots/CaptureMarkup.swift:205–238</code> · <code>Screenshots/CaptureResult.swift:64–79</code> · <code>Screenshots/AreaCaptureEditor.swift:662–676</code> · <code>README.md:24–26</code></span>
+          <p>Shottr 支持手动抹除或像素化。Shotcrisp 已展示自动检测的产品形式。Apple Vision 和 NSDataDetector 提供局部文字检测的实现参考。<a class="ref" href="#source-shottr" aria-label="Shottr · 官方功能">[23]</a><a class="ref" href="#source-shotcrisp" aria-label="Shotcrisp · 截图隐私检查">[24]</a><a class="ref" href="#source-vision" aria-label="Apple Developer · Vision 取字">[14]</a><a class="ref" href="#source-detector" aria-label="Apple Developer · NSDataDetector">[25]</a></p>
+        </div>
+        <div class="recommendation">
+          <h4>首版与验收</h4>
+          <p>在结果卡或分享预设中手动启动检查。只为可见邮箱、手机号生成候选区域，支持增删、拖边和预览。应用后统一使用已遮盖版本进行复制、保存、拖放和继续 OCR。</p>
+          <p><span class="label">实现边界</span>　候选提示需要目视复核，尤其是用户名、二维码或扫描质量低时。已在磁盘保存的原图仍按原文件标明，脱敏成品使用独立文件。</p>
+          <p class="gate"><span class="label">验收目标</span>　至少 20 张合成测试图覆盖误报、漏报、中文及标注重叠。逐个读取导出像素、剪贴板图和拖放文件，检查确认遮盖区域的一致性。</p>
+        </div>
+      </div>
+      <p class="reason">工单和聊天交付可以复用 OCR 的文字坐标，减少漏遮盖的机会。需要核对复制、保存和拖放都使用同一成品。</p>
+    </article>
+    <article class="analysis-card" id="shortcut" aria-labelledby="item-shortcut">
+      <header>
+        <div class="card-heading">
+          <span class="serial">06</span>
+          <h3 id="item-shortcut">当前应用快捷键速查</h3>
+          <span class="score-label num">81.60</span>
+          <span class="tag">2–3 人日</span>
+        </div>
+        <p class="scenario">在编辑器里忘记「格式化」组合键，唤出面板按动作搜索，直接查看来源，必要时跳到现有冲突查询。</p>
+      </header>
+      <div class="pair">
+        <div>
+          <h4>现有能力与外部证据</h4>
+          <p>现有索引读取系统、离线和运行中菜单。主查询先按组合键匹配，再用文字筛选应用或动作。位置、来源和 Carbon 短时探测均已有。</p>
+          <span class="local"><code>Shortcuts/ShortcutInspectorView.swift:326–369,381–405,478–497</code> · <code>Shortcuts/HotKeyAvailability.swift:7–28,59–63</code> · <code>README.md:29–43</code></span>
+          <p>KeyClu 提供了按应用查看快捷键的交互先例。JetBrains 的支持案例说明第三方全局热键会截获常用 IDE 键。Apple 明确同一组合可以随前台应用执行不同动作。<a class="ref" href="#source-keyclu" aria-label="KeyClu · 应用快捷键速查">[26]</a><a class="ref" href="#source-jetbrains" aria-label="JetBrains · macOS 全局热键被截获排查">[28]</a><a class="ref" href="#source-apple-conflict" aria-label="Apple · 更改冲突的快捷键">[29]</a></p>
+        </div>
+        <div class="recommendation">
+          <h4>首版与验收</h4>
+          <p>打开速查前记住前台应用，用最近可用索引展示按动作搜索的键位、来源和覆盖状态。选中序列可预填现有冲突查询，刷新只针对当前应用。</p>
+          <p><span class="label">实现边界</span>　系统全局注册状态与资源归属分开呈现。Carbon 探测只能确认注册槽位，第三方事件监听和私有注册保留可见的未知状态。</p>
+          <p class="gate"><span class="label">验收目标</span>　对 Safari、VS Code、一个系统应用各核对十条菜单命令。同键不同应用显示各自用途。缺权限降级、旧缓存与切换前台行为可重现。</p>
+        </div>
+      </div>
+      <p class="reason">反向查询把已有索引变成工作中随手查阅的入口。独立工具已有同类交互，来源证据是区别。</p>
+    </article>
+    <article class="analysis-card" id="rename" aria-labelledby="item-rename">
+      <header>
+        <div class="card-heading">
+          <span class="serial">07</span>
+          <h3 id="item-rename">带预览与撤销的 Finder 批量改名</h3>
+          <span class="score-label num">76.90</span>
+          <span class="tag">3–5 人日</span>
+        </div>
+        <p class="scenario">在 Finder 选择六张附件，应用「日期–项目–序号」预设，确认清单后执行。发现不合适可撤销本批。</p>
+      </header>
+      <div class="pair">
+        <div>
+          <h4>现有能力与外部证据</h4>
+          <p>Finder 右键包含模板、路径与移动操作，有逐项失败反馈和待重试列表。现有枚举未提供改名任务。</p>
+          <span class="local"><code>Finder/Shared/FinderCommand.swift:21–23</code> · <code>Finder/Host/FinderIntegration.swift:46–75</code> · <code>Finder/Shared/FinderTransfer.swift:28–49</code></span>
+          <p>Finder 系统已支持替换、附加与名称格式。Name Mangler 提供预览、多步骤、预设和撤销。新增价值主要来自少量项目模板和 XTools 同一入口。<a class="ref" href="#source-apple-rename" aria-label="Apple · Finder 批量改名">[30]</a><a class="ref" href="#source-namemangler" aria-label="Name Mangler · 官方用法">[31]</a></p>
+        </div>
+        <div class="recommendation">
+          <h4>首版与验收</h4>
+          <p>先支持同目录普通文件、按日期与序号命名、保留扩展名和规则预设。提交前给出原名、目标名称和重名状态，执行后保存本批撤销记录。</p>
+          <p><span class="label">实现边界</span>　大小写和 Unicode 归一化由实际文件系统校验。应对部分成功、源文件被替换、旧目标名已占用。只恢复仍匹配身份且目标空闲的项目。</p>
+          <p class="gate"><span class="label">验收目标</span>　用一批 30 个文件覆盖名称碰撞、大小写、中文、权限变更及中途失败。每项均有结果，可撤销本批未受外部改动的已完成项。</p>
+        </div>
+      </div>
+      <p class="reason">复用 Finder 入口和回执，适合批量交付。系统基础改名覆盖广，模板复用需要真实频次支撑。</p>
+    </article>
+    <article class="analysis-card" id="shelf" aria-labelledby="item-shelf">
+      <header>
+        <div class="card-heading">
+          <span class="serial">08</span>
+          <h3 id="item-shelf">截图与文件临时架</h3>
+          <span class="score-label num">74.90</span>
+          <span class="tag">3–5 人日</span>
+        </div>
+        <p class="scenario">从截图结果卡加入两张成品，从 Finder 加入一个日志文件，切到工单页后按需逐个或合并拖出。</p>
+      </header>
+      <div class="pair">
+        <div>
+          <h4>现有能力与外部证据</h4>
+          <p>截图有本次拖放快照，成功交给接收端后暂留一小时。会话内可钉三张图作参考。Finder 入口可处理当前选中文件，还没有跨入口的多项暂存。</p>
+          <span class="local"><code>Screenshots/CaptureResult.swift:56–107</code> · <code>Screenshots/CapturePresentation.swift:196–250,487–512</code> · <code>Finder/Shared/FinderCommand.swift:21–23</code> · <code>README.md:25–26</code></span>
+          <p>Dropover 已提供暂存与多项拖出，5.4.0 已经把截图加入暂存架。其 FAQ 也区分了 Finder 源文件引用和实际复制。<a class="ref" href="#source-dropover" aria-label="Dropover · 官方功能">[33]</a><a class="ref" href="#source-dropover-release" aria-label="Dropover · 5.4.0 发行记录">[34]</a><a class="ref" href="#source-dropover-faq" aria-label="Dropover · 文件的本地引用">[35]</a></p>
+        </div>
+        <div class="recommendation">
+          <h4>首版与验收</h4>
+          <p>提供一个会话临时架，只从截图结果卡和 Finder 接收用户明确加入的图片或文件。可多选拖出、逐项删除及清空。源文件以引用和身份校验处理。</p>
+          <p><span class="label">实现边界</span>　每个接收端按自己的格式消费拖放。已交付的快照要按现有延迟读取规则保留，来源移动或删除时用项级提示说明。</p>
+          <p class="gate"><span class="label">验收目标</span>　在 Finder、Chrome 本地上传夹具和一个真实常用聊天应用分别核对多文件拖出、取消、源文件移走和关闭后清理。</p>
+        </div>
+      </div>
+      <p class="reason">跨模块组合适合收集工单材料，但 Dropover 的专用方案成熟。价值取决于多附件任务是否反复发生。</p>
+    </article>
+    <article class="analysis-card" id="settings" aria-labelledby="item-settings">
+      <header>
+        <div class="card-heading">
+          <span class="serial">09</span>
+          <h3 id="item-settings">配置导出与迁移预览</h3>
+          <span class="score-label num">74.30</span>
+          <span class="tag">2–4 人日</span>
+        </div>
+        <p class="scenario">在新 Mac 导入手势与截图设置，看到原目录、屏幕及组合键的匹配情况，重选当前可用资源。</p>
+      </header>
+      <div class="pair">
+        <div>
+          <h4>现有能力与外部证据</h4>
+          <p>安装回退脚本备份的是签名应用包。手势、菜单栏、截图与 Finder 菜单已有各自的配置存储。用户还没有一份可按模块检查的迁移文件。</p>
+          <span class="local"><code>Scripts/backup-update.sh:5–22</code> · <code>Gestures/GestureBindings.swift:193–202</code> · <code>App/MenuBarPreferences.swift:55–80</code> · <code>Screenshots/ScreenshotTool.swift:108–122</code> · <code>Finder/Shared/FinderMenuPreferences.swift:4–23</code></span>
+          <p>Raycast 支持整包或单项导入导出，BetterTouchTool 有 JSON 预设及备份。这为配置更复杂后的可携带性提供旁证。<a class="ref" href="#source-raycast-config" aria-label="Raycast · 导入导出">[20]</a><a class="ref" href="#source-btt-json" aria-label="BetterTouchTool · JSON 预设">[18]</a></p>
+        </div>
+        <div class="recommendation">
+          <h4>首版与验收</h4>
+          <p>使用有版本号的本地文件，仅导出明确列出的手势、热键、截图及 Finder 选项。导入先比较、可按模块选择并生成恢复点。同设备与新设备可重新绑定目录及显示器。</p>
+          <p><span class="label">实现边界</span>　系统授权在目标 Mac 重新核对。文件仅包含配置白名单。对旧格式、非法动作 ID 和冲突的键位单列结果。</p>
+          <p class="gate"><span class="label">验收目标</span>　当前配置经导出和导入后逻辑一致。使用旧格式、损坏文件和冲突键位夹具，确认受影响项目有解释，取消和失败前后的设置可比对。</p>
+        </div>
+      </div>
+      <p class="reason">低频但可避免重复配置。优先程度随 #1、#3 与 #4 的个性化成本上升。</p>
+    </article>
+    <article class="analysis-card" id="video" aria-labelledby="item-video">
+      <header>
+        <div class="card-heading">
+          <span class="serial">10</span>
+          <h3 id="item-video">问题复现短录屏</h3>
+          <span class="score-label num">69.20</span>
+          <span class="tag">5–8 人日</span>
+        </div>
+        <p class="scenario">页面在一次拖动后闪动，框出相关区域录十几秒，删掉多余开头和结尾，再拖到故障说明。</p>
+      </header>
+      <div class="pair">
+        <div>
+          <h4>现有能力与外部证据</h4>
+          <p>截图已有选区、屏幕授权和结果卡，区域抓取使用 ScreenCaptureKit 的静态抓帧接口。当前长截图依次采集静态图块。</p>
+          <span class="local"><code>Screenshots/CaptureMarkup.swift:530–545</code> · <code>Screenshots/ScreenshotTool.swift:230–255,364–374</code> · <code>README.md:12,27,47</code></span>
+          <p>Apple 已提供系统录屏。CleanShot X 有 MP4、GIF 和编辑。Apple ScreenCaptureKit 样例给出了实时采集路线。中文社区反馈出现剪掉录错部分的用例。<a class="ref" href="#source-apple-record" aria-label="Apple · Mac 录屏">[36]</a><a class="ref" href="#source-cleanshot-record" aria-label="CleanShot X · 录屏">[12]</a><a class="ref" href="#source-sck" aria-label="Apple Developer · ScreenCaptureKit 录屏样例">[37]</a><a class="ref" href="#source-kiri" aria-label="V2EX · Kiri 取字及录屏讨论">[15]</a></p>
+        </div>
+        <div class="recommendation">
+          <h4>首版与验收</h4>
+          <p>先做区域、无音频、时长上限 60 秒、首尾裁剪、复制文件或拖出 MP4。录制中始终显示停止控件与状态。</p>
+          <p><span class="label">实现边界</span>　按支持的最低 macOS 验证录制实现。休眠、撤权、存盘失败和其他应用抢占期间应结束或清理会话。每次录制资源和磁盘使用有上限。</p>
+          <p class="gate"><span class="label">验收目标</span>　先用系统录制与手动裁剪做五次真实工单对照。只有反复遇到且复现交付明显更短，再做 10/30/60 秒录制与取消、休眠、权限中断实测。</p>
+        </div>
+      </div>
+      <p class="reason">对动态缺陷有收益，系统覆盖和媒体维护成本把它排到最后。</p>
+    </article>
+  </section>
+  <section id="market" aria-labelledby="h-market">
+    <h2 id="h-market"><span class="no" aria-hidden="true">4</span>系统和竞品已经做到哪里</h2>
+    <p class="intro">基线覆盖头部专用工具、系统原生功能、官方技术文档和社区讨论。公开更新记录可判断近期兼容维护，功能覆盖来自官方说明。社区讨论只作为场景信号。</p>
+    <div class="table-wrap" role="region" tabindex="0" aria-label="竞品和系统对照">
+      <table class="market">
+        <thead><tr><th scope="col">方向</th><th scope="col">已核对证据</th><th scope="col">对 XTools 排序的影响</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">系统能力</th><td>macOS 已提供平铺、Finder 改名、Spotlight 剪贴板历史与区域录屏。<a class="ref" href="#source-apple-tile" aria-label="Apple · 平铺窗口">[2]</a><a class="ref" href="#source-apple-rename" aria-label="Apple · Finder 批量改名">[30]</a><a class="ref" href="#source-apple-spotlight" aria-label="Apple · Spotlight 搜索">[38]</a><a class="ref" href="#source-apple-record" aria-label="Apple · Mac 录屏">[36]</a></td><td>项目级恢复、命名模板和交付流程需要独立贡献。</td></tr>
+          <tr><th scope="row">窗口与场景</th><td>Moom 4.6.1 于 12 月 10 日记录兼容更新。Rectangle Pro 支持一键布局与外接屏变化，开源 Rectangle 的 latest 指向 v2.0.5。<a class="ref" href="#source-moom-release" aria-label="Moom · 发行记录">[4]</a><a class="ref" href="#source-moom" aria-label="Moom · Layout 自定义动作">[3]</a><a class="ref" href="#source-rectpro" aria-label="Rectangle Pro · 官方功能">[5]</a><a class="ref" href="#source-rectangle-release" aria-label="Rectangle · GitHub 发行记录">[6]</a></td><td>替代方案成熟。XTools 的机会来自命名工作区加浮动分组栏，稳定性受系统窗口与 Space 行为约束。</td></tr>
+          <tr><th scope="row">截图与取字</th><td>CleanShot X 5.0.5 于 12 月 10 日更新，前版已修过 macOS 27 OCR。TextSniper 官方覆盖取字，Snagit 覆盖预设。<a class="ref" href="#source-cleanshot-release" aria-label="CleanShot X · 发行记录">[10]</a><a class="ref" href="#source-textsniper" aria-label="TextSniper · 官方功能">[13]</a><a class="ref" href="#source-snagit" aria-label="TechSmith · Snagit 功能">[16]</a></td><td>可直接复用自带结果卡接住文本与项目归档，跨 macOS 版本的取字和窗口兼容仍需验证。</td></tr>
+          <tr><th scope="row">快捷操作</th><td>BTT 有可复用动作和预设。Raycast macOS v2.16 发布于 12 月 10 日，公开文档有热键及迁移。KeyClu 的 latest 指向 v0.33。<a class="ref" href="#source-btt" aria-label="BetterTouchTool · 可复用命名触发器">[17]</a><a class="ref" href="#source-raycast-release" aria-label="Raycast · macOS 发行记录">[21]</a><a class="ref" href="#source-raycast-config" aria-label="Raycast · 导入导出">[20]</a><a class="ref" href="#source-keyclu-release" aria-label="KeyClu · GitHub 发行记录">[27]</a></td><td>学习动作命名、来源解释与迁移预览，投入集中在 XTools 已有入口。</td></tr>
+          <tr><th scope="row">文件交付</th><td>Name Mangler 3.9.3 公开发布，包含专业批改名与撤销。Dropover 5.4.0 已把截图接入文件架。<a class="ref" href="#source-namemangler" aria-label="Name Mangler · 官方用法">[31]</a><a class="ref" href="#source-namemangler-release" aria-label="Name Mangler · 发行记录">[32]</a><a class="ref" href="#source-dropover-release" aria-label="Dropover · 5.4.0 发行记录">[34]</a></td><td>用项目场景验证用户能否少转存、少切窗，纯粹复制专用工具交互的边际收益有限。</td></tr>
+          <tr><th scope="row">剪贴板</th><td>Maccy latest 为 2.8.0，源码仓库标 MIT，页面快照约 22.7k Stars。公开讨论涉及本地存储。<a class="ref" href="#source-maccy-release" aria-label="Maccy · GitHub 发行记录">[41]</a><a class="ref" href="#source-maccy" aria-label="Maccy · GitHub 源码与许可">[40]</a><a class="ref" href="#source-maccy-issue" aria-label="Maccy · 本地历史隐私讨论">[42]</a></td><td>Star 是关注度。取字后按需复制与用户显式暂存更符合本轮需求假设。</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+  <section id="scoring" aria-labelledby="h-scoring">
+    <h2 id="h-scoring"><span class="no" aria-hidden="true">5</span>打分与敏感性</h2>
+    <article class="paper">
+      <p>单项按 1–5 分评估，允许半分。总分为 <code>Σ（单项分 ÷ 5 × 该项权重）</code>，四舍五入到两位。使用频率依据所选任务情境估计，开发与维护按源码和公开接口判断。</p>
+      <dl class="dimension-list">
+        <div><dt>使用频率 · 18%</dt><dd>1 偶发 / 3 周期性 / 5 可多次用于日常任务。</dd></div>
+        <div><dt>任务收益 · 25%</dt><dd>1 改善便利 / 3 省一次实质操作 / 5 恢复完整工作状态或避免高代价返工。</dd></div>
+        <div><dt>产品契合 · 22%</dt><dd>1 需开辟新产品线 / 3 关联一个工具 / 5 直接补齐已有入口和工作流。</dd></div>
+        <div><dt>差异空间 · 15%</dt><dd>1 系统或成熟工具已覆盖 / 3 能少切一次工具 / 5 可形成独特且可检验的工作流。</dd></div>
+        <div><dt>首版可行性 · 10%</dt><dd>1 需重建多条链路 / 3 中等开发与适配 / 5 复用已有 UI、权限和 API。</dd></div>
+        <div><dt>长期维护 · 10%</dt><dd>1 高兼容或常驻负担 / 3 需要专项回归 / 5 本地按需、依赖和状态有限。</dd></div>
+      </dl>
+      <p>默认重视完整任务收益和产品契合度。把可行性与维护权重合计从 20% 提到 35%，OCR 升到首位，交付预设升到第二，工作区恢复仍在前三。</p>
+    </article>
+    <article class="paper sensitivity">
+      <h3>调整权重后，前四位怎么变</h3>
+      <div class="weight-controls" hidden="hidden">
+        <fieldset class="weights">
+          <legend>比较侧重点</legend>
+          <label><input type="radio" name="weights" value="default" checked="checked">日常收益</label>
+          <label><input type="radio" name="weights" value="small">近期交付</label>
+          <label><input type="radio" name="weights" value="distinct">差异化</label>
+        </fieldset>
+      </div>
+      <div aria-live="polite">
+        <span class="weight-values" id="weight-values">频率 18% · 收益 25% · 契合 22% · 差异 15% · 可行 10% · 维护 10%</span>
+        <ol class="sensitivity-order" id="scenario-order"><li><span>工作区恢复</span><strong class="num">88.70</strong></li><li><span>框选取字</span><strong class="num">87.70</strong></li><li><span>交付预设</span><strong class="num">86.40</strong></li><li><span>手势与热键直达</span><strong class="num">83.90</strong></li></ol>
+        <p id="scenario-note">工作区恢复领先 OCR 1.00 分。第 10 名短录屏领先通用剪贴板历史 2.10 分。</p>
+      </div>
+    </article>
+    <details class="method">
+      <summary>展开 15 个候选的六项原始分</summary>
+      <div class="table-wrap" role="region" tabindex="0" aria-label="六项评分明细">
+        <table>
+          <thead><tr><th scope="col">顺位</th><th scope="col">候选</th><th scope="col">频率</th><th scope="col">收益</th><th scope="col">契合</th><th scope="col">差异</th><th scope="col">可行</th><th scope="col">维护</th><th scope="col">总分</th></tr></thead>
+          <tbody>
+            <tr><td class="serial">01</td><th scope="row">项目工作区保存与恢复</th><td>4.5</td><td>5.0</td><td>5.0</td><td>4.5</td><td>3.0</td><td>3.0</td><td class="num">88.70</td></tr>
+            <tr><td class="serial">02</td><th scope="row">框选取字与截图 OCR</th><td>4.5</td><td>4.5</td><td>5.0</td><td>3.0</td><td>4.5</td><td>4.5</td><td class="num">87.70</td></tr>
+            <tr><td class="serial">03</td><th scope="row">截图交付预设</th><td>4.0</td><td>4.5</td><td>5.0</td><td>3.5</td><td>4.0</td><td>4.5</td><td class="num">86.40</td></tr>
+            <tr><td class="serial">04</td><th scope="row">手势与热键直达 XTools 动作</th><td>4.0</td><td>4.5</td><td>5.0</td><td>4.0</td><td>3.0</td><td>3.5</td><td class="num">83.90</td></tr>
+            <tr><td class="serial">05</td><th scope="row">截图分享前的隐私检查</th><td>4.0</td><td>4.5</td><td>5.0</td><td>3.5</td><td>3.0</td><td>3.5</td><td class="num">82.40</td></tr>
+            <tr><td class="serial">06</td><th scope="row">当前应用快捷键速查</th><td>3.5</td><td>4.0</td><td>5.0</td><td>4.0</td><td>4.0</td><td>3.5</td><td class="num">81.60</td></tr>
+            <tr><td class="serial">07</td><th scope="row">带预览与撤销的 Finder 批量改名</th><td>3.5</td><td>4.0</td><td>4.5</td><td>3.5</td><td>3.5</td><td>3.5</td><td class="num">76.90</td></tr>
+            <tr><td class="serial">08</td><th scope="row">截图与文件临时架</th><td>3.5</td><td>4.0</td><td>4.5</td><td>3.5</td><td>3.0</td><td>3.0</td><td class="num">74.90</td></tr>
+            <tr><td class="serial">09</td><th scope="row">配置导出与迁移预览</th><td>2.5</td><td>4.5</td><td>4.5</td><td>3.0</td><td>3.5</td><td>3.5</td><td class="num">74.30</td></tr>
+            <tr><td class="serial">10</td><th scope="row">问题复现短录屏</th><td>3.5</td><td>4.0</td><td>4.0</td><td>3.0</td><td>2.5</td><td>2.5</td><td class="num">69.20</td></tr>
+            <tr><td class="serial">11</td><th scope="row">通用剪贴板历史</th><td>4.5</td><td>3.5</td><td>3.5</td><td>2.0</td><td>3.5</td><td>2.5</td><td class="num">67.10</td></tr>
+            <tr><td class="serial">12</td><th scope="row">全自动滚动长截图</th><td>3.0</td><td>3.5</td><td>4.5</td><td>2.0</td><td>2.5</td><td>2.5</td><td class="num">64.10</td></tr>
+            <tr><td class="serial">13</td><th scope="row">通用宏录制与脚本编排</th><td>3.0</td><td>4.0</td><td>3.0</td><td>2.0</td><td>1.5</td><td>1.5</td><td class="num">56.00</td></tr>
+            <tr><td class="serial">14</td><th scope="row">通用应用与文件启动器</th><td>4.5</td><td>3.0</td><td>2.0</td><td>1.5</td><td>1.5</td><td>2.0</td><td class="num">51.50</td></tr>
+            <tr><td class="serial">15</td><th scope="row">跨机型风扇曲线与后台调速</th><td>2.0</td><td>3.0</td><td>3.0</td><td>3.0</td><td>1.5</td><td>1.5</td><td class="num">50.40</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </details>
+    <h3 class="subhead">排名第 11–15 的候选</h3>
+    <div class="table-wrap" role="region" tabindex="0" aria-label="其他候选">
+      <table class="lower">
+        <thead><tr><th scope="col">候选</th><th scope="col">分数</th><th scope="col">排序依据</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">通用剪贴板历史</th><td class="num">67.10</td><td>Spotlight 及 Maccy 已覆盖历史。XTools 的文件和截图场景可先走显式暂存，存储新的系统级内容需要额外的隐私设计。<a class="ref" href="#source-apple-clipboard" aria-label="Apple · Spotlight 剪贴板历史">[39]</a><a class="ref" href="#source-maccy" aria-label="Maccy · GitHub 源码与许可">[40]</a><a class="ref" href="#source-maccy-issue" aria-label="Maccy · 本地历史隐私讨论">[42]</a></td></tr>
+          <tr><th scope="row">全自动滚动长截图</th><td class="num">64.10</td><td>当前手动续接已能交付。固定栏、动态加载和重复纹理增加兼容性成本。优先记录真实页面在哪里漏行。<a class="ref" href="#source-shottr-scroll" aria-label="Shottr · 滚动截图知识库">[43]</a></td></tr>
+          <tr><th scope="row">通用宏录制与脚本编排</th><td class="num">56.00</td><td>BTT 的触发器与条件已经成熟。XTools 的早期收益主要来自三项明确的原生动作。<a class="ref" href="#source-btt" aria-label="BetterTouchTool · 可复用命名触发器">[17]</a><a class="ref" href="#source-btt-json" aria-label="BetterTouchTool · JSON 预设">[18]</a></td></tr>
+          <tr><th scope="row">通用应用与文件启动器</th><td class="num">51.50</td><td>Spotlight 与 Raycast 已提供跨资源搜索、快速动作与快捷键。XTools 现阶段优势更集中在当前桌面和所选对象。<a class="ref" href="#source-apple-spotlight" aria-label="Apple · Spotlight 搜索">[38]</a><a class="ref" href="#source-raycast-hotkeys" aria-label="Raycast · 别名与热键">[19]</a></td></tr>
+          <tr><th scope="row">跨机型风扇曲线与后台调速</th><td class="num">50.40</td><td>现有风扇写入依赖机型、固件和管理员授权，仓库真机样本已有模式差异。扩大机型前需要能重复的温度、噪声与性能收益。<a class="ref" href="#fan-evidence">[源码]</a></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+  <section id="roadmap" aria-labelledby="h-roadmap">
+    <h2 id="h-roadmap"><span class="no" aria-hidden="true">6</span>建议的推进顺序</h2>
+    <div class="phase">
+      <article class="card"><span class="eyebrow">Phase 0 · 验证</span><h3>固定首版的两个真任务</h3><p>选一个常用开发桌面和一条截图工单流程，各做五轮原流程对照。优先核对窗口最小尺寸及屏幕拔插后的分组结果。</p></article>
+      <article class="card"><span class="eyebrow">Phase 1 · 交付</span><h3>先交付 OCR 与预设</h3><p>先做框选取字与结果卡入口，再接命名交付预设。窗口汇聚完成兼容验证后，加入命名工作区持久化。</p><span class="estimate">OCR ＋ 交付预设预计 3–5 人日</span></article>
+      <article class="card"><span class="eyebrow">Phase 2 · 复用</span><h3>让高频操作随手可达</h3><p>接手势与热键，复用 OCR 做隐私检查，再评估前台键位速查。Finder 模板、临时架、配置迁移和短录屏按使用记录投入。</p></article>
+    </div>
+    <div class="keep">
+      <article class="card"><h3>沿用结果身份与精确出图</h3><p>截图结果有自己的 ID 和像素快照，遮盖在提交时固化。预设与取字可以沿用这条边界。</p><span class="local"><code>Screenshots/CaptureResult.swift:3–34,64–79</code> · <code>Screenshots/CaptureMarkup.swift:205–238</code></span></article>
+      <article class="card"><h3>沿用分应用触发与可解释查询</h3><p>手势按前台应用匹配，快捷键记录带来源。新入口复用这些判断，让误触与冲突有路径可核对。</p><span class="local"><code>Gestures/GestureBindings.swift:53–87,234–246</code> · <code>Shortcuts/ShortcutInspectorView.swift:326–369</code> · <code>Shortcuts/HotKeyAvailability.swift:7–28</code></span></article>
+    </div>
+    <h3 class="subhead">待定的三个取舍</h3>
+    <div class="decisions">
+      <article class="card"><h3>以什么作为第一版主卖点？</h3><p>推荐以本地框选取字与截图交付作为近期发布主题，工作区恢复作为下一阶段重点。</p></article>
+      <article class="card"><h3>工作区恢复覆盖到哪里？</h3><p>推荐先支持命名模板、手动恢复、一块目标屏和普通窗口，跨 Space 覆盖依据实测逐步扩大。</p></article>
+      <article class="card"><h3>哪条证据能让短录屏提前？</h3><p>推荐先记录 5 次工单复现。若录制、裁剪和转存反复中断交付，再把短录屏提到文件工具之前。</p></article>
+    </div>
+  </section>
+  <section id="evidence" aria-labelledby="h-evidence">
+    <h2 id="h-evidence"><span class="no" aria-hidden="true">7</span>证据、验证范围与来源</h2>
+    <div class="proof">
+      <article class="card">
+        <h3>已核实的 XTools 基线</h3>
+        <p>以本地 <code>main</code> 的 <code>14286b35f432</code> 为评分基线，脚本计算 0.1.40。读取时远端 main 为 <code>0b949056</code>，GitHub 最新源码发布为 0.1.26，调研时读取的本机安装包版本为 0.1.25。当前源码有平铺、应用换区和各组浮动栏。新增项按提交基线核对。<a class="ref" href="#source-xtools" aria-label="XTools · GitHub 源码发布">[1]</a></p>
+        <span class="local"><code>README.md:3–29,45–55,72–83</code> · <code>App/ToolModel.swift:7–36,40–50</code> · <code>Scripts/version.sh:5–11</code> · <code>WindowGather/WindowGatherGroups.swift:119–160</code></span>
+      </article>
+      <article class="card">
+        <h3>本机复核了 Vision 取字</h3>
+        <p>macOS 27.0.1。独立 Swift 探针用 <code>VNRecognizeTextRequest</code> 识别 1100 × 420 合成图，确认 <code>zh-Hans</code> 与 <code>en-US</code> 可用。原图逐字识别 4/4 行，包括 <code>git status --short</code>。实心覆盖测试编号后返回其余 3 行。<a class="ref" href="#source-vision" aria-label="Apple Developer · Vision 取字">[14]</a></p>
+        <p>该结果只覆盖清晰合成输入和系统接口。应用内的框选、焦点、剪贴板和不同系统版本仍需确认。</p>
+      </article>
+      <article class="card" id="fan-evidence">
+        <h3>已有工程取舍的本地证据</h3>
+        <p>风扇模式与写入支持按设备探测。现有 M5 Max 样本记录了温度、转速和编译时间，扩机型前仍需重复对照。原生权限、拖放状态与 Finder 部分传输也各有现成检查入口。</p>
+        <span class="local"><code>Fans/README.md:3–22</code> · <code>Fans/Tests/evidence/2026-12-08-summary.json:45–51,147–153,335–341</code> · <code>test.sh:11–24</code></span>
+      </article>
+      <article class="card">
+        <h3>判断与未决项</h3>
+        <p>开发、工单、文档是排序假设。竞品依据公开资料核对，社区讨论只说明这些场景存在。实际使用频次、留存和工期仍需验证。</p>
+        <p>需再用实际任务验证跨 Space 与外接屏降级、低分辨率双语 OCR，以及 Finder 和聊天接收端交付。</p>
+      </article>
+    </div>
+    <h3 class="subhead">可复核的网页出处</h3>
+    <p class="intro">检索日为 2026-12-11。地址保留为纯文本，方便离线阅读与复制。</p>
+    <ol class="source-list">
+      <li id="source-xtools"><b>[1] XTools · GitHub 源码发布</b><p>公开发布版本、日期与提交。</p><code>https://github.com/fengyueyugu/xtools/releases/tag/v0.1.26</code></li>
+      <li id="source-apple-tile"><b>[2] Apple · 平铺窗口</b><p>系统支持应用窗口平铺及快捷键。</p><code>https://support.apple.com/guide/mac-help/tile-app-windows-mchlef287e5d/27/mac/27</code></li>
+      <li id="source-moom"><b>[3] Moom · Layout 自定义动作</b><p>窗口匹配、布局保存以及 Space 的范围和限制。</p><code>https://manytricks.com/moom/help/customactions.html</code></li>
+      <li id="source-moom-release"><b>[4] Moom · 发行记录</b><p>4.6.1 于 12 月 10 日记录新系统兼容调整。</p><code>https://manytricks.com/moom/releasenotes/</code></li>
+      <li id="source-rectpro"><b>[5] Rectangle Pro · 官方功能</b><p>工作区热键恢复及显示器插拔触发。</p><code>https://rectangleapp.com/pro/</code></li>
+      <li id="source-rectangle-release"><b>[6] Rectangle · GitHub 发行记录</b><p>开源版维护记录，和商业版的能力声明各有出处。</p><code>https://github.com/rxhanson/Rectangle/releases/tag/v2.0.5</code></li>
+      <li id="source-bunch"><b>[7] Bunch · 官方用法</b><p>按命名任务打开一组应用、文件和网页。</p><code>https://bunchapp.co/docs/</code></li>
+      <li id="source-space-request"><b>[8] V2EX · 多显示器多工作区恢复讨论</b><p>用户描述多显示器和多 Space 布局恢复诉求。</p><code>https://v2ex.com/t/1230316</code></li>
+      <li id="source-cleanshot"><b>[9] CleanShot X · 完整功能</b><p>OCR、结果层、标注、图像置顶及长截图。</p><code>https://cleanshot.com/features</code></li>
+      <li id="source-cleanshot-release"><b>[10] CleanShot X · 发行记录</b><p>5.0.5 修复菜单、QuickTime 窗口及区域截取。5.0.2 有 macOS 27 OCR 修复。</p><code>https://cleanshot.com/changelog</code></li>
+      <li id="source-cleanshot-api"><b>[11] CleanShot X · 截图与后续动作接口</b><p>截图、设置和后续交付动作参数。</p><code>https://cleanshot.com/docs-api</code></li>
+      <li id="source-cleanshot-record"><b>[12] CleanShot X · 录屏</b><p>录屏、MP4/GIF 导出及编辑。</p><code>https://cleanshot.com/screen-recording</code></li>
+      <li id="source-textsniper"><b>[13] TextSniper · 官方功能</b><p>框选取字，支持简体与繁体中文的官方描述。</p><code>https://textsniper.app/</code></li>
+      <li id="source-vision"><b>[14] Apple Developer · Vision 取字</b><p>识别级别、语言能力和结果区域。</p><code>https://developer.apple.com/documentation/vision/vnrecognizetextrequest</code></li>
+      <li id="source-kiri"><b>[15] V2EX · Kiri 取字及录屏讨论</b><p>开发者示例和评论区短视频剪裁用例。</p><code>https://v2ex.com/t/1244782</code></li>
+      <li id="source-snagit"><b>[16] TechSmith · Snagit 功能</b><p>自定义截图预设与已有流程。</p><code>https://www.techsmith.com/snagit/features/</code></li>
+      <li id="source-btt"><b>[17] BetterTouchTool · 可复用命名触发器</b><p>同一个动作可分配给多个触发入口。</p><code>https://docs.folivora.ai/docs/other-triggers/named-triggers/</code></li>
+      <li id="source-btt-json"><b>[18] BetterTouchTool · JSON 预设</b><p>动作与手势预设可导出和导入。</p><code>https://docs.folivora.ai/docs/json/overview/</code></li>
+      <li id="source-raycast-hotkeys"><b>[19] Raycast · 别名与热键</b><p>同一命令支持别名与键盘直达。</p><code>https://manual.raycast.com/command-aliases-and-hotkeys</code></li>
+      <li id="source-raycast-config"><b>[20] Raycast · 导入导出</b><p>整包迁移与按配置类型导入导出。</p><code>https://manual.raycast.com/import-export</code></li>
+      <li id="source-raycast-release"><b>[21] Raycast · macOS 发行记录</b><p>公开列表显示 v2.16，12 月 10 日。</p><code>https://www.raycast.com/changelog</code></li>
+      <li id="source-appshortcuts"><b>[22] Apple Developer · App Shortcuts</b><p>系统可在 Spotlight 和快捷指令提供 App 动作。</p><code>https://developer.apple.com/design/human-interface-guidelines/app-shortcuts</code></li>
+      <li id="source-shottr"><b>[23] Shottr · 官方功能</b><p>已提供取字、像素化、擦除和标注。</p><code>https://shottr.cc/</code></li>
+      <li id="source-shotcrisp"><b>[24] Shotcrisp · 截图隐私检查</b><p>官方描述 OCR 驱动的隐私遮盖操作。</p><code>https://shotcrisp.app/redact-screenshot</code></li>
+      <li id="source-detector"><b>[25] Apple Developer · NSDataDetector</b><p>识别自然语言中的电话、链接等结构。</p><code>https://developer.apple.com/documentation/foundation/nsdatadetector</code></li>
+      <li id="source-keyclu"><b>[26] KeyClu · 应用快捷键速查</b><p>应用快捷键概览和集成机制。</p><code>https://github.com/Anze/KeyCluCask</code></li>
+      <li id="source-keyclu-release"><b>[27] KeyClu · GitHub 发行记录</b><p>公开最新版本 v0.33。</p><code>https://github.com/Anze/KeyCluCask/releases/tag/v0.33</code></li>
+      <li id="source-jetbrains"><b>[28] JetBrains · macOS 全局热键被截获排查</b><p>官方支持记录描述 IDE 热键在系统层被占用的真实场景。</p><code>https://support.jetbrains.com/hc/en-us/articles/40160189318418-Keyboard-shortcut-does-not-work-on-macOS-System-wide-hotkey-captured-by-third-party-application</code></li>
+      <li id="source-apple-conflict"><b>[29] Apple · 更改冲突的快捷键</b><p>同组合键可能因应用不同而执行不同动作。</p><code>https://support.apple.com/en-gb/guide/mac-help/mchlp2864/27/mac/27</code></li>
+      <li id="source-apple-rename"><b>[30] Apple · Finder 批量改名</b><p>系统内置替换、附加与格式化。</p><code>https://support.apple.com/en-gb/guide/mac-help/mchlp1144/27/mac/27</code></li>
+      <li id="source-namemangler"><b>[31] Name Mangler · 官方用法</b><p>交互前预览，多步骤、规则与撤销。</p><code>https://manytricks.com/namemangler/</code></li>
+      <li id="source-namemangler-release"><b>[32] Name Mangler · 发行记录</b><p>官网最新条目 3.9.3，适合参考成熟改名语义。</p><code>https://manytricks.com/namemangler/releasenotes/</code></li>
+      <li id="source-dropover"><b>[33] Dropover · 官方功能</b><p>拖拽暂存及多项交付。</p><code>https://dropoverapp.com/</code></li>
+      <li id="source-dropover-release"><b>[34] Dropover · 5.4.0 发行记录</b><p>已加入截图进入暂存架及排序的流程。</p><code>https://dropoverapp.com/whats-new/5.4.0</code></li>
+      <li id="source-dropover-faq"><b>[35] Dropover · 文件的本地引用</b><p>从 Finder 拖进文件时保留引用的规则。</p><code>https://dropoverapp.com/faq</code></li>
+      <li id="source-apple-record"><b>[36] Apple · Mac 录屏</b><p>系统录制和按版本提供的能力。</p><code>https://support.apple.com/102618</code></li>
+      <li id="source-sck"><b>[37] Apple Developer · ScreenCaptureKit 录屏样例</b><p>实时选源、录制及样例支持系统范围。</p><code>https://developer.apple.com/documentation/screencapturekit/capturing-screen-content-in-macos</code></li>
+      <li id="source-apple-spotlight"><b>[38] Apple · Spotlight 搜索</b><p>应用、文件、动作搜索和剪贴板历史。</p><code>https://support.apple.com/en-qa/guide/mac-help/mchlp1008/mac</code></li>
+      <li id="source-apple-clipboard"><b>[39] Apple · Spotlight 剪贴板历史</b><p>公开指南描述启用和找回之前复制的条目。</p><code>https://support.apple.com/en-lamr/guide/mac-help/mchl40d5b86b/mac</code></li>
+      <li id="source-maccy"><b>[40] Maccy · GitHub 源码与许可</b><p>MIT，抓取页约 22.7k Stars。自带忽略来源和剪贴板类型配置。</p><code>https://github.com/p0deje/Maccy</code></li>
+      <li id="source-maccy-release"><b>[41] Maccy · GitHub 发行记录</b><p>官方 latest 指向 2.8.0。</p><code>https://github.com/p0deje/Maccy/releases/tag/2.8.0</code></li>
+      <li id="source-maccy-issue"><b>[42] Maccy · 本地历史隐私讨论</b><p>用户讨论持久化的剪贴板内容风险，质量与影响由项目讨论限定。</p><code>https://github.com/p0deje/Maccy/issues/1335</code></li>
+      <li id="source-shottr-scroll"><b>[43] Shottr · 滚动截图知识库</b><p>应用渲染、滚动速度、内存等边界。</p><code>https://shottr.cc/kb/scrollingcapture</code></li>
+    </ol>
+  </section>
+    <footer>XTools 产品调研 · 2026-12-11</footer>
+  </main>
+  <script>
+    (() => {
+      const scenarios = {"default":[18,25,22,15,10,10],"small":[18,20,17,10,20,15],"distinct":[15,25,20,25,5,10]};
+      const candidates = [["workspace","工作区恢复",[4.5,5,5,4.5,3,3]],["ocr","框选取字",[4.5,4.5,5,3,4.5,4.5]],["profiles","交付预设",[4,4.5,5,3.5,4,4.5]],["actions","手势与热键直达",[4,4.5,5,4,3,3.5]],["privacy","截图隐私检查",[4,4.5,5,3.5,3,3.5]],["shortcut","前台应用键位速查",[3.5,4,5,4,4,3.5]],["rename","Finder 批量改名",[3.5,4,4.5,3.5,3.5,3.5]],["shelf","临时文件架",[3.5,4,4.5,3.5,3,3]],["settings","配置迁移",[2.5,4.5,4.5,3,3.5,3.5]],["video","短录屏",[3.5,4,4,3,2.5,2.5]],["clip","通用剪贴板历史",[4.5,3.5,3.5,2,3.5,2.5]],["autoscroll","全自动滚动长截图",[3,3.5,4.5,2,2.5,2.5]],["macro","通用宏录制与脚本编排",[3,4,3,2,1.5,1.5]],["launcher","通用应用与文件启动器",[4.5,3,2,1.5,1.5,2]],["fan","跨机型风扇曲线与后台调速",[2,3,3,3,1.5,1.5]]];
+      const labels = ["频率", "收益", "契合", "差异", "可行", "维护"];
+      const notes = {
+        default: "工作区恢复领先 OCR 1.00 分。第 10 名短录屏领先通用剪贴板历史 2.10 分。",
+        small: "OCR 与交付预设升到前两位。若只看这组权重，剪贴板历史 67.60 分、短录屏 65.70 分，入围边界也会变化。",
+        distinct: "工作区恢复仍排第一，交付预设升到第二。OCR 和手势直达同为 84.50 分，按默认顺位展示。"
+      };
+      const controls = document.querySelector(".weight-controls");
+      const order = document.getElementById("scenario-order");
+      controls.hidden = false;
+      controls.addEventListener("change", event => {
+        const key = event.target.value;
+        const weights = scenarios[key];
+        if (!weights) return;
+        const rows = candidates.map(([, title, vector], index) => {
+          const total = vector.reduce((sum, value, i) => sum + value * weights[i], 0);
+          return { title, total, index };
+        }).sort((a, b) => b.total - a.total || a.index - b.index);
+        const items = rows.slice(0, 4).map(({ title, total }) => {
+          const item = document.createElement("li");
+          const name = document.createElement("span");
+          const score = document.createElement("strong");
+          name.textContent = title;
+          score.className = "num";
+          score.textContent = (total / 5).toFixed(2);
+          item.append(name, score);
+          return item;
+        });
+        order.replaceChildren(...items);
+        document.getElementById("weight-values").textContent = weights.map((w, i) => labels[i] + " " + w + "%").join(" · ");
+        document.getElementById("scenario-note").textContent = notes[key];
+      });
+    })();
+  </script>
+</body>
+</html>

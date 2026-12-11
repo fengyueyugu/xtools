@@ -35,8 +35,11 @@ mv -f "$stage/XTools.zip" "$archive"
 
 # Retire the unpacked build product used before builds were archived.
 legacy="$PWD/build/XTools.app"
-if [[ -d "$legacy" && ! -L "$legacy" &&
-    "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$legacy/Contents/Info.plist" 2>/dev/null)" == local.xtools.app ]]; then
-    mv "$legacy" "$stage/previous.bundle"
+if [[ -d "$legacy" && ! -L "$legacy" ]]; then
+    legacy_id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$legacy/Contents/Info.plist" 2>/dev/null || true)
+    case "$legacy_id" in
+      com.dockerun.xtools|com.dockerun.xtools.staging|com.dockerun.xtools.dev|local.xtools.app)
+        mv "$legacy" "$stage/previous.bundle" ;;
+    esac
 fi
 printf '已构建 %s\n' "$archive"

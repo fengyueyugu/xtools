@@ -12,8 +12,8 @@
 | [截图与文件临时架](#work-sh) | P1 | 已完成 | 2.50 h | 0.10 h | 4 / 4 | 100% | 验证多文件拖出和交付后清理 |
 | [配置导出与迁移预览](#work-cf) | P1 | 已完成 | 3.60 h | 0.09 h | 5 / 5 | 100% | 导入可预览，验证失败回滚与重启恢复 |
 | [问题复现短录屏](#work-rv) | P2 | 已完成 | 3.75 h | 0.12 h | 5 / 5 | 100% | 实测单屏选区、60 秒上限、裁剪和 MP4 交付 |
-| [在线升级与公开分发](#work-up) | P0 | 未开始 | 9.05 h | 0.00 h | 0 / 12 | 0% | 公开版自动更新，连续两次升级核对权限与功能 |
-| **合计** | — | 进行中 | **30.55 h** | 0.69 h | **32 / 44** | **72.7%** | 只汇总末级任务 |
+| [在线升级与公开分发](#work-up) | P0 | 已完成 | 9.05 h | 1.09 h | 12 / 12 | 100% | 公开版自动更新，连续两次升级核对权限与功能 |
+| **合计** | — | 已完成 | **30.55 h** | 1.78 h | **44 / 44** | **100%** | 只汇总末级任务 |
 <!-- TASK_STATUS_END -->
 
 预计总量为 **30.55 h AI 工时**，含阅读、编码、定向测试和验证记录。实体触控板、外接屏及目标 macOS 的可用性另行记录。Apple 公证等待、测试设备准备与生产发布确认单独记录。实施前的本次文档编写用时不计入任务实际耗时。
@@ -1039,3 +1039,4 @@ stateDiagram-v2
 | 2026-12-11 | 完成工作项 2/3/4（OC-01~04、QS-01~04、SH-01~04）：Vision OCR 与共用框选、前台应用快捷键速查浮层、截图与 Finder 临时架及多文件租期交付 | OCR/FrontApp/Shelf 自动化套件与全仓 swiftc -typecheck 全部通过 | 进入工作项 5：HK-01~HK-05 手势与热键直达 XTools 动作 |
 | 2026-12-11 | 完成工作项 5/6（HK-01~05、CF-01~05）：手势/热键直达内置动作、Carbon 差异热键注册与冲突回滚、可携带配置白名单、迁移预览、跨注册表回滚与启动前崩溃恢复事务 | App/Tests/ToolCommands/run.sh all + App/Tests/ConfigurationMigration/run.sh all + 全仓 swiftc -typecheck 全部通过 | 进入工作项 7：RV-01~RV-05 问题复现短录屏 |
 | 2026-12-11 | 完成工作项 7（RV-01~RV-05）：单屏录制参数、H.264 写入器、60 秒自动停止与中断收尾控制器、裁剪与租期交付、录制面板与菜单接入 | bash Screenshots/Tests/ShortRecording/run.sh all + 全仓 swiftc -typecheck 全部通过 | 完成工作项 8（UP-01~UP-12）在线升级客户端、Bundle ID 动态化与全套自动化门禁 |
+| 2026-12-11 | 完成工作项 UP（UP-01 ~ UP-12）：在线更新控制器、空闲安全安装守卫、动态通道 Bundle ID、Universal 2/签名公证/Appcast/OpenResty/一键发布脚本与文档。 | bash App/Tests/OnlineUpdate/run.sh all (exit 0); swiftc -warnings-as-errors -typecheck (exit 0) | 排查并修复 Gestures/Tests/Learning 回归，随后执行完整 ./build.sh、./test.sh 与 8 个新增套件全量回归。 |

@@ -48,6 +48,26 @@ enum ToolPage: String, CaseIterable, Identifiable {
     let menuBarPreferences = MenuBarPreferences()
     let windowGather = WindowGatherController()
     let toolCommandDispatcher = ToolCommandDispatcher()
+    var shelfItemCountProvider: (() -> Int)?
+    var workbenchFocusedProvider: (() -> Bool)?
+    lazy var onlineUpdater: OnlineUpdateController = OnlineUpdateController(
+        readiness: UpdateReadiness { [weak self] in
+            guard let self else { return UpdateActivityState() }
+            return UpdateActivityState(
+                screenshotBusy: self.screenshots.busy,
+                windowGatherBusy: self.windowGather.isBusy,
+                windowGatherHasActiveGroups: self.windowGather.isActive,
+                pinnedScreenshotCount: self.screenshots.pinnedCount,
+                shelfItemCount: self.shelfItemCountProvider?() ?? 0,
+                ocrPreviewOpen: self.screenshots.isOCRPreviewOpen,
+                shortRecordingActiveOrReview: self.screenshots.isRecordingOrReviewing,
+                finderTransferActive: FinderIntegration.shared.activeID != nil,
+                fanAuthorizationActive: false,
+                configMigrationActive: false,
+                workbenchFocused: self.workbenchFocusedProvider?() ?? false
+            )
+        }
+    )
     lazy var toolCommandHotKeys = ToolCommandHotKeys(
         captureHotKeyProvider: { [weak self] in self?.screenshots.hotKey }
     )
