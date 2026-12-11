@@ -170,14 +170,14 @@ footer{margin-top:24px;padding-top:12px;border-top:1px solid var(--line);font-si
 <td style="text-align:right">100%</td>
 <td>导入可预览，验证失败回滚与重启恢复</td>
 </tr>
-<tr class="is-pending" data-status="未开始">
+<tr class="is-complete" data-status="已完成">
 <td><a href="#work-rv">问题复现短录屏</a></td>
 <td>P2</td>
-<td><span class="status-pill">未开始</span></td>
+<td><span class="status-pill">已完成</span></td>
 <td style="text-align:right">3.75 h</td>
-<td style="text-align:right">0.00 h</td>
-<td style="text-align:right">0 / 5</td>
-<td style="text-align:right">0%</td>
+<td style="text-align:right">0.12 h</td>
+<td style="text-align:right">5 / 5</td>
+<td style="text-align:right">100%</td>
 <td>实测单屏选区、60 秒上限、裁剪和 MP4 交付</td>
 </tr>
 <tr class="is-pending" data-status="未开始">
@@ -195,9 +195,9 @@ footer{margin-top:24px;padding-top:12px;border-top:1px solid var(--line);font-si
 <td>—</td>
 <td><span class="status-pill">进行中</span></td>
 <td style="text-align:right"><strong>30.55 h</strong></td>
-<td style="text-align:right">0.57 h</td>
-<td style="text-align:right"><strong>27 / 44</strong></td>
-<td style="text-align:right"><strong>61.4%</strong></td>
+<td style="text-align:right">0.69 h</td>
+<td style="text-align:right"><strong>32 / 44</strong></td>
+<td style="text-align:right"><strong>72.7%</strong></td>
 <td>只汇总末级任务</td>
 </tr>
 </tbody>
@@ -1326,6 +1326,13 @@ bash App/Tests/OnlineUpdate/run.sh all
 <td>完成工作项 5/6（HK-01~05、CF-01~05）：手势/热键直达内置动作、Carbon 差异热键注册与冲突回滚、可携带配置白名单、迁移预览、跨注册表回滚与启动前崩溃恢复事务</td>
 <td>App/Tests/ToolCommands/run.sh all + App/Tests/ConfigurationMigration/run.sh all + 全仓 swiftc -typecheck 全部通过</td>
 <td>进入工作项 7：RV-01~RV-05 问题复现短录屏</td>
+</tr>
+
+<tr>
+<td>2026-12-11</td>
+<td>完成工作项 7（RV-01~RV-05）：单屏录制参数、H.264 写入器、60 秒自动停止与中断收尾控制器、裁剪与租期交付、录制面板与菜单接入</td>
+<td>bash Screenshots/Tests/ShortRecording/run.sh all + 全仓 swiftc -typecheck 全部通过</td>
+<td>完成工作项 8（UP-01~UP-12）在线升级客户端、Bundle ID 动态化与全套自动化门禁</td>
 </tr>
 </tbody>
 </table>

@@ -136,8 +136,11 @@ enum CaptureOutput {
     var onNeedsAttention: (() -> Void)?
     var onStageCaptureToShelf: ((CaptureResult) -> Void)?
     let ocrController = CaptureOCRController()
+    let shortRecording = ShortRecordingController()
+    private var shortRecordingPanel: ShortRecordingPanel?
     private var ocrPreview: CaptureOCRPreview?
     var isOCRPreviewOpen: Bool { ocrPreview?.isOpen == true }
+    var isRecordingOrReviewing: Bool { shortRecording.state.isBusyOrReview }
     private lazy var presentation = CapturePresentation(
         copy: { [weak self] in try self?.copy($0) },
         save: { [weak self] in try self?.save($0) },
@@ -372,6 +375,43 @@ enum CaptureOutput {
     /// Quick action for the workbench. Keep the user's preferred capture mode intact.
     func captureArea() { capture(using: .area) }
     func captureScrollingArea() { capture(using: .scroll) }
+
+    func startShortRecording() {
+        if shortRecording.state.isBusyOrReview {
+            if shortRecordingPanel == nil { shortRecordingPanel = ShortRecordingPanel(controller: shortRecording) }
+            shortRecordingPanel?.show()
+            status = "当前正在录制，已显示停止控件。"
+            return
+        }
+        guard !busy else { return }
+        guard CGPreflightScreenCaptureAccess() else {
+            status = "需要屏幕录制权限才能短录屏。"
+            needsPermission = true
+            onNeedsAttention?()
+            return
+        }
+        needsPermission = false
+        busy = true
+        status = "请框选单屏录制区域…"
+        presentation.suspendForCapture()
+        work = Task { [self] in
+            defer {
+                busy = false
+                work = nil
+                presentation.resumeAfterCapture(showing: nil, replaced: false)
+            }
+            do {
+                let region = try await CaptureRegionSelection.pick(purpose: .recording)
+                if shortRecordingPanel == nil { shortRecordingPanel = ShortRecordingPanel(controller: shortRecording) }
+                shortRecordingPanel?.show()
+                await shortRecording.startLiveRecording(region: region)
+            } catch is CancellationError {
+                status = "已取消短录屏"
+            } catch {
+                status = error.localizedDescription
+            }
+        }
+    }
 
     func captureTextArea() {
         guard !busy else { return }

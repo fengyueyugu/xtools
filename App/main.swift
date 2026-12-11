@@ -176,6 +176,7 @@ import SwiftUI
         _ = add(model.screenshots.busy ? "取消截图" : "开始截图", #selector(capture))
         if !model.screenshots.busy {
             _ = add("框选取字…", #selector(captureTextArea))
+            _ = add(model.screenshots.isRecordingOrReviewing ? "查看/停止短录屏…" : "录制区域…", #selector(startShortRecording))
             _ = add("滚动长截图…", #selector(captureScrollingArea))
             if model.screenshots.lastRegion != nil { _ = add("重复上次选区", #selector(repeatCapture)) }
             if model.screenshots.recent != nil { _ = add("上次截图", #selector(showRecentCapture)) }
@@ -388,6 +389,7 @@ import SwiftUI
     }
     @objc private func repeatCapture() { model.screenshots.repeatArea() }
     @objc private func captureTextArea() { model.screenshots.captureTextArea() }
+    @objc private func startShortRecording() { model.screenshots.startShortRecording() }
     @objc private func captureScrollingArea() { model.screenshots.captureScrollingArea() }
     @objc private func showRecentCapture() { model.screenshots.showRecentResult() }
     @objc private func closeCapturePins() { model.screenshots.closePins() }

@@ -21,10 +21,10 @@
     "workItems": 8,
     "status": "进行中",
     "estimatedHours": 30.55,
-    "actualHours": 0.57,
-    "completed": 27,
+    "actualHours": 0.69,
+    "completed": 32,
     "totalTasks": 44,
-    "completionPercent": 61.4
+    "completionPercent": 72.7
   },
   "workItems": [
     {
@@ -1067,12 +1067,12 @@
       "id": "RV",
       "title": "问题复现短录屏",
       "priority": "P2",
-      "status": "未开始",
+      "status": "已完成",
       "estimatedHours": 3.75,
-      "actualHours": 0.0,
-      "completed": 0,
+      "actualHours": 0.12,
+      "completed": 5,
       "totalTasks": 5,
-      "completionPercent": 0.0,
+      "completionPercent": 100.0,
       "note": "实测单屏选区、60 秒上限、裁剪和 MP4 交付",
       "tasks": [
         {
@@ -1082,12 +1082,17 @@
           "dependsOn": [
             "OC-02"
           ],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.65,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796973427967,
+                "endMs": 1796973514634
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.02,
           "targets": [
             "新增 `Screenshots/ShortRecordingRegion.swift` 的 `ShortRecordingRegion.resolve(_:displays:) throws`，新增 `Screenshots/Tests/ShortRecording/run.sh` 与 `main.swift`，沿用 `Screenshots/CaptureMarkup.swift:296–330,530–545`"
           ],
@@ -1100,7 +1105,9 @@
             "Screenshots/ScreenshotTool.swift:230–255",
             "build.sh:25–28"
           ],
-          "evidence": [],
+          "evidence": [
+            "bash Screenshots/Tests/ShortRecording/run.sh all (exit 0) + swiftc -typecheck (exit 0)"
+          ],
           "note": ""
         },
         {
@@ -1108,12 +1115,17 @@
           "title": "H.264 写入与时钟处理",
           "priority": "P2",
           "dependsOn": [],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.85,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796973514634,
+                "endMs": 1796973601301
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.02,
           "targets": [
             "新增 `Screenshots/ShortRecordingWriter.swift` 的 `ShortRecordingWriter.append(_:)`、`finish() async throws -> URL` 与 `cancel()`，新增 `Screenshots/Tests/ShortRecording/Writer/main.swift` 的合成 CMSampleBuffer 夹具"
           ],
@@ -1126,7 +1138,9 @@
             "Screenshots/CaptureMarkup.swift:530–545",
             "build.sh:25–28"
           ],
-          "evidence": [],
+          "evidence": [
+            "bash Screenshots/Tests/ShortRecording/run.sh all (exit 0) + swiftc -typecheck (exit 0)"
+          ],
           "note": ""
         },
         {
@@ -1137,12 +1151,17 @@
             "RV-01",
             "RV-02"
           ],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.8,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796973601301,
+                "endMs": 1796973687968
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.02,
           "targets": [
             "新增 `Screenshots/ShortRecordingController.swift` 的 `start(_:) async`、`stop(reason:)` 与状态 `idle/selecting/preparing/recording/finalizing/review`，接入 `Screenshots/ScreenshotTool.swift:223–255,374–422`"
           ],
@@ -1155,7 +1174,9 @@
             "Screenshots/AreaCaptureEditor.swift:173–206",
             "Screenshots/CaptureScrolling.swift:118–153"
           ],
-          "evidence": [],
+          "evidence": [
+            "bash Screenshots/Tests/ShortRecording/run.sh all (exit 0) + swiftc -typecheck (exit 0)"
+          ],
           "note": ""
         },
         {
@@ -1165,12 +1186,17 @@
           "dependsOn": [
             "RV-02"
           ],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.8,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796973687968,
+                "endMs": 1796973774635
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.02,
           "targets": [
             "新增 `Screenshots/ShortRecordingOutput.swift` 的 `exportTrimmed(_:range:to:) async throws -> URL` 与 `RecordingFileLease`，参考 `Screenshots/CaptureResult.swift:56–107`"
           ],
@@ -1183,7 +1209,9 @@
             "Screenshots/ScreenshotTool.swift:53–76,279–292",
             "build.sh:25–28"
           ],
-          "evidence": [],
+          "evidence": [
+            "bash Screenshots/Tests/ShortRecording/run.sh all (exit 0) + swiftc -typecheck (exit 0)"
+          ],
           "note": ""
         },
         {
@@ -1194,12 +1222,21 @@
             "RV-03",
             "RV-04"
           ],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.65,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796973774635,
+                "endMs": 1796973861302
+              },
+              {
+                "startMs": 1796973861303,
+                "endMs": 1796973861303
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.02,
           "targets": [
             "修改 `App/main.swift:104–130,299–309` 的菜单，新增 `Screenshots/ShortRecordingPanel.swift` 的 `ShortRecordingPanel`、`Screenshots/Tests/ShortRecording/LiveChecklist.md` 与 `docs/acceptance/xtools-short-recording.md`"
           ],
@@ -1212,7 +1249,9 @@
             "App/Info.plist:13–16",
             "test.sh:24–25"
           ],
-          "evidence": [],
+          "evidence": [
+            "bash Screenshots/Tests/ShortRecording/run.sh all (exit 0) + swiftc -typecheck (exit 0)"
+          ],
           "note": ""
         }
       ]
@@ -1591,10 +1630,10 @@
   ],
   "handoff": {
     "next": [
-      "RV-01",
-      "RV-02",
-      "RV-03",
-      "RV-04"
+      "UP-01",
+      "UP-02",
+      "UP-03",
+      "UP-04"
     ],
     "revisions": [
       {

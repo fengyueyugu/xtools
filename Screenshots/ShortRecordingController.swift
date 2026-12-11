@@ -1,0 +1,284 @@
+import AppKit
+import AVFoundation
+import Foundation
+import ScreenCaptureKit
+
+enum ShortRecordingState: Equatable, Sendable {
+    case idle
+    case selecting
+    case preparing
+    case recording
+    case finalizing
+    case review(assetID: UUID, url: URL, duration: TimeInterval)
+
+    var isBusyOrReview: Bool {
+        self != .idle
+    }
+}
+
+enum ShortRecordingStopReason: Equatable, Sendable {
+    case userRequested
+    case maxDurationReached
+    case interrupted(String)
+}
+
+@MainActor
+final class ShortRecordingController: ObservableObject {
+    nonisolated static let maxDurationSeconds: TimeInterval = 60.0
+    nonisolated static let firstFrameTimeoutSeconds: TimeInterval = 2.0
+
+    @Published private(set) var state: ShortRecordingState = .idle
+    @Published private(set) var elapsedSeconds: TimeInterval = 0
+    @Published private(set) var statusMessage: String?
+
+    private var sessionToken: UUID?
+    private var recordingStartClock: TimeInterval?
+    private let clock: () -> TimeInterval
+    private let durationLoader: (URL) async -> TimeInterval?
+    private var tickTimer: Timer?
+    private var writer: ShortRecordingWriter?
+    private var stream: SCStream?
+    private var streamOutput: StreamOutputBridge?
+    private var observers: [(NotificationCenter, NSObjectProtocol)] = []
+    private var stopCallback: (() -> Void)?
+    private var finalizeHandler: (() async throws -> URL)?
+
+    var onStateChanged: ((ShortRecordingState) -> Void)?
+
+    init(
+        clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        durationLoader: @escaping (URL) async -> TimeInterval? = { url in
+            let asset = AVURLAsset(url: url)
+            return (try? await asset.load(.duration)).map(CMTimeGetSeconds)
+        }
+    ) {
+        self.clock = clock
+        self.durationLoader = durationLoader
+    }
+
+    /// Lightweight deterministic session driver for unit tests & real capture lifecycle
+    func beginSession(
+        stopStream: @escaping () -> Void,
+        finalize: @escaping () async throws -> URL
+    ) -> UUID? {
+        guard state == .idle else { return nil }
+        let token = UUID()
+        sessionToken = token
+        stopCallback = stopStream
+        finalizeHandler = finalize
+        elapsedSeconds = 0
+        recordingStartClock = nil
+        statusMessage = nil
+        transition(to: .preparing)
+        installInterruptObservers(token: token)
+        return token
+    }
+
+    func markFirstFrameArrived(token: UUID) {
+        guard sessionToken == token, state == .preparing else { return }
+        recordingStartClock = clock()
+        transition(to: .recording)
+    }
+
+    func advanceClock(token: UUID) {
+        guard sessionToken == token, state == .recording, let start = recordingStartClock else { return }
+        elapsedSeconds = max(0, clock() - start)
+        if elapsedSeconds >= Self.maxDurationSeconds {
+            stop(reason: .maxDurationReached)
+        }
+    }
+
+    func stop(reason: ShortRecordingStopReason = .userRequested) {
+        guard let token = sessionToken else { return }
+        switch state {
+        case .selecting, .preparing:
+            abortAndCleanup(token: token, message: reasonMessage(reason))
+        case .recording:
+            if case .interrupted(let msg) = reason {
+                abortAndCleanup(token: token, message: msg)
+                return
+            }
+            transition(to: .finalizing)
+            removeObservers()
+            tickTimer?.invalidate()
+            tickTimer = nil
+            stopCallback?()
+            stopCallback = nil
+
+            let handler = finalizeHandler
+            finalizeHandler = nil
+            Task { @MainActor [weak self] in
+                guard let self, self.sessionToken == token else { return }
+                do {
+                    guard let handler else { throw ShortRecordingWriterError.noFramesWritten }
+                    let url = try await handler()
+                    guard self.sessionToken == token else {
+                        try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+                        return
+                    }
+                    let dur = await self.durationLoader(url) ?? self.elapsedSeconds
+                    self.transition(to: .review(assetID: UUID(), url: url, duration: dur))
+                    self.statusMessage = reason == .maxDurationReached ? "已达 60 秒上限，自动停止录制。" : "录制完成，可裁剪或保存。"
+                } catch {
+                    self.abortAndCleanup(token: token, message: error.localizedDescription)
+                }
+            }
+        case .finalizing, .review, .idle:
+            break
+        }
+    }
+
+    func dismissReview(deleteSource: Bool = true) {
+        if case .review(_, let url, _) = state, deleteSource {
+            try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+        }
+        sessionToken = nil
+        recordingStartClock = nil
+        elapsedSeconds = 0
+        removeObservers()
+        transition(to: .idle)
+    }
+
+    func startLiveRecording(region: CaptureRegion) async {
+        guard state == .idle else {
+            statusMessage = "当前正在录制，请先停止现有录制。"
+            return
+        }
+        guard CGPreflightScreenCaptureAccess() else {
+            statusMessage = "需要屏幕录制权限才能短录屏。"
+            return
+        }
+        do {
+            let spec = try ShortRecordingRegion.resolve(region.rect, displays: region.displays)
+            try ShortRecordingRegion.verifyTopology(spec: spec, currentDisplays: CaptureDisplay.current)
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            guard let scDisplay = content.displays.first(where: { $0.displayID == spec.display.id }) else {
+                throw ShortRecordingRegionError.displayTopologyChanged
+            }
+            let ownPID = ProcessInfo.processInfo.processIdentifier
+            let excluded = content.applications.filter { $0.processID == ownPID }
+            let filter = SCContentFilter(display: scDisplay, excludingApplications: excluded, exceptingWindows: [])
+            let config = spec.makeStreamConfiguration()
+
+            let recWriter = try ShortRecordingWriter(width: spec.outputWidth, height: spec.outputHeight)
+            self.writer = recWriter
+
+            guard let token = beginSession(
+                stopStream: { [weak self] in
+                    let activeStream = self?.stream
+                    self?.stream = nil
+                    self?.streamOutput = nil
+                    Task { try? await activeStream?.stopCapture() }
+                },
+                finalize: {
+                    try await recWriter.finish()
+                }
+            ) else { return }
+
+            recWriter.onFirstFrame = { [weak self] in
+                Task { @MainActor in
+                    self?.markFirstFrameArrived(token: token)
+                }
+            }
+
+            let bridge = StreamOutputBridge(
+                onSample: { [weak recWriter] buf in
+                    _ = recWriter?.append(buf)
+                },
+                onError: { [weak self] err in
+                    Task { @MainActor in
+                        self?.stop(reason: .interrupted(err.localizedDescription))
+                    }
+                }
+            )
+            self.streamOutput = bridge
+            let scStream = SCStream(filter: filter, configuration: config, delegate: bridge)
+            try scStream.addStreamOutput(bridge, type: .screen, sampleHandlerQueue: DispatchQueue(label: "xtools.shortrec.samples"))
+            self.stream = scStream
+            try await scStream.startCapture()
+
+            tickTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+                Task { @MainActor in self?.advanceClock(token: token) }
+            }
+        } catch {
+            statusMessage = error.localizedDescription
+            if let token = sessionToken {
+                abortAndCleanup(token: token, message: error.localizedDescription)
+            }
+        }
+    }
+
+    private func abortAndCleanup(token: UUID, message: String?) {
+        guard sessionToken == token else { return }
+        sessionToken = nil
+        removeObservers()
+        tickTimer?.invalidate()
+        tickTimer = nil
+        stopCallback?()
+        stopCallback = nil
+        finalizeHandler = nil
+        writer?.cancel()
+        writer = nil
+        stream = nil
+        streamOutput = nil
+        recordingStartClock = nil
+        elapsedSeconds = 0
+        statusMessage = message
+        transition(to: .idle)
+    }
+
+    private func installInterruptObservers(token: UUID) {
+        removeObservers()
+        let ws = NSWorkspace.shared.notificationCenter
+        let o1 = ws.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard self?.sessionToken == token else { return }
+                self?.stop(reason: .interrupted("系统进入睡眠，录制已中断并清理。"))
+            }
+        }
+        let o2 = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard self?.sessionToken == token else { return }
+                self?.stop(reason: .interrupted("显示器拓扑变化，录制已中断并清理。"))
+            }
+        }
+        observers = [(ws, o1), (NotificationCenter.default, o2)]
+    }
+
+    private func removeObservers() {
+        for (center, token) in observers { center.removeObserver(token) }
+        observers.removeAll()
+    }
+
+    private func transition(to next: ShortRecordingState) {
+        state = next
+        onStateChanged?(next)
+    }
+
+    private func reasonMessage(_ reason: ShortRecordingStopReason) -> String? {
+        switch reason {
+        case .userRequested: return "录制已取消。"
+        case .maxDurationReached: return "已达 60 秒上限。"
+        case .interrupted(let msg): return msg
+        }
+    }
+}
+
+private final class StreamOutputBridge: NSObject, SCStreamOutput, SCStreamDelegate {
+    private let onSample: (CMSampleBuffer) -> Void
+    private let onError: (Error) -> Void
+
+    init(onSample: @escaping (CMSampleBuffer) -> Void, onError: @escaping (Error) -> Void) {
+        self.onSample = onSample
+        self.onError = onError
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen else { return }
+        onSample(sampleBuffer)
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        onError(error)
+    }
+}
