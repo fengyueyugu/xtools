@@ -36,12 +36,14 @@ struct WindowGatherLayout: Equatable {
     private(set) var columns: CGFloat = 0.5
     private(set) var rows: CGFloat = 0.5
     private(set) var assignments: [pid_t: Int] = [:]
+    private var manualAssignments: Set<pid_t> = []
 
     mutating func choose(_ preset: WindowGatherPreset, members: [pid_t]) {
         guard self.preset != preset else { return }
         self.preset = preset
         columns = 0.5
         rows = 0.5
+        assignments = assignments.filter { manualAssignments.contains($0.key) }
         reconcile(members)
     }
 
@@ -58,6 +60,7 @@ struct WindowGatherLayout: Equatable {
         let pids = Set(members)
         let count = preset.regions.count
         assignments = assignments.filter { pids.contains($0.key) && (0..<count).contains($0.value) }
+        manualAssignments.formIntersection(assignments.keys)
         var usage = Array(repeating: 0, count: count)
         for region in assignments.values { usage[region] += 1 }
         for pid in members where assignments[pid] == nil {
@@ -71,6 +74,7 @@ struct WindowGatherLayout: Equatable {
     mutating func assign(_ pid: pid_t, to region: Int) -> Bool {
         guard assignments[pid] != nil, preset.regions.indices.contains(region) else { return false }
         assignments[pid] = region
+        manualAssignments.insert(pid)
         return true
     }
 

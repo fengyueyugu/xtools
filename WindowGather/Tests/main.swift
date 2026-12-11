@@ -66,6 +66,18 @@ print("Window gather geometry, multi-display centering, stage bounds and switche
 
 let stageAX = WindowGatherGeometry.appKitToAX(CGRect(x: -1260, y: 110, width: 1199, height: 803),
                                              primaryHeight: primaryHeight)
+let six: [pid_t] = [201, 202, 203, 204, 205, 206]
+var autoLayout = WindowGatherLayout()
+autoLayout.reconcile(six)
+autoLayout.choose(.quadrants, members: six)
+check(Set(autoLayout.assignments.values) == [0, 1, 2, 3], "changing to four regions spreads six apps across all four")
+var adjustedLayout = WindowGatherLayout()
+adjustedLayout.reconcile(six)
+check(adjustedLayout.assign(201, to: 1), "user can move an app before changing presets")
+adjustedLayout.choose(.quadrants, members: six)
+check(adjustedLayout.region(for: 201) == 1 && Set(adjustedLayout.assignments.values) == [0, 1, 2, 3],
+      "new preset preserves manual moves and distributes automatic assignments")
+
 var layout = WindowGatherLayout()
 layout.reconcile([101, 102, 103])
 check(layout.region(for: 101) == 0 && layout.region(for: 102) == 1, "default regions balance selected apps")
@@ -74,6 +86,7 @@ layout.setDivider(vertical: true, fraction: 0.31, stageSize: stageAX.size)
 check(layout.frames(in: stageAX)[0].width == 372, "divider updates the actual AX frame")
 layout.choose(.quadrants, members: [101, 102, 103, 104])
 check(layout.columns == 0.5 && layout.rows == 0.5, "new preset begins with equal regions")
+check(layout.assign(101, to: 0), "stacking fixture keeps two apps in the first quadrant")
 check(layout.assign(104, to: 3) && !layout.assign(104, to: 4), "fourth quadrant accepts only a valid region")
 layout.setDivider(vertical: true, fraction: 2, stageSize: stageAX.size)
 layout.setDivider(vertical: false, fraction: -1, stageSize: stageAX.size)

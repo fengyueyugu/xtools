@@ -8,6 +8,7 @@ struct VersionUpdatePanel: View {
     }
 
     private static let releases = [
+        Release(id: "0.1.38", title: "布局预设自动分配", detail: "切换布局预设时重新分配应用，保留手动拖放的位置。"),
         Release(id: "0.1.37", title: "补齐跨桌面窗口", detail: "先移入其他桌面的已确认窗口，再读取并调整尺寸。"),
         Release(id: "0.1.36", title: "汇聚可靠性与版本入口", detail: "改进窗口识别和跨桌面切换，增加分项结果与重试。工作台更新按钮和权限状态配色。"),
         Release(id: "0.1.35", title: "多分组与分区平铺", detail: "新增左右、上下和四等分布局，可拖动分割线并分配应用。各组使用独立浮动栏。"),
