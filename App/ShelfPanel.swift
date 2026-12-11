@@ -3,6 +3,21 @@ import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 
+private final class ShelfFloatingPanel: NSPanel {
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown,
+           let closeButton = standardWindowButton(.closeButton),
+           !closeButton.isHidden {
+            let pointInButton = closeButton.convert(event.locationInWindow, from: nil)
+            if closeButton.bounds.contains(pointInButton) {
+                orderOut(nil)
+                return
+            }
+        }
+        super.sendEvent(event)
+    }
+}
+
 @MainActor
 final class ShelfPanel: NSObject, NSWindowDelegate {
     let store: ShelfStore
@@ -20,7 +35,7 @@ final class ShelfPanel: NSObject, NSWindowDelegate {
     func show(on screen: NSScreen? = nil) {
         if panel == nil {
             let rect = NSRect(x: 0, y: 0, width: 360, height: 420)
-            let p = NSPanel(
+            let p = ShelfFloatingPanel(
                 contentRect: rect,
                 styleMask: [.titled, .closable, .resizable, .utilityWindow, .nonactivatingPanel],
                 backing: .buffered,
@@ -56,6 +71,11 @@ final class ShelfPanel: NSObject, NSWindowDelegate {
 
     func close() {
         panel?.orderOut(nil)
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        sender.orderOut(nil)
+        return false
     }
 
     func shutdown() {
