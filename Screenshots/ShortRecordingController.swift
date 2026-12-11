@@ -30,6 +30,7 @@ final class ShortRecordingController: ObservableObject {
     @Published private(set) var state: ShortRecordingState = .idle
     @Published private(set) var elapsedSeconds: TimeInterval = 0
     @Published private(set) var statusMessage: String?
+    @Published private(set) var activeRegionRect: CGRect?
 
     private var sessionToken: UUID?
     private var recordingStartClock: TimeInterval?
@@ -151,6 +152,7 @@ final class ShortRecordingController: ObservableObject {
         do {
             let spec = try ShortRecordingRegion.resolve(region.rect, displays: region.displays)
             try ShortRecordingRegion.verifyTopology(spec: spec, currentDisplays: CaptureDisplay.current)
+            activeRegionRect = region.rect.standardized
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             guard let scDisplay = content.displays.first(where: { $0.displayID == spec.display.id }) else {
                 throw ShortRecordingRegionError.displayTopologyChanged
@@ -252,6 +254,12 @@ final class ShortRecordingController: ObservableObject {
 
     private func transition(to next: ShortRecordingState) {
         state = next
+        switch next {
+        case .preparing, .recording:
+            break
+        case .idle, .selecting, .finalizing, .review:
+            activeRegionRect = nil
+        }
         onStateChanged?(next)
     }
 

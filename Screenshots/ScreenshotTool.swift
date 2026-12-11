@@ -125,6 +125,12 @@ enum CaptureOutput {
     @Published private(set) var rejectedShortcut: ShortcutChord?
     @Published private(set) var hotKeyIsActive = false
     private let hotKeyRegistration = CaptureHotKey()
+
+    @Published private(set) var recordingHotKey: ShortcutChord?
+    @Published private(set) var recordingHotKeyError = ""
+    @Published private(set) var rejectedRecordingShortcut: ShortcutChord?
+    @Published private(set) var recordingHotKeyIsActive = false
+    private let recordingHotKeyRegistration = CaptureHotKey()
     private let prefs: UserDefaults
     private let pasteboard: () -> NSPasteboard
     private let snapshot: (CGRect) async throws -> CGImage
@@ -177,11 +183,29 @@ enum CaptureOutput {
             hotKey = saved
             setHotKey(saved)
         }
+        recordingHotKeyRegistration.pressed = { [weak self] in
+            guard let self else { return }
+            if self.shortRecording.state == .recording {
+                self.shortRecording.stop(reason: .userRequested)
+            } else {
+                self.startShortRecording()
+            }
+        }
+        if let data = prefs.data(forKey: "recording.shortcut"),
+           let saved = try? JSONDecoder().decode(ShortcutChord.self, from: data) {
+            recordingHotKey = saved
+            setRecordingHotKey(saved)
+        }
         DispatchQueue.global(qos: .utility).async { CaptureDragFile.removeExpired() }
     }
 
     func setHotKey(_ chord: ShortcutChord?) {
         if let chord, chord == hotKey && hotKeyIsActive { hotKeyError = ""; rejectedShortcut = nil; return }
+        if let chord, chord == recordingHotKey {
+            hotKeyError = "该快捷键已分配给全局录屏，请更换其他组合键。"
+            rejectedShortcut = chord
+            return
+        }
         do {
             try hotKeyRegistration.replace(with: chord)
             hotKey = chord
@@ -191,6 +215,31 @@ enum CaptureOutput {
             if let chord { prefs.set(try JSONEncoder().encode(chord), forKey: "capture.shortcut") }
             else { prefs.removeObject(forKey: "capture.shortcut") }
         } catch { hotKeyError = error.localizedDescription; rejectedShortcut = chord }
+    }
+
+    func setRecordingHotKey(_ chord: ShortcutChord?) {
+        if let chord, chord == recordingHotKey && recordingHotKeyIsActive {
+            recordingHotKeyError = ""
+            rejectedRecordingShortcut = nil
+            return
+        }
+        if let chord, chord == hotKey {
+            recordingHotKeyError = "该快捷键已分配给全局截图，请更换其他组合键。"
+            rejectedRecordingShortcut = chord
+            return
+        }
+        do {
+            try recordingHotKeyRegistration.replace(with: chord)
+            recordingHotKey = chord
+            recordingHotKeyIsActive = chord != nil
+            recordingHotKeyError = ""
+            rejectedRecordingShortcut = nil
+            if let chord { prefs.set(try JSONEncoder().encode(chord), forKey: "recording.shortcut") }
+            else { prefs.removeObject(forKey: "recording.shortcut") }
+        } catch {
+            recordingHotKeyError = error.localizedDescription
+            rejectedRecordingShortcut = chord
+        }
     }
 
     typealias OpenURLs = ([URL], URL, NSWorkspace.OpenConfiguration, (@Sendable (NSRunningApplication?, Error?) -> Void)?) -> Void
@@ -679,6 +728,21 @@ struct ScreenshotSettingsView: View {
                 HStack {
                     Text(tool.hotKeyError).font(.callout).foregroundStyle(.secondary)
                     if let rejected = tool.rejectedShortcut, let inspect {
+                        Button("查询 " + rejected.displayName) { inspect(rejected) }
+                    }
+                }
+            }
+            HStack {
+                Text("全局录屏快捷键")
+                Spacer()
+                ShortcutRecorder(chord: Binding(get: { tool.recordingHotKey }, set: { tool.setRecordingHotKey($0) }))
+                if let chord = tool.recordingHotKey, !tool.recordingHotKeyIsActive { Button("重试") { tool.setRecordingHotKey(chord) } }
+                if tool.recordingHotKey != nil { Button("清除") { tool.setRecordingHotKey(nil) } }
+            }
+            if !tool.recordingHotKeyError.isEmpty {
+                HStack {
+                    Text(tool.recordingHotKeyError).font(.callout).foregroundStyle(.secondary)
+                    if let rejected = tool.rejectedRecordingShortcut, let inspect {
                         Button("查询 " + rejected.displayName) { inspect(rejected) }
                     }
                 }

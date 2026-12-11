@@ -314,6 +314,7 @@ struct ShortcutInspectorView: View {
     @ObservedObject private var model: ShortcutInspectorModel
     @ObservedObject private var gestureStore = GestureBindingStore.shared
     @AppStorage("capture.shortcut") private var captureBinding: Data?
+    @AppStorage("recording.shortcut") private var recordingBinding: Data?
     @State private var query: ShortcutQuery
     @State private var showCoverage = false
     @State private var locations = false
@@ -337,7 +338,11 @@ struct ShortcutInspectorView: View {
         let ownID = Bundle.main.bundleIdentifier ?? "local.xtools.app"
         if (all || running.contains(ownID) || running.contains("local.xtools.app")), let data = captureBinding, let capture = try? JSONDecoder().decode(ShortcutChord.self, from:data), capture == chord {
             original.insert(ShortcutFact(chord:chord,scope:.globalPreference,owner:ownID,name:"XTools",
-                action:"启动截图",source:"截图快捷键配置 · 注册状态需在截图页确认"))
+                action:"启动截图",source:"截图录屏快捷键配置 · 注册状态需在截图录屏页确认"))
+        }
+        if (all || running.contains(ownID) || running.contains("local.xtools.app")), let data = recordingBinding, let rec = try? JSONDecoder().decode(ShortcutChord.self, from:data), rec == chord {
+            original.insert(ShortcutFact(chord:chord,scope:.globalPreference,owner:ownID,name:"XTools",
+                action:"启动/停止短录屏",source:"截图录屏快捷键配置 · 注册状态需在截图录屏页确认"))
         }
         struct StoredToolHotKey: Decodable {
             let command: XToolsCommand

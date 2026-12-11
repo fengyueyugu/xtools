@@ -14,7 +14,7 @@ enum ToolPage: String, CaseIterable, Identifiable {
         case .windowGather: "窗口汇聚"
         case .menuBar: "菜单栏设置"
         case .shortcuts: "快捷键查询"
-        case .screenshots: "截图设置"
+        case .screenshots: "截图录屏"
         case .fans: "风扇控制"
         case .gestures: "触控板手势"
         case .finder: "Finder 扩展"
