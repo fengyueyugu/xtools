@@ -34,14 +34,15 @@ struct WindowGatherView: View {
     }
 
     private var targetDisplayBanner: some View {
-        HStack(spacing: 12) {
-            Image(systemName: controller.targetDisplay?.rightOfNotch == nil ? "display" : "laptopcomputer")
+        let workbenchDisplay = controller.workbenchDisplay
+        return HStack(spacing: 12) {
+            Image(systemName: workbenchDisplay?.rightOfNotch == nil ? "display" : "laptopcomputer")
                 .font(.system(size: 20, weight: .medium))
                 .foregroundStyle(accent)
             VStack(alignment: .leading, spacing: 3) {
-                Text(controller.targetDisplay?.name ?? "未检测到显示器").font(.headline)
-                if let display = controller.targetDisplay {
-                    Text(display.sizeLabel + " · 当前显示器")
+                Text(workbenchDisplay?.name ?? "未检测到显示器").font(.headline)
+                if let display = workbenchDisplay {
+                    Text(display.sizeLabel + " · 工作台所在显示器")
                         .font(.caption)
                         .workbenchSecondaryText()
                 }
@@ -88,9 +89,9 @@ struct WindowGatherView: View {
             }
             Image(systemName: "chevron.right").font(.caption2).workbenchTertiaryText()
             stepBadge(number: 2, title: "桌面与布局", active: controller.step == .chooseTarget, completed: controller.step == .active) {
-                if !controller.selectedPIDs.isEmpty { controller.proceedToTargetStep() }
+                if !controller.draftApps.isEmpty { controller.proceedToTargetStep() }
             }
-            .disabled(controller.selectedPIDs.isEmpty)
+            .disabled(controller.draftApps.isEmpty)
             Image(systemName: "chevron.right").font(.caption2).workbenchTertiaryText()
             stepBadge(number: 3, title: "管理分组", active: controller.step == .active, completed: false) {
                 controller.showGroups()
@@ -136,7 +137,7 @@ struct WindowGatherView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(controller.editingGroup.map { "调整" + $0.name + "的应用" } ?? "选择要汇聚的应用").font(.headline)
-                    Text("已选择 \(controller.selectedPIDs.count) / \(controller.runningApps.count) 个正在运行的应用")
+                    Text("已选择 \(controller.draftApps.count) / \(controller.runningApps.count) 个正在运行的应用")
                         .font(.caption).workbenchSecondaryText()
                 }
                 Spacer()
@@ -145,14 +146,14 @@ struct WindowGatherView: View {
                     .disabled(controller.runningApps.isEmpty)
                 Button("清空") { controller.clearSelection() }
                     .workbenchActionButton().controlSize(.small)
-                    .disabled(controller.selectedPIDs.isEmpty)
+                    .disabled(controller.draftApps.isEmpty)
                 Button {
                     controller.proceedToTargetStep()
                 } label: {
                     Label("下一步", systemImage: "arrow.right")
                 }
                 .workbenchActionButton(primary: true)
-                .disabled(controller.selectedPIDs.isEmpty)
+                .disabled(controller.draftApps.isEmpty)
             }
 
             if controller.runningApps.isEmpty {
@@ -172,7 +173,7 @@ struct WindowGatherView: View {
     }
 
     private func appCard(_ app: GatherableApp) -> some View {
-        let selected = controller.selectedPIDs.contains(app.pid)
+        let selected = controller.draftPIDs.contains(app.pid)
         return Button {
             controller.toggleAppSelection(app.pid)
         } label: {
@@ -244,7 +245,7 @@ struct WindowGatherView: View {
                     Label(gatherActionTitle, systemImage: "macwindow.on.rectangle")
                 }
                 .workbenchActionButton(primary: true)
-                .disabled(!trusted || controller.selectedPIDs.isEmpty || controller.isBusy)
+                .disabled(!trusted || controller.draftApps.isEmpty || controller.isBusy || controller.isPreviewingStage)
             }
             if let notice = controller.statusNotice {
                 VStack(alignment: .leading, spacing: 6) {
@@ -266,9 +267,14 @@ struct WindowGatherView: View {
                 Label(controller.title(for: group), systemImage: "macwindow.on.rectangle")
                     .font(.headline)
             } else {
+                if controller.availableDisplays.count > 1
+                    || (controller.targetDisplay == nil && !controller.availableDisplays.isEmpty) {
+                    displayChoices
+                }
                 desktopChoices
-                customStageChoice
             }
+            Divider()
+            stageScopeChoices
             Divider()
             WindowGatherLayoutEditor(controller: controller)
         }
@@ -280,7 +286,34 @@ struct WindowGatherView: View {
         if controller.isBusy { return "正在汇聚…" }
         if !controller.placementIssues.isEmpty { return "重试汇聚（\(controller.selectedPIDs.count) 个应用）" }
         if controller.editingGroup != nil { return "应用分组设置" }
-        return "开始汇聚（\(controller.selectedPIDs.count) 个应用）"
+        return "开始汇聚（\(controller.draftApps.count) 个应用）"
+    }
+
+    private var displayChoices: some View {
+        HStack {
+            Text("目标显示器").font(.headline)
+            Spacer()
+            Menu {
+                ForEach(controller.availableDisplays) { display in
+                    Button { controller.selectDisplay(display.id) } label: {
+                        let title = display.name + " · " + display.sizeLabel
+                        if display.id == controller.targetDisplay?.id {
+                            Label(title, systemImage: "checkmark")
+                        } else {
+                            Text(title)
+                        }
+                    }
+                }
+            } label: {
+                Label(controller.targetDisplay?.name ?? "选择显示器", systemImage: "display")
+                    .font(.callout.weight(.medium))
+            }
+            .menuStyle(.borderedButton)
+            .fixedSize()
+            .accessibilityLabel("目标显示器")
+            .accessibilityValue(controller.targetDisplay?.name ?? "请选择显示器")
+        }
+        .disabled(controller.isBusy)
     }
 
     private var desktopChoices: some View {
@@ -288,6 +321,7 @@ struct WindowGatherView: View {
             Text("选择目标桌面").font(.headline)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 155), spacing: 10)], spacing: 10) {
                 ForEach(controller.availableSpaces) { space in spaceChoiceCard(space) }
+                if !controller.availableSpaces.contains(where: \.isCurrent) { currentDesktopFallback }
                 newBlankSpaceCard
             }
             if !controller.groups.isEmpty {
@@ -316,30 +350,72 @@ struct WindowGatherView: View {
         .disabled(controller.isBusy)
     }
 
-    private var customStageChoice: some View {
-        let selected = controller.targetChoice == .customStage
-        return HStack(spacing: 12) {
-            Image(systemName: "plus.rectangle.on.rectangle")
-                .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(accent)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("在当前桌面自定义汇聚区域").font(.callout.weight(.semibold))
-                let size = controller.customStageAppKitFrame.size
-                Text("\(Int(size.width.rounded())) × \(Int(size.height.rounded())) 点")
-                    .font(.caption).workbenchSecondaryText()
+    private var currentDesktopFallback: some View {
+        let selected = controller.targetChoice == .currentDesktop
+        return Button { controller.selectTarget(.currentDesktop) } label: {
+            HStack {
+                Label("当前桌面", systemImage: "macwindow")
+                Spacer()
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(selected ? accent : WorkbenchColors.tertiaryText(for: scheme))
             }
-            Spacer()
-            Button(controller.isPreviewingStage ? "调整区域框" : "框选自定义区域") {
-                controller.openNewStageWindow()
-            }
-            .workbenchActionButton(primary: selected)
-            .controlSize(.small)
+            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: 60)
+            .background(selected ? accent.opacity(0.12) : .primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
         }
-        .padding(12)
-        .background(selected ? accent.opacity(0.09) : .primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 12))
-        .contentShape(Rectangle())
-        .onTapGesture { controller.selectTarget(.customStage) }
+        .buttonStyle(WorkbenchPress())
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var stageScopeChoices: some View {
+        let custom = controller.customStageAppKitFrame
+        let detail = custom.map { "\(Int($0.width.rounded())) × \(Int($0.height.rounded())) 点 · 点击调整" }
+            ?? "拖动区域框选择位置和大小"
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("汇聚范围").font(.headline)
+            HStack(spacing: 10) {
+                scopeCard("铺满桌面", detail: "使用目标桌面的可用区域",
+                          symbol: "arrow.up.left.and.arrow.down.right.rectangle", selected: custom == nil) {
+                    controller.useFullStage()
+                }
+                scopeCard("自定义区域", detail: detail, symbol: "viewfinder", selected: custom != nil) {
+                    controller.openStageEditor()
+                }
+            }
+        }
         .disabled(controller.isBusy)
+    }
+
+    private func scopeCard(_ title: String, detail: String, symbol: String, selected: Bool,
+                           action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(alignment: .center, spacing: 10) {
+                Image(systemName: symbol)
+                    .font(.system(size: 19, weight: .medium))
+                    .foregroundStyle(selected ? accent : .secondary)
+                    .frame(width: 25, height: 25)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).font(.callout.weight(.semibold))
+                    Text(detail).font(.caption).workbenchSecondaryText()
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(selected ? accent : WorkbenchColors.tertiaryText(for: scheme))
+                    .accessibilityHidden(true)
+            }
+            .padding(11)
+            .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+            .background(selected ? accent.opacity(0.12) : .primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10).strokeBorder(selected ? accent.opacity(0.52) : .primary.opacity(0.10))
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(WorkbenchPress())
+        .accessibilityLabel(title)
+        .accessibilityValue(detail)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func spaceChoiceCard(_ space: DisplaySpaceInfo) -> some View {

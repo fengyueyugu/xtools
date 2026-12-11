@@ -111,6 +111,9 @@ import ApplicationServices
         let offSpace = group.location.spaceID == nil ? [] : prepared.offSpace
         let items = eligible.map(\.item) + offSpace
         let frames = Dictionary(uniqueKeysWithValues: items.map { ($0.pid, group.frame(for: $0.pid, in: frame)) })
+        let displays = NSScreen.screens.compactMap(MenuBarDisplay.init(screen:))
+        let bounds = displays.map(\.bounds)
+        let targetIndex = displays.firstIndex { $0.id == display.id }
         var proxies = Dictionary(uniqueKeysWithValues: eligible.map { ($0.item.pid, $0) })
         if let space = group.location.spaceID {
             let moving = items.filter { !belongs($0, to: space, on: display) }
@@ -148,8 +151,13 @@ import ApplicationServices
             let proxy = proxies[pid]?.element
             if let proxy { WindowGatherAX.setFrame(slot, on: proxy) }
             let actual = proxy.flatMap(WindowGatherAX.frame(of:)) ?? serverWindow(for: item)?.frame
-            guard let actual, !actual.intersection(display.bounds).isEmpty else {
+            guard let actual else {
                 result.issues[pid] = "系统暂未返回窗口位置"
+                continue
+            }
+            guard let targetIndex, !actual.intersection(display.bounds).isEmpty,
+                  WindowGatherGeometry.matchingDisplayIndex(forAXRect: actual, displayAXBounds: bounds) == targetIndex else {
+                result.issues[pid] = "窗口未到达目标显示器"
                 continue
             }
             if let space = group.location.spaceID, !belongs(item, to: space, on: display) {

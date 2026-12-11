@@ -40,6 +40,10 @@ import SwiftUI
             self.model.page = .windowGather
             self.presentPanel(on: self.screen(for: display))
         }
+        model.windowGather.onGatheringCompleted = { [weak self] in
+            guard let self, self.model.page == .windowGather else { return }
+            self.window?.close()
+        }
         model.showGestureBindings = { [weak self] in self?.showPanel() }
         model.screenshots.onNeedsAttention = { [weak self] in
             guard let self else { return }
@@ -235,6 +239,7 @@ import SwiftUI
     func windowWillClose(_ notification: Notification) {
         guard notification.object as? NSWindow === window else { return }
         window = nil
+        model.windowGather.closeStagePreview()
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

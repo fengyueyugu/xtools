@@ -15,16 +15,25 @@ enum WindowGatherMode: String, CaseIterable, Equatable {
 
 enum WindowGatherPreset: String, CaseIterable, Identifiable {
     case columns = "左右两等分"
+    case threeColumns = "左右三等分"
     case rows = "上下两等分"
     case quadrants = "四等分"
 
     var id: Self { self }
-    var hasColumnDivider: Bool { self != .rows }
-    var hasRowDivider: Bool { self != .columns }
+    var hasRowDivider: Bool { self == .rows || self == .quadrants }
+
+    var defaultColumnDividers: [CGFloat] {
+        switch self {
+        case .columns, .quadrants: [0.5]
+        case .threeColumns: [1.0 / 3, 2.0 / 3]
+        case .rows: []
+        }
+    }
 
     var regions: [String] {
         switch self {
         case .columns: ["左侧", "右侧"]
+        case .threeColumns: ["左侧", "中间", "右侧"]
         case .rows: ["上方", "下方"]
         case .quadrants: ["左上", "右上", "左下", "右下"]
         }
@@ -33,7 +42,7 @@ enum WindowGatherPreset: String, CaseIterable, Identifiable {
 
 struct WindowGatherLayout: Equatable {
     private(set) var preset: WindowGatherPreset = .columns
-    private(set) var columns: CGFloat = 0.5
+    private(set) var columnDividers = WindowGatherPreset.columns.defaultColumnDividers
     private(set) var rows: CGFloat = 0.5
     private(set) var assignments: [pid_t: Int] = [:]
     private var manualAssignments: Set<pid_t> = []
@@ -41,19 +50,27 @@ struct WindowGatherLayout: Equatable {
     mutating func choose(_ preset: WindowGatherPreset, members: [pid_t]) {
         guard self.preset != preset else { return }
         self.preset = preset
-        columns = 0.5
+        columnDividers = preset.defaultColumnDividers
         rows = 0.5
         assignments = assignments.filter { manualAssignments.contains($0.key) }
         reconcile(members)
     }
 
-    mutating func setDivider(vertical: Bool, fraction: CGFloat, stageSize: CGSize) {
+    mutating func setDivider(vertical: Bool, index: Int = 0, fraction: CGFloat, stageSize: CGSize) {
         guard fraction.isFinite else { return }
-        let extent = vertical ? stageSize.width : stageSize.height
-        let smallestRegion: CGFloat = vertical ? 220 : 160
-        let minimum = min(0.45, max(0.18, smallestRegion / max(1, extent)))
-        let ratio = min(1 - minimum, max(minimum, fraction))
-        if vertical { columns = ratio } else { rows = ratio }
+        if vertical {
+            guard columnDividers.indices.contains(index) else { return }
+            let maximumMinimum = 0.9 / CGFloat(columnDividers.count + 1)
+            let minimum = min(maximumMinimum, max(0.18, 220 / max(1, stageSize.width)))
+            let before = index > 0 ? columnDividers[index - 1] : 0
+            let after = index + 1 < columnDividers.count ? columnDividers[index + 1] : 1
+            // On a smaller display, preserve the other divider's position.
+            let localMinimum = min(minimum, columnDividers[index] - before, after - columnDividers[index])
+            columnDividers[index] = min(after - localMinimum, max(before + localMinimum, fraction))
+        } else if preset.hasRowDivider {
+            let minimum = min(0.45, max(0.18, 160 / max(1, stageSize.height)))
+            rows = min(1 - minimum, max(minimum, fraction))
+        }
     }
 
     mutating func reconcile(_ members: [pid_t]) {
@@ -82,17 +99,19 @@ struct WindowGatherLayout: Equatable {
 
     /// Layout coordinates start at the upper left, like AX and the SwiftUI layout editor.
     func frames(in bounds: CGRect) -> [CGRect] {
-        let x = min(bounds.maxX, max(bounds.minX, (bounds.minX + bounds.width * columns).rounded()))
+        let edges = [bounds.minX] + columnDividers.map {
+            min(bounds.maxX, max(bounds.minX, (bounds.minX + bounds.width * $0).rounded()))
+        } + [bounds.maxX]
+        let columns = zip(edges, edges.dropFirst()).map { left, right in
+            CGRect(x: left, y: bounds.minY, width: right - left, height: bounds.height)
+        }
         let y = min(bounds.maxY, max(bounds.minY, (bounds.minY + bounds.height * rows).rounded()))
-        let left = CGRect(x: bounds.minX, y: bounds.minY, width: x - bounds.minX, height: bounds.height)
-        let right = CGRect(x: x, y: bounds.minY, width: bounds.maxX - x, height: bounds.height)
         let top = CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: y - bounds.minY)
         let bottom = CGRect(x: bounds.minX, y: y, width: bounds.width, height: bounds.maxY - y)
         switch preset {
-        case .columns: return [left, right]
+        case .columns, .threeColumns: return columns
         case .rows: return [top, bottom]
-        case .quadrants: return [left.intersection(top), right.intersection(top),
-                                 left.intersection(bottom), right.intersection(bottom)]
+        case .quadrants: return columns.map { $0.intersection(top) } + columns.map { $0.intersection(bottom) }
         }
     }
 }
@@ -115,7 +134,7 @@ struct WindowGatherGroup: Identifiable, Equatable {
     let id: UUID
     let number: Int
     let location: WindowGatherLocation
-    let customFrame: CGRect?
+    var customFrame: CGRect?
     var mode: WindowGatherMode
     var layout: WindowGatherLayout
     private(set) var apps: [GatheredAppItem] = []

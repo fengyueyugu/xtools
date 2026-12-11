@@ -11,7 +11,7 @@ enum WindowGatherStep: Int {
 enum WindowGatherTargetChoice: Equatable {
     case existingSpace(DisplaySpaceInfo)
     case newBlankDesktop
-    case customStage
+    case currentDesktop
     case group(UUID)
 }
 
@@ -24,23 +24,28 @@ struct WindowGatherIssue: Identifiable {
 @MainActor final class WindowGatherController: ObservableObject {
     @Published private(set) var step: WindowGatherStep = .selectApps
     @Published private(set) var targetDisplay: MenuBarDisplay?
+    @Published private(set) var availableDisplays: [MenuBarDisplay] = []
     @Published private(set) var availableSpaces: [DisplaySpaceInfo] = []
     @Published private(set) var runningApps: [GatherableApp] = []
     @Published private(set) var selectedPIDs: Set<pid_t> = []
     @Published private(set) var targetChoice: WindowGatherTargetChoice = .newBlankDesktop
-    @Published private(set) var customStageAppKitFrame: CGRect = .zero
+    @Published private(set) var customStageAppKitFrame: CGRect?
+    @Published private(set) var previewStageAppKitFrame: CGRect?
     @Published private(set) var draftMode = WindowGatherMode.maximized
     @Published private(set) var draftLayout = WindowGatherLayout()
     @Published private(set) var editingGroupID: UUID?
     @Published private(set) var statusNotice: String?
     @Published private(set) var placementIssues: [WindowGatherIssue] = []
-    @Published private(set) var isPreviewingStage = false
     @Published private(set) var isBusy = false
     @Published private var groupStore = WindowGatherGroups()
+    @Published private var excludedDraftPIDs: Set<pid_t> = []
 
     var onOpenWorkbench: ((MenuBarDisplay?) -> Void)?
+    var onGatheringCompleted: (() -> Void)?
 
     private var draftToken = UUID()
+    private var workbenchDisplayID: String?
+    private var selectedDisplayID: String?
     private var stagePreviewWindow: GatherStagePreviewWindow?
     private var switchers: [UUID: GatherSwitcherWindow] = [:]
     private var observations: [NSObjectProtocol] = []
@@ -49,23 +54,36 @@ struct WindowGatherIssue: Identifiable {
     var isActive: Bool { !groups.isEmpty }
     var assignedAppCount: Int { groups.reduce(0) { $0 + $1.apps.count } }
     var editingGroup: WindowGatherGroup? { editingGroupID.flatMap(groupStore.group(id:)) }
+    var isPreviewingStage: Bool { previewStageAppKitFrame != nil }
+    var workbenchDisplay: MenuBarDisplay? { availableDisplays.first { $0.id == workbenchDisplayID } }
 
-    var draftApps: [GatherableApp] {
+    var draftPIDs: Set<pid_t> {
         var pids = selectedPIDs
         if editingGroupID == nil, let target = destinationGroup {
             pids.formUnion(target.apps.map(\.pid))
         }
-        return runningApps.filter { pids.contains($0.pid) }
+        return pids.subtracting(excludedDraftPIDs)
+    }
+
+    var draftApps: [GatherableApp] {
+        let included = draftPIDs
+        return runningApps.filter { included.contains($0.pid) }
+    }
+
+    private var draftDisplay: MenuBarDisplay? {
+        if let group = destinationGroup { return display(for: group.location.displayID) }
+        return targetDisplay
     }
 
     private var destinationGroup: WindowGatherGroup? {
         switch targetChoice {
         case .group(let id): return groupStore.group(id: id)
         case .existingSpace(let space):
+            guard customStageAppKitFrame == nil else { return nil }
             return groups.first {
                 $0.customFrame == nil && $0.location.displayID == targetDisplay?.id && $0.location.spaceID == space.spaceID
             }
-        case .customStage, .newBlankDesktop: return nil
+        case .currentDesktop, .newBlankDesktop: return nil
         }
     }
 
@@ -106,15 +124,49 @@ struct WindowGatherIssue: Identifiable {
     }
 
     func updateTargetScreen(_ screen: NSScreen?) {
-        guard !isBusy, let screen = screen ?? NSScreen.main ?? NSScreen.screens.first,
+        guard let screen = screen ?? NSScreen.main ?? NSScreen.screens.first,
               let display = MenuBarDisplay(screen: screen) else { return }
-        let changed = targetDisplay?.id != display.id
-        targetDisplay = display
-        if changed || customStageAppKitFrame == .zero {
-            customStageAppKitFrame = WindowGatherGeometry.defaultStageFrame(visibleAppKitFrame: display.visibleFrame)
-            if case .existingSpace = targetChoice { selectTarget(.newBlankDesktop) }
+        workbenchDisplayID = display.id
+        guard !isBusy else { return }
+        if selectedDisplayID == nil {
+            if targetDisplay?.id != display.id, case .existingSpace = targetChoice {
+                selectTarget(.newBlankDesktop)
+            }
+            updateDraftDisplay(display)
         }
         refreshDiscovery()
+    }
+
+    func selectDisplay(_ id: String) {
+        guard !isBusy, editingGroupID == nil, let display = display(for: id) else { return }
+        if targetDisplay?.id != id {
+            switch targetChoice {
+            case .existingSpace, .group: selectTarget(.newBlankDesktop)
+            case .currentDesktop, .newBlankDesktop: break
+            }
+        }
+        selectedDisplayID = id
+        updateDraftDisplay(display)
+        statusNotice = nil
+        reconcileLayout()
+    }
+
+    private func updateDraftDisplay(_ display: MenuBarDisplay?) {
+        if targetDisplay?.id != display?.id {
+            closeStagePreview()
+            if let old = targetDisplay, let display, let custom = customStageAppKitFrame {
+                let translated = custom.offsetBy(dx: display.visibleFrame.minX - old.visibleFrame.minX,
+                                                 dy: display.visibleFrame.minY - old.visibleFrame.minY)
+                customStageAppKitFrame = WindowGatherGeometry.clampStageFrame(translated, within: display.visibleFrame)
+            }
+        }
+        targetDisplay = display
+        availableSpaces = display.map { WindowGatherSpaceManager.listSpaces(for: $0.id) } ?? []
+    }
+
+    private func pinDisplay(for group: WindowGatherGroup) {
+        selectedDisplayID = group.location.displayID
+        updateDraftDisplay(display(for: group.location.displayID))
     }
 
     func group(id: UUID) -> WindowGatherGroup? { groupStore.group(id: id) }
@@ -134,19 +186,13 @@ struct WindowGatherIssue: Identifiable {
     func refreshDiscovery() {
         let screens = NSScreen.screens
         let displays = screens.compactMap(MenuBarDisplay.init(screen:))
-        targetDisplay = displays.first { $0.id == targetDisplay?.id } ?? displays.first
-        guard let targetDisplay else {
-            availableSpaces = []
-            runningApps = []
-            return
-        }
-        availableSpaces = WindowGatherSpaceManager.listSpaces(for: targetDisplay.id)
-        if customStageAppKitFrame == .zero {
-            customStageAppKitFrame = WindowGatherGeometry.defaultStageFrame(visibleAppKitFrame: targetDisplay.visibleFrame)
+        availableDisplays = displays
+        if let selectedDisplayID {
+            updateDraftDisplay(displays.first { $0.id == selectedDisplayID })
+            if targetDisplay == nil, statusNotice == nil { statusNotice = "目标显示器已断开，请重新选择。" }
         } else {
-            customStageAppKitFrame = WindowGatherGeometry.clampStageFrame(customStageAppKitFrame, within: targetDisplay.visibleFrame)
+            updateDraftDisplay(displays.first { $0.id == workbenchDisplayID } ?? displays.first)
         }
-
         let displayBounds = displays.map(\.bounds)
         let ownPID = ProcessInfo.processInfo.processIdentifier
 
@@ -193,6 +239,7 @@ struct WindowGatherIssue: Identifiable {
 
         let livePIDs = Set(runningApps.map(\.pid))
         selectedPIDs = selectedPIDs.intersection(livePIDs)
+        excludedDraftPIDs.formIntersection(livePIDs)
 
         if case .existingSpace(let picked) = targetChoice,
            !availableSpaces.contains(where: { $0.spaceID == picked.spaceID }), statusNotice == nil {
@@ -203,18 +250,34 @@ struct WindowGatherIssue: Identifiable {
 
     func toggleAppSelection(_ pid: pid_t) {
         guard !isBusy else { return }
-        if !selectedPIDs.insert(pid).inserted { selectedPIDs.remove(pid) }
+        if draftPIDs.contains(pid) {
+            removeDraftApp(pid)
+        } else {
+            selectedPIDs.insert(pid)
+            excludedDraftPIDs.remove(pid)
+            reconcileLayout()
+        }
+    }
+
+    func removeDraftApp(_ pid: pid_t) {
+        guard !isBusy, draftApps.contains(where: { $0.pid == pid }) else { return }
+        selectedPIDs.remove(pid)
+        excludedDraftPIDs.insert(pid)
+        placementIssues.removeAll { $0.id == pid }
+        if placementIssues.isEmpty { statusNotice = nil }
         reconcileLayout()
     }
 
     func selectAllApps() {
         guard !isBusy else { return }
         selectedPIDs = Set(runningApps.map(\.pid))
+        excludedDraftPIDs.removeAll()
         reconcileLayout()
     }
 
     func clearSelection() {
         guard !isBusy else { return }
+        excludedDraftPIDs.formUnion(draftPIDs)
         selectedPIDs.removeAll()
         reconcileLayout()
     }
@@ -222,7 +285,7 @@ struct WindowGatherIssue: Identifiable {
     func proceedToTargetStep() {
         guard !isBusy else { return }
         refreshDiscovery()
-        guard !selectedPIDs.isEmpty else {
+        guard !draftApps.isEmpty else {
             statusNotice = "请先选择要汇聚的应用。"
             return
         }
@@ -250,7 +313,10 @@ struct WindowGatherIssue: Identifiable {
         closeStagePreview()
         editingGroupID = nil
         targetChoice = .newBlankDesktop
+        selectedDisplayID = nil
         selectedPIDs = []
+        excludedDraftPIDs = []
+        customStageAppKitFrame = nil
         draftMode = .maximized
         draftLayout = WindowGatherLayout()
         draftToken = UUID()
@@ -270,7 +336,10 @@ struct WindowGatherIssue: Identifiable {
         }
         editingGroupID = id
         targetChoice = .group(id)
+        pinDisplay(for: group)
         selectedPIDs = Set(group.apps.map(\.pid))
+        excludedDraftPIDs = []
+        customStageAppKitFrame = group.customFrame
         draftMode = group.mode
         draftLayout = group.layout
         draftToken = UUID()
@@ -284,14 +353,19 @@ struct WindowGatherIssue: Identifiable {
     func selectTarget(_ choice: WindowGatherTargetChoice) {
         guard !isBusy, editingGroupID == nil, choice != targetChoice else { return }
         let previous = destinationGroup
+        closeStagePreview()
+        if previous != nil { customStageAppKitFrame = nil }
         targetChoice = choice
         statusNotice = nil
         placementIssues = []
-        if choice != .customStage { closeStagePreview() }
-        if let group = destinationGroup, group.id != previous?.id {
-            draftMode = group.mode
-            draftLayout = group.layout
-        } else if previous != nil, destinationGroup == nil {
+        if let group = destinationGroup {
+            if case .group = choice { pinDisplay(for: group) }
+            if group.id != previous?.id {
+                draftMode = group.mode
+                draftLayout = group.layout
+                customStageAppKitFrame = group.customFrame
+            }
+        } else if previous != nil {
             draftMode = .maximized
             draftLayout = WindowGatherLayout()
         }
@@ -308,17 +382,10 @@ struct WindowGatherIssue: Identifiable {
         draftLayout.choose(preset, members: draftApps.map(\.pid))
     }
 
-    func moveDivider(vertical: Bool, fraction: CGFloat) {
-        guard !isBusy else { return }
-        let size: CGSize
-        if let group = destinationGroup, let display = display(for: group.location.displayID) {
-            size = stageFrame(for: group, on: display).size
-        } else if targetChoice == .customStage {
-            size = customStageAppKitFrame.size
-        } else {
-            size = targetDisplay.map { WindowGatherGeometry.defaultStageFrame(visibleAppKitFrame: $0.visibleFrame).size } ?? .zero
-        }
-        draftLayout.setDivider(vertical: vertical, fraction: fraction, stageSize: size)
+    func moveDivider(vertical: Bool, index: Int = 0, fraction: CGFloat) {
+        guard !isBusy, let display = draftDisplay else { return }
+        let size = stageFrame(customFrame: customStageAppKitFrame, on: display).size
+        draftLayout.setDivider(vertical: vertical, index: index, fraction: fraction, stageSize: size)
     }
 
     func layoutDragPayload(for pid: pid_t) -> String { draftToken.uuidString + "/" + String(pid) }
@@ -342,72 +409,83 @@ struct WindowGatherIssue: Identifiable {
         if next != draftLayout { draftLayout = next }
     }
 
-    func openNewStageWindow() {
+    func useFullStage() {
         guard !isBusy else { return }
-        selectTarget(.customStage)
-        guard let targetDisplay else { return }
-        if customStageAppKitFrame == .zero {
-            customStageAppKitFrame = WindowGatherGeometry.defaultStageFrame(visibleAppKitFrame: targetDisplay.visibleFrame)
-        } else {
-            customStageAppKitFrame = WindowGatherGeometry.clampStageFrame(customStageAppKitFrame, within: targetDisplay.visibleFrame)
-        }
+        closeStagePreview()
+        customStageAppKitFrame = nil
+        reconcileLayout()
+    }
 
+    func openStageEditor() {
+        guard !isBusy, let display = draftDisplay else { return }
         if let existing = stagePreviewWindow {
-            existing.setFrame(customStageAppKitFrame, display: true)
             existing.makeKeyAndOrderFront(nil)
-            isPreviewingStage = true
             return
         }
-
+        let desktop = WindowGatherGeometry.defaultStageFrame(visibleAppKitFrame: display.visibleFrame)
+        let initial = customStageAppKitFrame ?? desktop.insetBy(dx: desktop.width * 0.13, dy: desktop.height * 0.12)
+        let frame = WindowGatherGeometry.clampStageFrame(initial, within: display.visibleFrame)
         let window = GatherStagePreviewWindow(
-            contentRect: customStageAppKitFrame,
-            styleMask: [.titled, .resizable, .fullSizeContentView],
+            contentRect: frame,
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         window.title = "汇聚目标窗口"
         window.titleVisibility = .hidden
         configureGlassWindow(window)
-        window.minSize = NSSize(width: 420, height: 300)
+        window.minSize = NSSize(width: min(420, display.visibleFrame.width), height: min(300, display.visibleFrame.height))
+        window.maxSize = display.visibleFrame.size
+        window.setFrame(frame, display: false)
         window.level = .floating
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
-        window.onFrameChanged = { [weak self] newFrame in
-            Task { @MainActor [weak self] in
-                guard let self, let display = self.targetDisplay else { return }
-                self.customStageAppKitFrame = WindowGatherGeometry.clampStageFrame(newFrame, within: display.visibleFrame)
-            }
+        window.onFrameChanged = { [weak self, weak window] newFrame in
+            guard let self, let window, self.stagePreviewWindow === window else { return }
+            let clamped = WindowGatherGeometry.clampStageFrame(newFrame, within: display.visibleFrame)
+            self.previewStageAppKitFrame = clamped
+            if clamped != newFrame { window.setFrame(clamped, display: true) }
+        }
+        window.onClose = { [weak self, weak window] in
+            guard let self, let window, self.stagePreviewWindow === window else { return }
+            self.stagePreviewWindow = nil
+            self.previewStageAppKitFrame = nil
         }
         window.contentView = NSHostingView(rootView: GatherStagePreviewContent(
             controller: self,
-            confirm: { [weak self] in self?.startGathering() },
+            confirm: { [weak self, weak window] in
+                guard let self, let window, self.stagePreviewWindow === window else { return }
+                self.customStageAppKitFrame = WindowGatherGeometry.clampStageFrame(window.frame, within: display.visibleFrame)
+                self.closeStagePreview()
+                self.reconcileLayout()
+            },
             cancel: { [weak self] in self?.closeStagePreview() }
         ))
         stagePreviewWindow = window
-        isPreviewingStage = true
+        previewStageAppKitFrame = frame
         window.makeKeyAndOrderFront(nil)
     }
 
     func closeStagePreview() {
-        stagePreviewWindow?.orderOut(nil)
+        let preview = stagePreviewWindow
         stagePreviewWindow = nil
-        isPreviewingStage = false
+        previewStageAppKitFrame = nil
+        preview?.close()
     }
 
     func startGathering() {
-        guard !isBusy else { return }
+        guard !isBusy, !isPreviewingStage else { return }
         guard AXIsProcessTrusted() else {
             statusNotice = "窗口汇聚需要辅助功能权限。"
             return
         }
         let previous = destinationGroup
-        let destination = previous.flatMap { display(for: $0.location.displayID) } ?? targetDisplay
-        guard let destination, previous == nil || previous?.location.displayID == destination.id else {
+        guard let destination = draftDisplay else {
             statusNotice = "目标显示器已断开。"
             return
         }
         let requested = draftApps
-        guard !selectedPIDs.isEmpty, !requested.isEmpty else {
+        guard !requested.isEmpty else {
             statusNotice = "请先选择要汇聚的应用。"
             return
         }
@@ -415,14 +493,13 @@ struct WindowGatherIssue: Identifiable {
             let saved = owner(of: app.pid)?.apps.first { $0.pid == app.pid }
             return WindowGatherPlacement.Request(pid: app.pid, name: app.name, preferred: saved)
         }
-        let sourceBounds = targetDisplay?.bounds
+        let sourceBounds = workbenchDisplay?.bounds ?? targetDisplay?.bounds
         let originalSpace = WindowGatherSpaceManager.currentSpaceID(for: destination.id)
         let choice = targetChoice
         let mode = draftMode, layout = draftLayout
-        let customFrame = choice == .customStage
-            ? WindowGatherGeometry.clampStageFrame(stagePreviewWindow?.frame ?? customStageAppKitFrame, within: destination.visibleFrame)
-            : previous?.customFrame
-        closeStagePreview()
+        let customFrame = customStageAppKitFrame.map {
+            WindowGatherGeometry.clampStageFrame($0, within: destination.visibleFrame)
+        }
         isBusy = true
         placementIssues = []
         statusNotice = "正在识别 \(requested.count) 个应用的窗口…"
@@ -457,7 +534,7 @@ struct WindowGatherIssue: Identifiable {
                     let transition = await WindowGatherSpaceManager.createAndSwitchToNewBlankSpace(on: destination)
                     guard transition.succeeded else { self.statusNotice = transition.message; return }
                     space = transition.targetSpaceID
-                case .customStage:
+                case .currentDesktop:
                     space = WindowGatherSpaceManager.currentSpaceID(for: destination.id)
                 case .group:
                     self.statusNotice = "所选分组已解散，请重新选择目标。"
@@ -467,6 +544,7 @@ struct WindowGatherIssue: Identifiable {
 
             let location = WindowGatherLocation(displayID: destination.id, spaceID: space)
             var group = previous ?? self.groupStore.create(at: location, customFrame: customFrame, mode: mode, layout: layout)
+            group.customFrame = customFrame
             group.mode = mode
             group.layout = layout
             let stageAX = self.stageAXFrame(for: group, on: destination)
@@ -491,12 +569,16 @@ struct WindowGatherIssue: Identifiable {
             if self.placementIssues.isEmpty {
                 self.step = .active
                 self.targetChoice = .newBlankDesktop
+                self.selectedDisplayID = nil
                 self.selectedPIDs = []
+                self.excludedDraftPIDs = []
+                self.customStageAppKitFrame = nil
                 self.draftLayout = WindowGatherLayout()
                 self.draftMode = .maximized
             } else {
                 self.step = .chooseTarget
                 self.targetChoice = .group(group.id)
+                self.pinDisplay(for: group)
                 self.selectedPIDs = Set(self.placementIssues.map(\.id))
             }
             self.layoutSwitcherWindow()
@@ -505,9 +587,11 @@ struct WindowGatherIssue: Identifiable {
             if !result.constrained.isEmpty { notice += " \(result.constrained.joined(separator: "、"))受窗口尺寸限制。" }
             self.statusNotice = notice
             self.restoreRegionFronts(group)
-            if self.placementIssues.isEmpty,
-               let first = placed.first(where: { $0.pid == group.activePID }) ?? placed.first {
-                self.focusWindow(first, in: group, on: destination)
+            if self.placementIssues.isEmpty {
+                self.onGatheringCompleted?()
+                if let first = placed.first(where: { $0.pid == group.activePID }) ?? placed.first {
+                    self.focusWindow(first, in: group, on: destination)
+                }
             }
         }
     }
@@ -623,6 +707,7 @@ struct WindowGatherIssue: Identifiable {
 
     private func applicationExited(_ pid: pid_t) {
         selectedPIDs.remove(pid)
+        excludedDraftPIDs.remove(pid)
         runningApps.removeAll { $0.pid == pid }
         groupStore.removeApp(pid)
         groupsChanged()
@@ -656,8 +741,8 @@ struct WindowGatherIssue: Identifiable {
         NSRunningApplication(processIdentifier: pid)?.icon ?? NSWorkspace.shared.icon(for: .applicationBundle)
     }
 
-    private func stageFrame(for group: WindowGatherGroup, on display: MenuBarDisplay) -> CGRect {
-        if let custom = group.customFrame {
+    private func stageFrame(customFrame: CGRect?, on display: MenuBarDisplay) -> CGRect {
+        if let custom = customFrame {
             return WindowGatherGeometry.clampStageFrame(custom, within: display.visibleFrame)
         }
         return WindowGatherGeometry.defaultStageFrame(visibleAppKitFrame: display.visibleFrame)
@@ -665,7 +750,7 @@ struct WindowGatherIssue: Identifiable {
 
     private func stageAXFrame(for group: WindowGatherGroup, on display: MenuBarDisplay) -> CGRect {
         let height = WindowGatherGeometry.primaryDisplayHeight(screens: NSScreen.screens.map(\.frame))
-        return WindowGatherGeometry.appKitToAX(stageFrame(for: group, on: display), primaryHeight: height)
+        return WindowGatherGeometry.appKitToAX(stageFrame(customFrame: group.customFrame, on: display), primaryHeight: height)
     }
 
     private func isVisible(_ group: WindowGatherGroup) -> Bool {
@@ -687,20 +772,20 @@ struct WindowGatherIssue: Identifiable {
                 switchers[group.id]?.orderOut(nil)
                 continue
             }
-            let panel = switchers[group.id] ?? makeSwitcher(for: group.id)
             let count = CGFloat(group.apps.count)
             let size = CGSize(width: count * 42 + 112 + 24, height: 48)
             let row = rows[display.id, default: 0]
             let frame = WindowGatherGeometry.switcherBarFrame(visibleAppKitFrame: display.visibleFrame, barSize: size,
                                                               topMargin: 8 + CGFloat(row) * 54)
-            panel.setFrame(frame, display: true)
+            let panel = switchers[group.id] ?? makeSwitcher(for: group.id, frame: frame)
+            if panel.frame != frame { panel.setFrame(frame, display: true) }
             if !panel.isVisible { panel.orderFrontRegardless() }
             rows[display.id] = row + 1
         }
     }
 
-    private func makeSwitcher(for id: UUID) -> GatherSwitcherWindow {
-        let panel = GatherSwitcherWindow(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+    private func makeSwitcher(for id: UUID, frame: CGRect) -> GatherSwitcherWindow {
+        let panel = GatherSwitcherWindow(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
                                         backing: .buffered, defer: false)
         panel.title = "XTools 窗口切换条 · " + (group(id: id)?.name ?? "")
         panel.identifier = NSUserInterfaceItemIdentifier("XToolsGatherSwitcher")
@@ -731,6 +816,7 @@ private final class GatherSwitcherWindow: NSPanel {
 
 private final class GatherStagePreviewWindow: NSWindow, NSWindowDelegate {
     var onFrameChanged: ((CGRect) -> Void)?
+    var onClose: (() -> Void)?
 
     override init(contentRect: NSRect, styleMask style: NSWindow.StyleMask, backing backingStoreType: NSWindow.BackingStoreType, defer flag: Bool) {
         super.init(contentRect: contentRect, styleMask: style, backing: backingStoreType, defer: flag)
@@ -743,6 +829,10 @@ private final class GatherStagePreviewWindow: NSWindow, NSWindowDelegate {
 
     func windowDidResize(_ notification: Notification) {
         onFrameChanged?(frame)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        onClose?()
     }
 }
 
@@ -762,21 +852,24 @@ private struct GatherStagePreviewContent: View {
                 Image(systemName: "macwindow.on.rectangle")
                     .font(.system(size: 28, weight: .medium))
                     .foregroundStyle(accent)
-                Text("汇聚目标窗口")
+                Text("自定义汇聚区域")
                     .font(.system(size: 20, weight: .semibold, design: .rounded))
-                Text("拖动空白区域移动位置，拖拽边缘调整大小；\n所选应用将平铺填满此区域（非全屏独占）。")
+                Text("拖动空白处移动区域，拖动边缘调整大小。")
                     .font(.callout)
                     .multilineTextAlignment(.center)
                     .workbenchSecondaryText()
-                Text("\(Int(controller.customStageAppKitFrame.width.rounded())) × \(Int(controller.customStageAppKitFrame.height.rounded())) 点")
+                let size = controller.previewStageAppKitFrame?.size ?? .zero
+                Text("\(Int(size.width.rounded())) × \(Int(size.height.rounded())) 点")
                     .font(.system(.callout, design: .monospaced).weight(.semibold))
                     .padding(.horizontal, 10).padding(.vertical, 4)
                     .background(.primary.opacity(0.08), in: Capsule())
                 HStack(spacing: 10) {
                     Button("取消", action: cancel)
-                        .workbenchGlassButton()
-                    Button("在此区域汇聚", action: confirm)
-                        .workbenchGlassButton(prominent: true)
+                        .workbenchActionButton()
+                        .keyboardShortcut(.cancelAction)
+                    Button("使用此区域", action: confirm)
+                        .workbenchActionButton(primary: true)
+                        .keyboardShortcut(.defaultAction)
                 }
                 .padding(.top, 4)
             }

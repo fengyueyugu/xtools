@@ -67,6 +67,24 @@ print("Window gather geometry, multi-display centering, stage bounds and switche
 let stageAX = WindowGatherGeometry.appKitToAX(CGRect(x: -1260, y: 110, width: 1199, height: 803),
                                              primaryHeight: primaryHeight)
 let six: [pid_t] = [201, 202, 203, 204, 205, 206]
+let thirdsPreset = WindowGatherPreset.allCases.first { $0.rawValue == "左右三等分" }
+check(thirdsPreset != nil, "left-to-right three-column preset is available")
+var threeColumns = WindowGatherLayout()
+threeColumns.choose(thirdsPreset!, members: six)
+let thirdSlots = threeColumns.frames(in: CGRect(x: -420, y: 60, width: 1200, height: 720))
+check(thirdSlots == [
+    CGRect(x: -420, y: 60, width: 400, height: 720),
+    CGRect(x: -20, y: 60, width: 400, height: 720),
+    CGRect(x: 380, y: 60, width: 400, height: 720)
+], "three columns divide the entire horizontal stage into equal regions")
+check(threeColumns.assignments.values.sorted() == [0, 0, 1, 1, 2, 2], "six apps are distributed evenly into three columns")
+let threeBounds = CGRect(x: -420, y: 60, width: 1200, height: 720)
+threeColumns.setDivider(vertical: true, index: 1, fraction: 0.78, stageSize: threeBounds.size)
+check(threeColumns.columnDividers[0] == 1.0 / 3 && threeColumns.frames(in: threeBounds)[2].width == 264,
+      "the right divider moves independently")
+threeColumns.setDivider(vertical: true, index: 0, fraction: 0.99, stageSize: threeBounds.size)
+check(threeColumns.columnDividers[1] == 0.78 && threeColumns.frames(in: threeBounds)[1].width == 220,
+      "the left divider respects the middle column's minimum size")
 var autoLayout = WindowGatherLayout()
 autoLayout.reconcile(six)
 autoLayout.choose(.quadrants, members: six)
@@ -85,7 +103,7 @@ check(layout.assign(102, to: 0) && !layout.assign(104, to: 1), "only selected ap
 layout.setDivider(vertical: true, fraction: 0.31, stageSize: stageAX.size)
 check(layout.frames(in: stageAX)[0].width == 372, "divider updates the actual AX frame")
 layout.choose(.quadrants, members: [101, 102, 103, 104])
-check(layout.columns == 0.5 && layout.rows == 0.5, "new preset begins with equal regions")
+check(layout.columnDividers == [0.5] && layout.rows == 0.5, "new preset begins with equal regions")
 check(layout.assign(101, to: 0), "stacking fixture keeps two apps in the first quadrant")
 check(layout.assign(104, to: 3) && !layout.assign(104, to: 4), "fourth quadrant accepts only a valid region")
 layout.setDivider(vertical: true, fraction: 2, stageSize: stageAX.size)

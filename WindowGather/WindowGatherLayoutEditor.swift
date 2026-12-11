@@ -28,7 +28,7 @@ struct WindowGatherLayoutEditor: View {
                     ForEach(WindowGatherPreset.allCases) { preset in presetButton(preset) }
                 }
                 layoutCanvas
-                Text("拖动分割线调整大小，把应用拖到目标区域。同一区域的应用会叠放。")
+                Text("拖动分割线调整大小，拖动应用换区，点 × 移除。")
                     .font(.caption)
                     .workbenchSecondaryText()
             } else {
@@ -62,7 +62,13 @@ struct WindowGatherLayoutEditor: View {
     private func presetIcon(_ preset: WindowGatherPreset) -> some View {
         ZStack {
             RoundedRectangle(cornerRadius: 2).strokeBorder(accent, lineWidth: 1)
-            if preset.hasColumnDivider { Rectangle().frame(width: 1).padding(.vertical, 1) }
+            GeometryReader { proxy in
+                ForEach(preset.defaultColumnDividers.indices, id: \.self) { index in
+                    Rectangle()
+                        .frame(width: 1, height: proxy.size.height - 2)
+                        .position(x: proxy.size.width * preset.defaultColumnDividers[index], y: proxy.size.height / 2)
+                }
+            }
             if preset.hasRowDivider { Rectangle().frame(height: 1).padding(.horizontal, 1) }
         }
         .frame(width: 19, height: 14)
@@ -83,12 +89,14 @@ struct WindowGatherLayoutEditor: View {
                         .frame(width: max(0, frame.width - 8), height: max(0, frame.height - 8))
                         .position(x: frame.midX, y: frame.midY)
                 }
-                if layout.preset.hasColumnDivider {
-                    divider(vertical: true, size: size)
-                        .position(x: (size.width * layout.columns).rounded(), y: size.height / 2)
+                ForEach(layout.columnDividers.indices, id: \.self) { index in
+                    let ratio = layout.columnDividers[index]
+                    let label = layout.columnDividers.count == 1 ? "左右分割线" : (index == 0 ? "左分割线" : "右分割线")
+                    divider(vertical: true, index: index, ratio: ratio, label: label, size: size)
+                        .position(x: (size.width * ratio).rounded(), y: size.height / 2)
                 }
                 if layout.preset.hasRowDivider {
-                    divider(vertical: false, size: size)
+                    divider(vertical: false, index: 0, ratio: layout.rows, label: "上下分割线", size: size)
                         .position(x: size.width / 2, y: (size.height * layout.rows).rounded())
                 }
             }
@@ -110,7 +118,7 @@ struct WindowGatherLayoutEditor: View {
                 Spacer(minLength: 0)
             } else {
                 ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 5)], alignment: .leading, spacing: 5) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 126), spacing: 5)], alignment: .leading, spacing: 5) {
                         ForEach(members) { app in chip(app, in: index) }
                     }
                 }
@@ -133,29 +141,41 @@ struct WindowGatherLayoutEditor: View {
     }
 
     private func chip(_ app: GatherableApp, in index: Int) -> some View {
-        HStack(spacing: 5) {
-            Image(nsImage: app.icon).resizable().scaledToFit().frame(width: 15, height: 15)
-            Text(app.name).font(.caption.weight(.medium)).lineLimit(1)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 6).padding(.vertical, 4)
-        .background(.primary.opacity(0.09), in: RoundedRectangle(cornerRadius: 6))
-        .contentShape(Rectangle())
-        .draggable(controller.layoutDragPayload(for: app.pid))
-        .contextMenu {
-            let names = controller.draftLayout.preset.regions
-            ForEach(names.indices, id: \.self) { target in
-                if target != index {
-                    Button("移到" + names[target]) { controller.assignRegion(target, to: app.pid) }
+        HStack(spacing: 3) {
+            HStack(spacing: 5) {
+                Image(nsImage: app.icon).resizable().scaledToFit().frame(width: 15, height: 15)
+                Text(app.name).font(.caption.weight(.medium)).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .frame(minHeight: 22)
+            .contentShape(Rectangle())
+            .draggable(controller.layoutDragPayload(for: app.pid))
+            .contextMenu {
+                let names = controller.draftLayout.preset.regions
+                ForEach(names.indices, id: \.self) { target in
+                    if target != index {
+                        Button("移到" + names[target]) { controller.assignRegion(target, to: app.pid) }
+                    }
                 }
             }
+            .accessibilityLabel(app.name + "，" + controller.draftLayout.preset.regions[index])
+            Button { controller.removeDraftApp(app.pid) } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 20, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(WorkbenchPress())
+            .help("从本次汇聚移除" + app.name)
+            .accessibilityLabel("移除 " + app.name)
         }
-        .accessibilityLabel(app.name + "，" + controller.draftLayout.preset.regions[index])
+        .padding(.leading, 6).padding(.trailing, 2).padding(.vertical, 2)
+        .background(.primary.opacity(0.09), in: RoundedRectangle(cornerRadius: 6))
     }
 
-    private func divider(vertical: Bool, size: CGSize) -> some View {
-        let ratio = vertical ? controller.draftLayout.columns : controller.draftLayout.rows
-        return ZStack {
+    private func divider(vertical: Bool, index: Int, ratio: CGFloat, label: String, size: CGSize) -> some View {
+        ZStack {
             Rectangle()
                 .fill(accent.opacity(0.54))
                 .frame(width: vertical ? 1 : size.width, height: vertical ? size.height : 1)
@@ -171,14 +191,14 @@ struct WindowGatherLayoutEditor: View {
         }
         .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named(coordinateSpace)).onChanged { drag in
             let fraction = vertical ? drag.location.x / max(1, size.width) : drag.location.y / max(1, size.height)
-            controller.moveDivider(vertical: vertical, fraction: fraction)
+            controller.moveDivider(vertical: vertical, index: index, fraction: fraction)
         })
-        .accessibilityLabel(vertical ? "左右分割线" : "上下分割线")
+        .accessibilityLabel(label)
         .accessibilityValue("\(Int((ratio * 100).rounded()))%")
         .accessibilityAdjustableAction { direction in
             switch direction {
-            case .increment: controller.moveDivider(vertical: vertical, fraction: ratio + 0.05)
-            case .decrement: controller.moveDivider(vertical: vertical, fraction: ratio - 0.05)
+            case .increment: controller.moveDivider(vertical: vertical, index: index, fraction: ratio + 0.05)
+            case .decrement: controller.moveDivider(vertical: vertical, index: index, fraction: ratio - 0.05)
             @unknown default: break
             }
         }
