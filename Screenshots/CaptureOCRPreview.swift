@@ -17,6 +17,7 @@ final class CaptureOCRPreview: NSObject, NSWindowDelegate {
     private var textView: NSTextView?
     private var countLabel: NSTextField?
     private var statusLabel: NSTextField?
+    private var spinner: NSProgressIndicator?
     private var copyButton: NSButton?
     private var activeGeneration: UInt64?
     private var draftText: String = ""
@@ -24,7 +25,6 @@ final class CaptureOCRPreview: NSObject, NSWindowDelegate {
     private var previousApp: NSRunningApplication?
     private let pasteboardProvider: () -> NSPasteboard
     private let currentGenerationProvider: () -> UInt64
-    private var resignObserver: NSObjectProtocol?
 
     var isOpen: Bool { panel?.isVisible == true || headlessOpen }
 
@@ -37,20 +37,83 @@ final class CaptureOCRPreview: NSObject, NSWindowDelegate {
         super.init()
     }
 
+    func presentLoading(request: OCRRequest, previousApp: NSRunningApplication? = nil) {
+        guard request.generation == currentGenerationProvider() else { return }
+        ensurePanel(previousApp: previousApp, generation: request.generation)
+        draftText = ""
+        if NSApp.activationPolicy() == .prohibited {
+            headlessOpen = true
+            return
+        }
+        panel?.title = "识别结果 · 正在识别…"
+        textView?.isEditable = false
+        textView?.textColor = .secondaryLabelColor
+        textView?.string = "正在本机识别选区文字，请稍候…"
+        countLabel?.stringValue = "识别中"
+        statusLabel?.stringValue = ""
+        copyButton?.isEnabled = false
+        spinner?.isHidden = false
+        spinner?.startAnimation(nil)
+        bringToFront(focusTextView: false)
+    }
+
     func present(request: OCRRequest, lines: [CaptureTextLine], previousApp: NSRunningApplication? = nil) {
-        dismiss(restoreFocus: false)
         guard request.generation == currentGenerationProvider() else { return }
         let initialText = CaptureTextRecognition.joinLines(lines)
-        self.activeGeneration = request.generation
-        self.draftText = initialText
-        self.previousApp = previousApp
+        ensurePanel(previousApp: previousApp ?? self.previousApp, generation: request.generation)
+        draftText = initialText
+
+        if NSApp.activationPolicy() == .prohibited {
+            headlessOpen = true
+            return
+        }
+
+        spinner?.stopAnimation(nil)
+        spinner?.isHidden = true
+        panel?.title = "识别结果（可编辑）"
+        textView?.isEditable = true
+        textView?.textColor = .labelColor
+        textView?.string = initialText
+        countLabel?.stringValue = "\(initialText.count) 字 · \(lines.count) 行"
+        statusLabel?.stringValue = ""
+        copyButton?.isEnabled = !initialText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        bringToFront(focusTextView: true)
+    }
+
+    func presentFailure(request: OCRRequest, message: String, previousApp: NSRunningApplication? = nil) {
+        guard request.generation == currentGenerationProvider() else { return }
+        ensurePanel(previousApp: previousApp ?? self.previousApp, generation: request.generation)
+        draftText = ""
+
+        if NSApp.activationPolicy() == .prohibited {
+            headlessOpen = true
+            return
+        }
+
+        spinner?.stopAnimation(nil)
+        spinner?.isHidden = true
+        panel?.title = "识别结果"
+        textView?.isEditable = false
+        textView?.textColor = .secondaryLabelColor
+        textView?.string = message
+        countLabel?.stringValue = "0 字"
+        statusLabel?.stringValue = "未能提取文字"
+        copyButton?.isEnabled = false
+        bringToFront(focusTextView: false)
+    }
+
+    private func ensurePanel(previousApp: NSRunningApplication?, generation: UInt64) {
+        self.activeGeneration = generation
+        if let previousApp { self.previousApp = previousApp }
 
         if NSApp.activationPolicy() == .prohibited {
             self.headlessOpen = true
             return
         }
 
-        let rect = NSRect(x: 0, y: 0, width: 460, height: 320)
+        if panel != nil { return }
+
+        let rect = NSRect(x: 0, y: 0, width: 480, height: 340)
         let panel = NSPanel(
             contentRect: rect,
             styleMask: [.titled, .closable, .resizable, .utilityWindow],
@@ -60,6 +123,8 @@ final class CaptureOCRPreview: NSObject, NSWindowDelegate {
         panel.title = "识别结果（可编辑）"
         panel.level = .floating
         panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         panel.delegate = self
         panel.center()
 
@@ -76,24 +141,30 @@ final class CaptureOCRPreview: NSObject, NSWindowDelegate {
         tv.isEditable = true
         tv.isRichText = false
         tv.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
-        tv.string = initialText
+        tv.textContainerInset = NSSize(width: 6, height: 8)
         tv.delegate = self
         scroll.documentView = tv
         root.addSubview(scroll)
 
-        let count = NSTextField(labelWithString: "\(initialText.count) 字")
-        count.frame = NSRect(x: 16, y: 18, width: 120, height: 20)
+        let spin = NSProgressIndicator(frame: NSRect(x: 16, y: 18, width: 16, height: 16))
+        spin.style = .spinning
+        spin.controlSize = .small
+        spin.isHidden = true
+        root.addSubview(spin)
+
+        let count = NSTextField(labelWithString: "")
+        count.frame = NSRect(x: 38, y: 17, width: 130, height: 18)
         count.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         count.textColor = .secondaryLabelColor
         root.addSubview(count)
 
         let status = NSTextField(labelWithString: "")
-        status.frame = NSRect(x: 136, y: 18, width: 140, height: 20)
+        status.frame = NSRect(x: 170, y: 17, width: 130, height: 18)
         status.font = .systemFont(ofSize: 12)
         status.textColor = .systemOrange
         root.addSubview(status)
 
-        let cancelBtn = NSButton(title: "取消", target: self, action: #selector(handleCancel))
+        let cancelBtn = NSButton(title: "关闭", target: self, action: #selector(handleCancel))
         cancelBtn.frame = NSRect(x: rect.width - 178, y: 12, width: 72, height: 30)
         cancelBtn.autoresizingMask = [.minXMargin, .maxYMargin]
         cancelBtn.keyEquivalent = "\u{1b}"
@@ -104,7 +175,7 @@ final class CaptureOCRPreview: NSObject, NSWindowDelegate {
         copyBtn.autoresizingMask = [.minXMargin, .maxYMargin]
         copyBtn.bezelStyle = .rounded
         copyBtn.keyEquivalent = "\r"
-        copyBtn.isEnabled = !initialText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        copyBtn.isEnabled = false
         root.addSubview(copyBtn)
 
         panel.contentView = root
@@ -112,22 +183,16 @@ final class CaptureOCRPreview: NSObject, NSWindowDelegate {
         self.textView = tv
         self.countLabel = count
         self.statusLabel = status
+        self.spinner = spin
         self.copyButton = copyBtn
+    }
 
-        resignObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didResignActiveNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.dismiss(restoreFocus: false)
-            }
-        }
-
-        if NSApp.activationPolicy() != .prohibited {
-            NSApp.activate(ignoringOtherApps: true)
-            panel.makeKeyAndOrderFront(nil)
-            panel.makeFirstResponder(tv)
+    private func bringToFront(focusTextView: Bool) {
+        guard NSApp.activationPolicy() != .prohibited, let panel else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+        if focusTextView, let textView {
+            panel.makeFirstResponder(textView)
         }
     }
 
@@ -146,15 +211,12 @@ final class CaptureOCRPreview: NSObject, NSWindowDelegate {
     }
 
     func dismiss(restoreFocus: Bool) {
-        if let resignObserver {
-            NotificationCenter.default.removeObserver(resignObserver)
-            self.resignObserver = nil
-        }
         let targetApp = previousApp
         previousApp = nil
         activeGeneration = nil
         draftText = ""
         headlessOpen = false
+        spinner?.stopAnimation(nil)
         let closingPanel = panel
         panel = nil
         closingPanel?.delegate = nil
@@ -163,6 +225,7 @@ final class CaptureOCRPreview: NSObject, NSWindowDelegate {
         textView = nil
         countLabel = nil
         statusLabel = nil
+        spinner = nil
         copyButton = nil
         if restoreFocus, let targetApp,
            targetApp.processIdentifier != ProcessInfo.processInfo.processIdentifier,
@@ -187,6 +250,7 @@ final class CaptureOCRPreview: NSObject, NSWindowDelegate {
 extension CaptureOCRPreview: NSTextViewDelegate {
     func textDidChange(_ notification: Notification) {
         let text = textView?.string ?? ""
+        draftText = text
         countLabel?.stringValue = "\(text.count) 字"
         copyButton?.isEnabled = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         statusLabel?.stringValue = ""

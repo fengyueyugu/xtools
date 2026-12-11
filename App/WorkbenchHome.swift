@@ -30,18 +30,35 @@ struct WorkbenchHome: View {
                     }
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    Label("截图与标注", systemImage: "viewfinder").font(.system(size: 22, weight: .semibold))
+                    Label("截图、OCR 与短录屏", systemImage: "viewfinder").font(.system(size: 21, weight: .semibold))
                         .shadow(color: .black.opacity(0.32), radius: 2, y: 1)
-                    Text("框选后画箭头或线框，直接复制到剪贴板。")
+                    Text("框选标注、本机取字、单屏短录屏，或拖入临时架集中整理。")
                         .font(.callout).foregroundStyle(.white.opacity(0.95)).fixedSize(horizontal:false,vertical:true)
                         .shadow(color: .black.opacity(0.28), radius: 1.5, y: 1)
-                    Button(action:model.screenshots.captureArea) {
-                        Label("开始框选",systemImage:"plus.viewfinder")
-                            .font(.callout.weight(.semibold))
-                            .foregroundStyle(Color.black.opacity(0.92))
-                    }.workbenchGlassButton(prominent: true).tint(.white).padding(.top, 6)
+                    HStack(spacing: 8) {
+                        Button(action: model.screenshots.captureArea) {
+                            Label("框选截图", systemImage: "plus.viewfinder")
+                                .font(.callout.weight(.semibold))
+                                .foregroundStyle(Color.black.opacity(0.92))
+                        }.workbenchGlassButton(prominent: true).tint(.white)
+                        Button(action: model.screenshots.captureTextArea) {
+                            Label("框选取字", systemImage: "text.viewfinder")
+                                .font(.callout.weight(.medium))
+                                .foregroundStyle(.white)
+                        }.workbenchGlassButton()
+                        Button(action: model.screenshots.startShortRecording) {
+                            Label("短录屏", systemImage: "record.circle")
+                                .font(.callout.weight(.medium))
+                                .foregroundStyle(.white)
+                        }.workbenchGlassButton()
+                        Button { model.onOpenShelf?() } label: {
+                            Label("临时架", systemImage: "tray.full")
+                                .font(.callout.weight(.medium))
+                                .foregroundStyle(.white)
+                        }.workbenchGlassButton()
+                    }.padding(.top, 6)
                 }
-                .foregroundStyle(.white).padding(18).frame(width: 260, alignment:.leading)
+                .foregroundStyle(.white).padding(18).frame(maxWidth: 460, alignment:.leading)
                 .background {
                     if opaque { RoundedRectangle(cornerRadius:14).fill(Color(white:0.14)) }
                     else if #available(macOS 26.0, *) {
@@ -64,14 +81,19 @@ struct WorkbenchHome: View {
                     HStack(spacing:6) {
                         key("⌃ A", 0, .control); key("⌘ W", 13, .command); key("⌃ ⌘ A", 0, [.control,.command])
                     }
-                    Button { model.query(nil) } label: {
-                        Label("打开查询",systemImage:"arrow.up.right").font(.callout.weight(.medium))
-                    }.workbenchGlassButton()
+                    HStack(spacing: 8) {
+                        Button { model.query(nil) } label: {
+                            Label("打开查询", systemImage: "arrow.up.right").font(.callout.weight(.medium))
+                        }.workbenchGlassButton()
+                        Button { model.onShowFrontAppShortcuts?() } label: {
+                            Label("当前应用速查", systemImage: "command.square").font(.callout.weight(.medium))
+                        }.workbenchGlassButton()
+                    }
                 }.padding(16).frame(maxWidth:.infinity,minHeight:120,alignment:.topLeading).modifier(WorkbenchSurface())
                 VStack(alignment:.leading,spacing:12) {
-                    Label("触控板手势",systemImage:"hand.tap").font(.headline)
-                    Text("\(rules.bindings.filter(\.enabled).count) 条已启用规则").font(.callout).workbenchSecondaryText()
-                    HStack { Button("测试手势", action:model.showTest); Button("编辑规则") { model.page = .gestures } }
+                    Label("手势与全局热键",systemImage:"hand.tap").font(.headline)
+                    Text("\(rules.bindings.filter(\.enabled).count) 条手势规则 · \(model.toolCommandHotKeys.bindings.count) 个内置动作热键").font(.callout).workbenchSecondaryText()
+                    HStack { Button("配置手势与热键") { model.page = .gestures }; Button("测试手势", action:model.showTest) }
                         .controlSize(.small).workbenchGlassButton()
                 }.padding(16).frame(maxWidth:.infinity,minHeight:120,alignment:.topLeading).modifier(WorkbenchSurface())
             }

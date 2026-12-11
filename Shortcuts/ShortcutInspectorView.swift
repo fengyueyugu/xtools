@@ -308,6 +308,7 @@ private extension ShortcutReport {
 struct ShortcutInspectorView: View {
     private let initialChord: ShortcutChord?
     private let openLocalSettings: ((ShortcutReviewTarget) -> Void)?
+    private let openFrontAppShortcuts: (() -> Void)?
     @State private var evidence: ShortcutFact?
     @State private var measurement: HotKeyMeasurement?
     @ObservedObject private var model: ShortcutInspectorModel
@@ -318,8 +319,10 @@ struct ShortcutInspectorView: View {
     @State private var locations = false
 
     init(initialChord: ShortcutChord? = nil, model: ShortcutInspectorModel? = nil,
-         openLocalSettings: ((ShortcutReviewTarget) -> Void)? = nil) {
+         openLocalSettings: ((ShortcutReviewTarget) -> Void)? = nil,
+         openFrontAppShortcuts: (() -> Void)? = nil) {
         self.openLocalSettings = openLocalSettings
+        self.openFrontAppShortcuts = openFrontAppShortcuts
         self.initialChord = initialChord
         _model = ObservedObject(wrappedValue:model ?? .shared)
         _query = State(initialValue:ShortcutQuery(seed:initialChord))
@@ -402,6 +405,12 @@ struct ShortcutInspectorView: View {
                 Text(model.scope == .running ? "已启动的应用与独立后台工具" : "包含未启动的应用")
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
+                if let openFrontAppShortcuts {
+                    Button(action: openFrontAppShortcuts) {
+                        Label("当前应用速查", systemImage: "command.square")
+                    }
+                    .controlSize(.small)
+                }
             }
             HStack(spacing:12) {
                 ShortcutRecorder(chord:Binding(get:{ query.chord },set:{ query.select($0) }),

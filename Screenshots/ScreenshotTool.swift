@@ -460,9 +460,17 @@ enum CaptureOutput {
                 currentGenerationProvider: { [weak self] in self?.ocrController.currentGeneration ?? 0 }
             )
         }
+        ocrController.onBeginRecognizing = { [weak self] req in
+            self?.status = "正在本机识别文字…"
+            self?.ocrPreview?.presentLoading(request: req, previousApp: previousApp)
+        }
         ocrController.onPublishPreview = { [weak self] req, lines in
             self?.status = "已识别 \(lines.count) 行文字"
             self?.ocrPreview?.present(request: req, lines: lines, previousApp: previousApp)
+        }
+        ocrController.onPublishFailure = { [weak self] req, message in
+            self?.status = message
+            self?.ocrPreview?.presentFailure(request: req, message: message, previousApp: previousApp)
         }
         ocrController.onDismissPreview = { [weak self] in
             self?.ocrPreview?.dismiss(restoreFocus: false)
@@ -618,6 +626,7 @@ enum CaptureOutput {
 struct ScreenshotSettingsView: View {
     @ObservedObject var tool: ScreenshotTool
     var inspect: ((ShortcutChord?) -> Void)? = nil
+    var openShelf: (() -> Void)? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             Picker("截取范围", selection: $tool.mode) {
@@ -678,12 +687,23 @@ struct ScreenshotSettingsView: View {
             Toggle("截图后显示结果卡", isOn: $tool.showsResultCard)
             if tool.mode == .window { Toggle("保留窗口阴影", isOn: $tool.shadow) }
             if tool.mode == .display { Toggle("包含鼠标指针", isOn: $tool.cursor) }
-            HStack {
+            HStack(spacing: 10) {
                 Button(action: tool.capture) { Label("开始截图", systemImage: "camera") }.buttonStyle(.borderedProminent).disabled(tool.busy)
+                Button(action: tool.captureTextArea) { Label("框选取字 (OCR)", systemImage: "text.viewfinder") }.disabled(tool.busy)
+                Button(action: tool.startShortRecording) {
+                    Label(tool.isRecordingOrReviewing ? "查看/停止短录屏" : "录制区域 (短录屏)", systemImage: "record.circle")
+                }.disabled(tool.busy && !tool.isRecordingOrReviewing)
+                if let openShelf {
+                    Button(action: openShelf) { Label("打开临时架", systemImage: "tray.full") }
+                }
                 if tool.busy { Button("取消", action: tool.cancel) }
-                if tool.lastRegion != nil { Button("重复上次选区", action: tool.repeatArea).disabled(tool.busy) }
-                if tool.recent != nil { Button("上次截图", action: tool.showRecentResult).disabled(tool.busy) }
-                if tool.recent?.availableFile != nil { Button("在 Finder 中显示", action: tool.showSavedCapture).disabled(tool.busy) }
+            }
+            if tool.lastRegion != nil || tool.recent != nil || tool.recent?.availableFile != nil {
+                HStack(spacing: 10) {
+                    if tool.lastRegion != nil { Button("重复上次选区", action: tool.repeatArea).disabled(tool.busy) }
+                    if tool.recent != nil { Button("上次截图", action: tool.showRecentResult).disabled(tool.busy) }
+                    if tool.recent?.availableFile != nil { Button("在 Finder 中显示", action: tool.showSavedCapture).disabled(tool.busy) }
+                }
             }
             if tool.pinnedCount > 0 { Button("关闭全部钉图", action: tool.closePins) }
             if !tool.status.isEmpty { Text(tool.status).font(.callout).foregroundStyle(.secondary) }

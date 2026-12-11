@@ -7,11 +7,11 @@ private extension ToolPage {
         case .overview: ""
         case .windowGather: "把应用汇聚到不同桌面，按布局平铺或在顶部浮动栏切换。"
         case .menuBar: "为每块显示器选择图标范围与双箭头联动。"
-        case .gestures: "编辑触控板手势、适用应用和快捷键。"
-        case .shortcuts: "默认查看运行中的程序，系统快捷键单独列出。"
+        case .gestures: "编辑触控板手势、XTools 内置工具动作与全局热键分发。"
+        case .shortcuts: "默认查看运行中的程序，也可打开当前应用快捷键速查浮窗。"
         case .finder: "把文件操作放进 Finder 的上下文菜单。"
         case .selection: "选择划词方向、工具栏外观和文本操作。"
-        case .screenshots: "选择截取范围、输出位置与图像格式。"
+        case .screenshots: "截图、框选取字 (OCR)、单屏短录屏与临时架。"
         case .fans: "查看芯片温度、风扇转速与散热记录。"
         }
     }
@@ -130,7 +130,8 @@ struct ControlCenter: View {
                         case .gestures, .toolCommands: model.page = .gestures
                         case .screenshots: model.page = .screenshots
                         }
-                    })
+                    },
+                    openFrontAppShortcuts: { model.onShowFrontAppShortcuts?() })
                     .id(model.querySeed).padding(17).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
                 ScrollView {
@@ -205,7 +206,9 @@ struct ControlCenter: View {
             FinderMenuSettingsView()
             FinderTransferHistoryView()
         case .selection: SelectionSettingsView(lastResult: model.lastSelectionResult).padding(16).modifier(WorkbenchSurface()); permission
-        case .screenshots: ScreenshotSettingsView(tool: model.screenshots, inspect: model.query).padding(16).modifier(WorkbenchSurface())
+        case .screenshots:
+            ScreenshotSettingsView(tool: model.screenshots, inspect: model.query, openShelf: { model.onOpenShelf?() })
+                .padding(16).modifier(WorkbenchSurface())
         case .fans: FanControlView()
         case .shortcuts: EmptyView()
         }

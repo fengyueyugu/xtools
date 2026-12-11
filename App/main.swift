@@ -53,6 +53,7 @@ import SwiftUI
         }
         model.showGestureBindings = { [weak self] in self?.showPanel() }
         model.onShowFrontAppShortcuts = { [weak self] in self?.showFrontAppShortcuts() }
+        model.onOpenShelf = { [weak self] in self?.showShelf() }
         model.shelfItemCountProvider = { [weak self] in self?.shelfPanel.store.items.count ?? 0 }
         model.workbenchFocusedProvider = { [weak self] in self?.window?.isKeyWindow == true }
         model.onlineUpdater.start()
@@ -122,6 +123,10 @@ import SwiftUI
         commands.addItem(withTitle: "打开 XTools 工具面板", action: #selector(showPanel), keyEquivalent: ",").target = self
         commands.addItem(withTitle: "展开菜单栏图标", action: #selector(toggleMenuBar), keyEquivalent: "").target = self
         commands.addItem(withTitle: "菜单栏设置…", action: #selector(showMenuBarSettings), keyEquivalent: "").target = self
+        commands.addItem(withTitle: "当前应用快捷键…", action: #selector(showFrontAppShortcuts), keyEquivalent: "").target = self
+        commands.addItem(withTitle: "临时架…", action: #selector(showShelf), keyEquivalent: "").target = self
+        commands.addItem(withTitle: "框选取字 (OCR)…", action: #selector(captureTextArea), keyEquivalent: "").target = self
+        commands.addItem(withTitle: "录制区域 (短录屏)…", action: #selector(startShortRecording), keyEquivalent: "").target = self
         commands.addItem(withTitle: "测试手势…", action: #selector(showTest), keyEquivalent: "").target = self
         commands.addItem(.separator())
         commands.addItem(withTitle: "隐藏 XTools", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")

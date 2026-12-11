@@ -366,8 +366,8 @@ enum CaptureDestination { case clipboard, file }
             }
             if let onSelectRegion {
                 let confirmed = selection
-                finish(.success(()))
                 onSelectRegion(confirmed)
+                finish(.success(()))
                 return
             }
             fetch(near: p)

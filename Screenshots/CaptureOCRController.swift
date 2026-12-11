@@ -35,7 +35,9 @@ final class CaptureOCRController: ObservableObject {
     private var generation: UInt64 = 0
     private var activeTask: Task<Void, Never>?
     private let recognizer: (CGImage) async throws -> [CaptureTextLine]
+    var onBeginRecognizing: ((OCRRequest) -> Void)?
     var onPublishPreview: ((OCRRequest, [CaptureTextLine]) -> Void)?
+    var onPublishFailure: ((OCRRequest, String) -> Void)?
     var onDismissPreview: (() -> Void)?
 
     init(recognizer: @escaping (CGImage) async throws -> [CaptureTextLine] = { try await CaptureTextRecognition.recognize($0) }) {
@@ -51,6 +53,7 @@ final class CaptureOCRController: ObservableObject {
         activeRequest = req
         isRecognizing = true
         errorMessage = nil
+        onBeginRecognizing?(req)
 
         let recognizer = self.recognizer
         activeTask = Task { @MainActor [weak self] in
@@ -59,8 +62,10 @@ final class CaptureOCRController: ObservableObject {
                 guard let self, !Task.isCancelled, self.generation == req.generation else { return }
                 self.isRecognizing = false
                 if lines.isEmpty {
+                    let msg = "选区内未识别到清晰文字。"
                     self.lastOutcome = .empty(request: req)
-                    self.errorMessage = "选区内未识别到清晰文字。"
+                    self.errorMessage = msg
+                    self.onPublishFailure?(req, msg)
                 } else {
                     self.lastOutcome = .recognized(request: req, lines: lines)
                     self.onPublishPreview?(req, lines)
@@ -73,6 +78,7 @@ final class CaptureOCRController: ObservableObject {
                 self.isRecognizing = false
                 self.lastOutcome = .failed(request: req, message: error.localizedDescription)
                 self.errorMessage = error.localizedDescription
+                self.onPublishFailure?(req, error.localizedDescription)
             }
         }
         return req

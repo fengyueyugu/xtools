@@ -72,6 +72,7 @@ enum ToolPage: String, CaseIterable, Identifiable {
         captureHotKeyProvider: { [weak self] in self?.screenshots.hotKey }
     )
     var onShowFrontAppShortcuts: (() -> Void)?
+    var onOpenShelf: (() -> Void)?
     var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.1" }
 
     func query(_ seed: ShortcutChord?) {
