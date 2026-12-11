@@ -14,6 +14,8 @@ enum CaptureOCRClipboard {
 @MainActor
 final class CaptureOCRPreview: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
+    private var headerTitle: NSTextField?
+    private var headerSubtitle: NSTextField?
     private var textView: NSTextView?
     private var countLabel: NSTextField?
     private var statusLabel: NSTextField?
@@ -45,10 +47,11 @@ final class CaptureOCRPreview: NSObject, NSWindowDelegate {
             headlessOpen = true
             return
         }
-        panel?.title = "识别结果 · 正在识别…"
+        headerTitle?.stringValue = "屏幕 OCR"
+        headerSubtitle?.stringValue = "正在本机识别选区文字…"
         textView?.isEditable = false
         textView?.textColor = .secondaryLabelColor
-        textView?.string = "正在本机识别选区文字，请稍候…"
+        textView?.string = "正在识别文字，请稍候…"
         countLabel?.stringValue = "识别中"
         statusLabel?.stringValue = ""
         copyButton?.isEnabled = false
@@ -70,7 +73,8 @@ final class CaptureOCRPreview: NSObject, NSWindowDelegate {
 
         spinner?.stopAnimation(nil)
         spinner?.isHidden = true
-        panel?.title = "识别结果（可编辑）"
+        headerTitle?.stringValue = "识别结果"
+        headerSubtitle?.stringValue = "可直接编辑，按 ↩ 复制并返回原应用"
         textView?.isEditable = true
         textView?.textColor = .labelColor
         textView?.string = initialText
@@ -92,12 +96,13 @@ final class CaptureOCRPreview: NSObject, NSWindowDelegate {
 
         spinner?.stopAnimation(nil)
         spinner?.isHidden = true
-        panel?.title = "识别结果"
+        headerTitle?.stringValue = "未识别到文字"
+        headerSubtitle?.stringValue = "可重新框选更清晰的区域"
         textView?.isEditable = false
         textView?.textColor = .secondaryLabelColor
         textView?.string = message
         countLabel?.stringValue = "0 字"
-        statusLabel?.stringValue = "未能提取文字"
+        statusLabel?.stringValue = ""
         copyButton?.isEnabled = false
         bringToFront(focusTextView: false)
     }
@@ -113,14 +118,18 @@ final class CaptureOCRPreview: NSObject, NSWindowDelegate {
 
         if panel != nil { return }
 
-        let rect = NSRect(x: 0, y: 0, width: 480, height: 340)
+        let rect = NSRect(x: 0, y: 0, width: 500, height: 360)
         let panel = NSPanel(
             contentRect: rect,
-            styleMask: [.titled, .closable, .resizable, .utilityWindow],
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .utilityWindow],
             backing: .buffered,
             defer: false
         )
-        panel.title = "识别结果（可编辑）"
+        panel.title = "屏幕 OCR"
+        panel.titlebarAppearsTransparent = true
+        panel.titleVisibility = .hidden
+        panel.isMovableByWindowBackground = true
+        panel.minSize = NSSize(width: 380, height: 240)
         panel.level = .floating
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
@@ -128,58 +137,106 @@ final class CaptureOCRPreview: NSObject, NSWindowDelegate {
         panel.delegate = self
         panel.center()
 
-        let root = NSView(frame: rect)
+        let root = NSVisualEffectView(frame: rect)
+        root.material = .hudWindow
+        root.blendingMode = .behindWindow
+        root.state = .active
         root.autoresizingMask = [.width, .height]
 
-        let scroll = NSScrollView(frame: NSRect(x: 16, y: 54, width: rect.width - 32, height: rect.height - 70))
+        // Header bar
+        let iconBadge = NSView(frame: NSRect(x: 18, y: rect.height - 54, width: 32, height: 32))
+        iconBadge.wantsLayer = true
+        iconBadge.layer?.cornerRadius = 9
+        iconBadge.layer?.backgroundColor = NSColor(calibratedRed: 0.49, green: 0.36, blue: 0.93, alpha: 0.90).cgColor
+        iconBadge.autoresizingMask = [.minYMargin]
+        let glyph = NSImageView(frame: NSRect(x: 7, y: 7, width: 18, height: 18))
+        glyph.image = NSImage(systemSymbolName: "text.viewfinder", accessibilityDescription: nil)
+        glyph.contentTintColor = .white
+        iconBadge.addSubview(glyph)
+        root.addSubview(iconBadge)
+
+        let titleField = NSTextField(labelWithString: "识别结果")
+        titleField.frame = NSRect(x: 60, y: rect.height - 39, width: 260, height: 19)
+        titleField.font = .systemFont(ofSize: 14, weight: .semibold)
+        titleField.autoresizingMask = [.minYMargin, .width]
+        root.addSubview(titleField)
+
+        let subtitleField = NSTextField(labelWithString: "可直接编辑，按 ↩ 复制并返回原应用")
+        subtitleField.frame = NSRect(x: 60, y: rect.height - 55, width: 360, height: 15)
+        subtitleField.font = .systemFont(ofSize: 11.5)
+        subtitleField.textColor = .secondaryLabelColor
+        subtitleField.autoresizingMask = [.minYMargin, .width]
+        root.addSubview(subtitleField)
+
+        // Rounded text container
+        let editorBox = NSView(frame: NSRect(x: 18, y: 58, width: rect.width - 36, height: rect.height - 124))
+        editorBox.wantsLayer = true
+        editorBox.layer?.cornerRadius = 11
+        editorBox.layer?.backgroundColor = NSColor.textBackgroundColor.withAlphaComponent(0.92).cgColor
+        editorBox.layer?.borderWidth = 1
+        editorBox.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.45).cgColor
+        editorBox.autoresizingMask = [.width, .height]
+
+        let scroll = NSScrollView(frame: editorBox.bounds.insetBy(dx: 4, dy: 4))
         scroll.autoresizingMask = [.width, .height]
         scroll.hasVerticalScroller = true
-        scroll.borderType = .bezelBorder
+        scroll.drawsBackground = false
+        scroll.borderType = .noBorder
 
         let tv = NSTextView(frame: scroll.contentView.bounds)
         tv.autoresizingMask = [.width]
         tv.isEditable = true
         tv.isRichText = false
-        tv.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
-        tv.textContainerInset = NSSize(width: 6, height: 8)
+        tv.drawsBackground = false
+        tv.font = .systemFont(ofSize: 13.5, weight: .regular)
+        tv.textContainerInset = NSSize(width: 8, height: 10)
         tv.delegate = self
         scroll.documentView = tv
-        root.addSubview(scroll)
+        editorBox.addSubview(scroll)
+        root.addSubview(editorBox)
 
-        let spin = NSProgressIndicator(frame: NSRect(x: 16, y: 18, width: 16, height: 16))
+        // Footer bar
+        let spin = NSProgressIndicator(frame: NSRect(x: 18, y: 20, width: 16, height: 16))
         spin.style = .spinning
         spin.controlSize = .small
         spin.isHidden = true
+        spin.autoresizingMask = [.maxYMargin]
         root.addSubview(spin)
 
         let count = NSTextField(labelWithString: "")
-        count.frame = NSRect(x: 38, y: 17, width: 130, height: 18)
+        count.frame = NSRect(x: 40, y: 19, width: 140, height: 18)
         count.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         count.textColor = .secondaryLabelColor
+        count.autoresizingMask = [.maxYMargin]
         root.addSubview(count)
 
         let status = NSTextField(labelWithString: "")
-        status.frame = NSRect(x: 170, y: 17, width: 130, height: 18)
+        status.frame = NSRect(x: 180, y: 19, width: 120, height: 18)
         status.font = .systemFont(ofSize: 12)
         status.textColor = .systemOrange
+        status.autoresizingMask = [.maxYMargin]
         root.addSubview(status)
 
         let cancelBtn = NSButton(title: "关闭", target: self, action: #selector(handleCancel))
-        cancelBtn.frame = NSRect(x: rect.width - 178, y: 12, width: 72, height: 30)
+        cancelBtn.frame = NSRect(x: rect.width - 186, y: 13, width: 70, height: 30)
+        cancelBtn.bezelStyle = .rounded
         cancelBtn.autoresizingMask = [.minXMargin, .maxYMargin]
         cancelBtn.keyEquivalent = "\u{1b}"
         root.addSubview(cancelBtn)
 
         let copyBtn = NSButton(title: "复制文字", target: self, action: #selector(handleCopy))
-        copyBtn.frame = NSRect(x: rect.width - 100, y: 12, width: 84, height: 30)
+        copyBtn.frame = NSRect(x: rect.width - 108, y: 13, width: 90, height: 30)
         copyBtn.autoresizingMask = [.minXMargin, .maxYMargin]
         copyBtn.bezelStyle = .rounded
+        copyBtn.contentTintColor = nil
         copyBtn.keyEquivalent = "\r"
         copyBtn.isEnabled = false
         root.addSubview(copyBtn)
 
         panel.contentView = root
         self.panel = panel
+        self.headerTitle = titleField
+        self.headerSubtitle = subtitleField
         self.textView = tv
         self.countLabel = count
         self.statusLabel = status
@@ -222,6 +279,8 @@ final class CaptureOCRPreview: NSObject, NSWindowDelegate {
         closingPanel?.delegate = nil
         closingPanel?.orderOut(nil)
         closingPanel?.close()
+        headerTitle = nil
+        headerSubtitle = nil
         textView = nil
         countLabel = nil
         statusLabel = nil

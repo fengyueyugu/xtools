@@ -19,6 +19,7 @@ import SwiftUI
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        AppearanceMode.stored.apply()
         installApplicationMenu()
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = Brand.mark(size: 17, template: true)

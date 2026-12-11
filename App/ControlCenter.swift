@@ -79,6 +79,12 @@ struct ControlCenter: View {
                 Label("版本与更新", systemImage: "arrow.clockwise.circle")
                     .frame(maxWidth: .infinity, alignment: .leading)
             }.workbenchActionButton()
+            HStack(spacing: 8) {
+                Text("外观").font(.callout)
+                Spacer(minLength: 4)
+                AppearancePicker().frame(width: 104)
+            }
+            .padding(.horizontal, 7).padding(.top, 10)
             Toggle("登录时启动", isOn: Binding(
                 get: { [.enabled, .requiresApproval].contains(model.loginStatus) },
                 set: model.changeLogin))
@@ -163,22 +169,14 @@ struct ControlCenter: View {
     }
 
     private func nav(_ page: ToolPage) -> some View {
-        let child = page == .recording
-        return Button {
+        Button {
             if page == .shortcuts { model.query(nil) } else { model.page = page }
         } label: {
-            HStack(spacing: 10) {
-                if child {
-                    RoundedRectangle(cornerRadius: 1).fill(.primary.opacity(0.14)).frame(width: 1.5, height: 18)
-                        .padding(.leading, 9).padding(.trailing, 2)
-                }
-                Image(systemName: page.icon)
-                    .font(.system(size: child ? 12.5 : 14, weight: .medium))
-                    .frame(width: child ? 16 : 20)
-                Text(page.title)
-                    .font(.system(size: child ? 12.5 : 13, weight: model.page == page ? .semibold : .medium))
+            HStack(spacing: 11) {
+                Image(systemName: page.icon).font(.system(size: 14, weight: .medium)).frame(width: 20)
+                Text(page.title).font(.system(size: 13, weight: model.page == page ? .semibold : .medium))
                 Spacer()
-            }.padding(.horizontal, 11).frame(height: child ? 27 : 30)
+            }.padding(.horizontal, 11).frame(height: 30)
                 .background {
                     if model.page == page {
                         if #available(macOS 26.0, *), !reduceTransparency {

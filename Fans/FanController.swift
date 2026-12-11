@@ -147,7 +147,7 @@ struct FanSnapshot: Decodable {
         guard !chosen.isEmpty, chosen.allSatisfy({ $0.writable && $0.mode == 0 && $0.maximum > $0.minimum }) else {
             message = "请先确认所选风扇支持控制并处于系统自动模式。"; return
         }
-        guard rpm == 0 || (sample.custom && index >= 0 &&
+        guard rpm == 0 || (sample.custom &&
                 chosen.allSatisfy { rpm >= max($0.minimum, $0.target, $0.rpm) && rpm <= $0.maximum }) else {
             message = "自定义目标需要位于硬件范围内，并高于当前系统需求。"; return
         }

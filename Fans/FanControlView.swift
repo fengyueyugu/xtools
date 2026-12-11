@@ -1,14 +1,59 @@
 import SwiftUI
 
 struct FanControlView: View {
+    /// Speed tiers between the current system demand and the hardware maximum.
+    enum Tier: Hashable, CaseIterable {
+        case quiet, balanced, strong, maximum, custom
+        var label: String {
+            switch self {
+            case .quiet: "低速"
+            case .balanced: "中速"
+            case .strong: "高速"
+            case .maximum: "最高"
+            case .custom: "自定义"
+            }
+        }
+        var fraction: Double? {
+            switch self {
+            case .quiet: 0.30
+            case .balanced: 0.60
+            case .strong: 0.85
+            case .maximum, .custom: nil
+            }
+        }
+    }
+
     @StateObject private var controller = FanController.shared
     @State private var selected = -1
-    @State private var custom = false
+    @State private var tier: Tier = .balanced
     @State private var rpm = 5000.0
     @State private var minutes = 5
     @State private var visible = false
 
     private var selectedFan: FanReading? { controller.snapshot?.fans.first { $0.id == selected } }
+    private var group: [FanReading] {
+        controller.snapshot?.fans.filter { selected == -1 || $0.id == selected } ?? []
+    }
+    /// Lowest RPM the firmware will accept: never below the current automatic demand.
+    private var floorRPM: Int { group.map { max($0.minimum, $0.target, $0.rpm) }.max() ?? 0 }
+    private var ceilingRPM: Int { group.map(\.maximum).min() ?? 0 }
+    private var tiersAvailable: Bool { (controller.snapshot?.custom ?? false) && ceilingRPM - floorRPM >= 300 }
+
+    private func rpm(for tier: Tier) -> Int {
+        switch tier {
+        case .maximum: return ceilingRPM
+        case .custom: return Int(rpm)
+        default:
+            let value = Double(floorRPM) + Double(ceilingRPM - floorRPM) * (tier.fraction ?? 1)
+            return min(ceilingRPM, Int((value / 50).rounded(.up) * 50))
+        }
+    }
+
+    /// 0 asks the helper for the hardware maximum.
+    private var requestedRPM: Int {
+        guard tiersAvailable, tier != .maximum else { return 0 }
+        return max(floorRPM, rpm(for: tier))
+    }
     private var controllable: Bool {
         guard let sample = controller.snapshot else { return false }
         let group = sample.fans.filter { selected == -1 || $0.id == selected }
@@ -75,20 +120,31 @@ struct FanControlView: View {
                         ForEach(sample.fans) { Text("风扇 \($0.id + 1)").tag($0.id) }
                     }.disabled(controller.busy)
 
-                    if sample.custom, let fan = selectedFan, fan.maximum > fan.minimum {
-                        Picker("增强方式", selection: $custom) {
-                            Text("最高转速").tag(false)
-                            Text("指定转速").tag(true)
-                        }.pickerStyle(.segmented).disabled(controller.busy)
-                        if custom {
-                            HStack {
-                                Slider(value: $rpm, in: Double(fan.minimum)...Double(fan.maximum), step: 1)
-                                    .accessibilityLabel("目标转速").disabled(controller.busy)
-                                Text("\(Int(rpm)) RPM").monospacedDigit().frame(minWidth: 76, alignment: .trailing)
+                    if tiersAvailable {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Picker("转速档位", selection: $tier) {
+                                ForEach(Tier.allCases, id: \.self) { Text($0.label).tag($0) }
                             }
-                            Text("目标须高于当前系统需求。热负载上升时会提前恢复自动控制。")
+                            .pickerStyle(.segmented).disabled(controller.busy)
+                            if tier == .custom {
+                                HStack {
+                                    Slider(value: $rpm, in: Double(floorRPM)...Double(ceilingRPM), step: 50)
+                                        .accessibilityLabel("目标转速").disabled(controller.busy)
+                                    Text("\(Int(rpm)) RPM").monospacedDigit().frame(minWidth: 76, alignment: .trailing)
+                                }
+                            } else {
+                                Text("目标约 \(rpm(for: tier)) RPM · 可调范围 \(floorRPM)–\(ceilingRPM) RPM")
+                                    .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                            }
+                            Text("档位以当前系统需求为下限。热负载上升时会提前恢复自动控制。")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
+                    } else if controller.snapshot?.custom == true {
+                        Text("当前系统需求已接近最高转速，只能选择最高档。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Text("此设备未验证自定义转速，只提供最高转速增强。")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
 
                     HStack {
@@ -99,7 +155,7 @@ struct FanControlView: View {
                         Button("恢复系统自动") { controller.automatic(index: selected) }
                             .disabled(!controller.mayStop && (controller.busy || !sample.fans.contains { (selected == -1 || $0.id == selected) && $0.mode == 1 }))
                         Button("增强散热") {
-                            controller.boost(index: selected, rpm: custom && selectedFan != nil ? Int(rpm) : 0, minutes: minutes)
+                            controller.boost(index: selected, rpm: requestedRPM, minutes: minutes)
                         }.buttonStyle(.borderedProminent).disabled(controller.busy || !controllable)
                     }
                     Text("更改转速时需要管理员授权。到时、睡眠或退出 XTools 会交还系统控制。")
@@ -126,10 +182,14 @@ struct FanControlView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if visible { controller.observe() }
         }
-        .onChange(of: selected) { _, _ in
-            custom = false
-            if let fan = selectedFan { rpm = Double(max(fan.minimum, min(fan.maximum, max(fan.target + 500, fan.maximum * 2 / 3)))) }
-        }
+        .onChange(of: selected) { _, _ in clampCustomRPM() }
+        .onChange(of: tier) { _, next in if next == .custom { clampCustomRPM() } }
+    }
+
+    private func clampCustomRPM() {
+        guard ceilingRPM > floorRPM else { return }
+        let preferred = Double(rpm(for: .balanced))
+        rpm = min(Double(ceilingRPM), max(Double(floorRPM), rpm < Double(floorRPM) || rpm > Double(ceilingRPM) ? preferred : rpm))
     }
 }
 
