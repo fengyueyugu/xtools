@@ -874,10 +874,12 @@ private final class SelectionPanel: NSPanel {
         let opaque = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
         let controls: NSView
         if opaque {
-            controls = NSView(frame: rect)
-            controls.wantsLayer = true
-            controls.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-            controls.layer?.cornerRadius = 13
+            let box = NSBox(frame: rect)
+            box.boxType = .custom
+            box.borderWidth = 0
+            box.fillColor = .windowBackgroundColor
+            box.cornerRadius = 13
+            controls = box
         } else {
             let material = NSVisualEffectView(frame: rect)
             material.material = .popover

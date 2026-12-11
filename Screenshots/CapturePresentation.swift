@@ -393,10 +393,11 @@ import SwiftUI
         super.init(frame: CGRect(x: 0, y: 0, width: 416, height: 125))
         let material: NSView
         if NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
-            let opaque = NSView(frame: bounds)
-            opaque.wantsLayer = true
-            opaque.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-            opaque.layer?.cornerRadius = 15
+            let opaque = NSBox(frame: bounds)
+            opaque.boxType = .custom
+            opaque.borderWidth = 0
+            opaque.fillColor = .windowBackgroundColor
+            opaque.cornerRadius = 15
             material = opaque
         } else if #available(macOS 26, *) {
             let glass = NSGlassEffectView(frame: bounds)

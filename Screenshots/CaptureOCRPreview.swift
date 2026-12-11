@@ -11,6 +11,31 @@ enum CaptureOCRClipboard {
     }
 }
 
+private final class DynamicOCREditorBox: NSView {
+    override var wantsUpdateLayer: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = 11
+        layer?.borderWidth = 1
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func updateLayer() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
+            layer?.borderColor = NSColor.separatorColor.cgColor
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+}
+
 @MainActor
 final class CaptureOCRPreview: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
@@ -138,7 +163,7 @@ final class CaptureOCRPreview: NSObject, NSWindowDelegate {
         panel.center()
 
         let root = NSVisualEffectView(frame: rect)
-        root.material = .hudWindow
+        root.material = .windowBackground
         root.blendingMode = .behindWindow
         root.state = .active
         root.autoresizingMask = [.width, .height]
@@ -168,13 +193,8 @@ final class CaptureOCRPreview: NSObject, NSWindowDelegate {
         subtitleField.autoresizingMask = [.minYMargin, .width]
         root.addSubview(subtitleField)
 
-        // Rounded text container
-        let editorBox = NSView(frame: NSRect(x: 18, y: 58, width: rect.width - 36, height: rect.height - 124))
-        editorBox.wantsLayer = true
-        editorBox.layer?.cornerRadius = 11
-        editorBox.layer?.backgroundColor = NSColor.textBackgroundColor.withAlphaComponent(0.92).cgColor
-        editorBox.layer?.borderWidth = 1
-        editorBox.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.45).cgColor
+        // Rounded text container (dynamically resolves light/dark colors on appearance change)
+        let editorBox = DynamicOCREditorBox(frame: NSRect(x: 18, y: 58, width: rect.width - 36, height: rect.height - 124))
         editorBox.autoresizingMask = [.width, .height]
 
         let scroll = NSScrollView(frame: editorBox.bounds.insetBy(dx: 4, dy: 4))
@@ -188,6 +208,8 @@ final class CaptureOCRPreview: NSObject, NSWindowDelegate {
         tv.isEditable = true
         tv.isRichText = false
         tv.drawsBackground = false
+        tv.textColor = .labelColor
+        tv.insertionPointColor = .labelColor
         tv.font = .systemFont(ofSize: 13.5, weight: .regular)
         tv.textContainerInset = NSSize(width: 8, height: 10)
         tv.delegate = self
