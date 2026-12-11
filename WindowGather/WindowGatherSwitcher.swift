@@ -22,20 +22,11 @@ struct GatherSwitcherBarView: View {
                 Divider().frame(height: 22).padding(.horizontal, 2)
 
                 HStack(spacing: 4) {
-                    Toggle(isOn: Binding(get: { controller.group(id: groupID)?.mode == .tiled }, set: { tiled in
-                        controller.setMode(tiled ? .tiled : .maximized, in: groupID)
-                    })) {
-                        Image(systemName: group.mode.symbol)
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(group.mode == .tiled ? accent : .primary)
-                            .frame(width: 28, height: 28)
-                            .contentShape(Rectangle())
+                    GatherModeControl(mode: group.mode, enabled: !controller.isBusy,
+                                      tint: group.mode == .tiled ? NSColor(accent) : .labelColor) {
+                        controller.setMode(group.mode == .tiled ? .maximized : .tiled, in: groupID)
                     }
-                    .toggleStyle(.button)
-                    .buttonStyle(.borderless)
-                    .help(group.mode.rawValue + " · 点击切换平铺模式")
-                    .accessibilityLabel("切换平铺模式")
-                    .accessibilityValue(group.mode.rawValue)
+                    .frame(width: 28, height: 28)
 
                     Button { controller.beginEditing(groupID, openWorkbench: true) } label: {
                         Image(systemName: "slider.horizontal.3")
@@ -105,5 +96,50 @@ struct GatherSwitcherBarView: View {
         .help(regionName.map { item.name + " · " + $0 } ?? item.name)
         .accessibilityLabel("切换到 " + item.name)
         .accessibilityValue(regionName ?? (active ? "当前应用" : ""))
+    }
+}
+
+private struct GatherModeControl: NSViewRepresentable {
+    let mode: WindowGatherMode
+    let enabled: Bool
+    let tint: NSColor
+    let activate: () -> Void
+
+    func makeNSView(context: Context) -> GatherModeButton {
+        let button = GatherModeButton()
+        button.target = button
+        button.action = #selector(GatherModeButton.performSwitch)
+        button.isBordered = false
+        button.setButtonType(.momentaryPushIn)
+        button.imagePosition = .imageOnly
+        button.imageScaling = .scaleNone
+        button.refusesFirstResponder = true
+        button.wantsLayer = true
+        button.layer?.cornerRadius = 6
+        button.setAccessibilityLabel("切换平铺模式")
+        return button
+    }
+
+    func updateNSView(_ button: GatherModeButton, context: Context) {
+        button.activate = activate
+        button.isEnabled = enabled
+        button.image = NSImage(systemSymbolName: mode.symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
+        button.contentTintColor = tint
+        // A transparent image alone can leave gaps in a floating panel's click area.
+        button.layer?.backgroundColor = tint.withAlphaComponent(mode == .tiled ? 0.18 : 0.08).cgColor
+        button.toolTip = mode.rawValue + " · 点击切换平铺模式"
+        button.setAccessibilityValue(mode.rawValue)
+    }
+}
+
+private final class GatherModeButton: NSButton {
+    var activate: (() -> Void)?
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    @objc func performSwitch() {
+        activate?()
     }
 }

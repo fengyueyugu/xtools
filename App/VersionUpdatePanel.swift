@@ -8,6 +8,7 @@ struct VersionUpdatePanel: View {
     }
 
     private static let releases = [
+        Release(id: "0.1.40", title: "浮动栏布局按钮", detail: "修复平铺切换按钮在两种状态下的点击区域。"),
         Release(id: "0.1.39", title: "汇聚范围与多显示器", detail: "可选择目标显示器、铺满桌面或自定义区域。加入左右三等分和应用移除按钮，完成后自动收起工作台。"),
         Release(id: "0.1.38", title: "布局预设自动分配", detail: "切换布局预设时重新分配应用，保留手动拖放的位置。"),
         Release(id: "0.1.37", title: "补齐跨桌面窗口", detail: "先移入其他桌面的已确认窗口，再读取并调整尺寸。"),
