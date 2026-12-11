@@ -78,12 +78,10 @@ enum WindowGatherGeometry {
 
 struct GatherableApp: Identifiable {
     let pid: pid_t
-    let bundleID: String
     let name: String
     let icon: NSImage
     let windowCount: Int
     let displayNames: [String]
-    let onTargetDisplay: Bool
 
     var id: pid_t { pid }
 }
@@ -100,15 +98,17 @@ struct TargetWindowCandidate: Identifiable, Equatable {
     var sizeLabel: String { "\(Int(axFrame.width.rounded())) × \(Int(axFrame.height.rounded()))" }
 }
 
-struct GatheredWindowSnapshot {
-    let pid: pid_t
-    let windowTitle: String
-    let originalAXFrame: CGRect
-    let wasMinimized: Bool
-    let wasHidden: Bool
-}
-
 enum WindowGatherAX {
+    private typealias WindowIDFunction = @convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError
+    private static let windowIDFunction = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "_AXUIElementGetWindow")
+        .map { unsafeBitCast($0, to: WindowIDFunction.self) }
+
+    static func windowID(of window: AXUIElement) -> CGWindowID? {
+        var id: CGWindowID = 0
+        guard windowIDFunction?(window, &id) == .success, id != 0 else { return nil }
+        return id
+    }
+
     static func windows(for pid: pid_t) -> [AXUIElement] {
         let app = AXUIElementCreateApplication(pid)
         var raw: CFTypeRef?
@@ -132,8 +132,11 @@ enum WindowGatherAX {
         }
     }
 
-    static func primaryWindow(for pid: pid_t, preferredTitle: String? = nil) -> AXUIElement? {
+    static func primaryWindow(for pid: pid_t, preferredTitle: String? = nil, preferredID: CGWindowID? = nil) -> AXUIElement? {
         let all = windows(for: pid)
+        if let preferredID, let matched = all.first(where: { windowID(of: $0) == preferredID }) {
+            return matched
+        }
         if let preferredTitle, !preferredTitle.isEmpty,
            let matched = all.first(where: { title(of: $0) == preferredTitle }) {
             return matched
@@ -143,7 +146,7 @@ enum WindowGatherAX {
         if AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &focusedRaw) == .success,
            let focused = focusedRaw, CFGetTypeID(focused) == AXUIElementGetTypeID() {
             let element = unsafeBitCast(focused, to: AXUIElement.self)
-            if let sz = size(of: element), sz.width >= 120, sz.height >= 80 {
+            if all.contains(where: { CFEqual($0, element) }) {
                 return element
             }
         }
@@ -192,14 +195,23 @@ enum WindowGatherAX {
         return value
     }
 
-    @discardableResult
-    static func setFrame(_ frame: CGRect, on window: AXUIElement) -> Bool {
+    static func prepare(_ window: AXUIElement) {
         if isMinimized(window) {
             AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
         }
         if isFullscreen(window) {
             AXUIElementSetAttributeValue(window, "AXFullScreen" as CFString, kCFBooleanFalse)
         }
+    }
+
+    static func matches(_ actual: CGRect, intended: CGRect) -> Bool {
+        abs(actual.minX - intended.minX) <= 4 && abs(actual.minY - intended.minY) <= 4
+            && abs(actual.width - intended.width) <= 8 && abs(actual.height - intended.height) <= 8
+    }
+
+    @discardableResult
+    static func setFrame(_ frame: CGRect, on window: AXUIElement) -> Bool {
+        prepare(window)
         var targetSize = frame.size
         var targetOrigin = frame.origin
         guard let sizeVal = AXValueCreate(.cgSize, &targetSize),
@@ -218,6 +230,10 @@ enum WindowGatherAX {
 
     static func raise(_ window: AXUIElement) {
         AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+        AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+    }
+
+    static func orderFront(_ window: AXUIElement) {
         AXUIElementPerformAction(window, kAXRaiseAction as CFString)
     }
 

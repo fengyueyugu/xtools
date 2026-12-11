@@ -63,3 +63,67 @@ check(WindowGatherGeometry.matchingDisplayIndex(forAXRect: onLeftAX, displayAXBo
 check(WindowGatherGeometry.matchingDisplayIndex(forAXRect: onRightAX, displayAXBounds: axDisplays) == 2, "must match right external display")
 
 print("Window gather geometry, multi-display centering, stage bounds and switcher placement passed")
+
+let stageAX = WindowGatherGeometry.appKitToAX(CGRect(x: -1260, y: 110, width: 1199, height: 803),
+                                             primaryHeight: primaryHeight)
+var layout = WindowGatherLayout()
+layout.reconcile([101, 102, 103])
+check(layout.region(for: 101) == 0 && layout.region(for: 102) == 1, "default regions balance selected apps")
+check(layout.assign(102, to: 0) && !layout.assign(104, to: 1), "only selected apps can be assigned")
+layout.setDivider(vertical: true, fraction: 0.31, stageSize: stageAX.size)
+check(layout.frames(in: stageAX)[0].width == 372, "divider updates the actual AX frame")
+layout.choose(.quadrants, members: [101, 102, 103, 104])
+check(layout.columns == 0.5 && layout.rows == 0.5, "new preset begins with equal regions")
+check(layout.assign(104, to: 3) && !layout.assign(104, to: 4), "fourth quadrant accepts only a valid region")
+layout.setDivider(vertical: true, fraction: 2, stageSize: stageAX.size)
+layout.setDivider(vertical: false, fraction: -1, stageSize: stageAX.size)
+layout.setDivider(vertical: false, fraction: .nan, stageSize: stageAX.size)
+let parts = layout.frames(in: stageAX)
+check(parts.count == 4 && parts[0].minY == stageAX.minY && parts[2].maxY == stageAX.maxY, "quadrants are in reading order")
+check(parts.reduce(CGRect.null) { $0.union($1) } == stageAX, "all regions fill the stage")
+check(parts.allSatisfy { $0.width >= 219 && $0.height >= 159 }, "divider cannot collapse a region")
+for index in parts.indices {
+    for other in parts.indices where index != other {
+        check(parts[index].intersection(parts[other]).isEmpty, "quadrants must not overlap")
+    }
+}
+
+func app(_ pid: pid_t) -> GatheredAppItem {
+    GatheredAppItem(pid: pid, name: "App \(pid)", preferredTitle: "", windowID: nil)
+}
+let desktopA = WindowGatherLocation(displayID: "left", spaceID: 11)
+let desktopB = WindowGatherLocation(displayID: "left", spaceID: 12)
+var groups = WindowGatherGroups()
+var first = groups.create(at: desktopA, customFrame: nil, mode: .tiled, layout: layout)
+first.replaceApps(with: [app(101), app(102), app(103), app(104)])
+first.bringToFront(102)
+first.bringToFront(104)
+check(first.front(in: 0) == 102 && first.front(in: 3) == 104, "regions remember their own front apps")
+check(first.frame(for: 104, in: stageAX) == parts[3], "tiled app fills its assigned quadrant")
+first.mode = .maximized
+check(first.frame(for: 104, in: stageAX) == stageAX, "maximized mode stacks all windows in the stage")
+first.mode = .tiled
+check(first.frame(for: 104, in: stageAX) == parts[3], "mode toggle preserves layout and app assignments")
+groups.submit(first)
+
+var second = groups.create(at: desktopB, customFrame: nil, mode: .maximized, layout: WindowGatherLayout())
+second.replaceApps(with: [app(102), app(105), app(102)])
+groups.submit(second)
+check(groups.groups.count == 2 && groups.owner(of: 102)?.id == second.id, "moving an app switches exclusive ownership")
+check(groups.group(id: first.id)?.apps.map(\.pid) == [101, 103, 104], "first group retains its other apps")
+check(groups.group(id: first.id)?.front(in: 0) == 101, "the next app becomes front in the vacated region")
+check(groups.group(id: second.id)?.apps.map(\.pid) == [102, 105], "destination deduplicates apps")
+groups.removeApp(105)
+check(groups.group(id: second.id)?.apps.map(\.pid) == [102], "terminated app leaves its group")
+groups.dissolve(second.id)
+check(groups.owner(of: 102) == nil && groups.groups.map(\.id) == [first.id], "one-group dissolution removes only its assignments")
+groups.removeApp(101)
+groups.removeApp(103)
+groups.removeApp(104)
+check(groups.groups.isEmpty, "last app exit removes the empty group")
+groups.submit(first)
+groups.submit(second)
+groups.dissolveAll()
+check(groups.groups.isEmpty && groups.owner(of: 101) == nil, "dissolving all groups releases every assignment")
+
+print("Window gather presets, divider limits, per-region stacking, app transfer, exit and group dissolution passed")

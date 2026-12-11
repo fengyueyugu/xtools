@@ -39,15 +39,20 @@ struct WindowGatherView: View {
                 .font(.system(size: 20, weight: .medium))
                 .foregroundStyle(accent)
             VStack(alignment: .leading, spacing: 3) {
-                Text("当前目标显示器：" + (controller.targetDisplay?.name ?? "未检测到显示器"))
-                    .font(.headline)
+                Text(controller.targetDisplay?.name ?? "未检测到显示器").font(.headline)
                 if let display = controller.targetDisplay {
-                    Text("\(display.sizeLabel) · 汇聚后的应用将平铺于此屏幕的指定窗口区域，并在顶部显示悬浮切换条。")
+                    Text(display.sizeLabel + " · 当前显示器")
                         .font(.caption)
                         .workbenchSecondaryText()
                 }
             }
             Spacer()
+            if controller.isActive && controller.step != .active {
+                Button("新建分组", systemImage: "plus") { controller.beginNewGroup() }
+                    .workbenchGlassButton()
+                    .controlSize(.small)
+                    .disabled(controller.isBusy)
+            }
             Button {
                 controller.refreshDiscovery()
             } label: {
@@ -55,6 +60,7 @@ struct WindowGatherView: View {
             }
             .workbenchGlassButton()
             .controlSize(.small)
+            .disabled(controller.isBusy)
         }
         .padding(14)
         .modifier(WorkbenchSurface(radius: 14))
@@ -77,16 +83,22 @@ struct WindowGatherView: View {
     private var stepIndicator: some View {
         HStack(spacing: 10) {
             stepBadge(number: 1, title: "选择应用", active: controller.step == .selectApps, completed: controller.step.rawValue > 1) {
-                controller.backToAppSelection()
+                if controller.step == .active { controller.beginNewGroup() }
+                else { controller.backToAppSelection() }
             }
             Image(systemName: "chevron.right").font(.caption2).workbenchTertiaryText()
-            stepBadge(number: 2, title: "选择目标桌面", active: controller.step == .chooseTarget, completed: controller.step == .active) {
+            stepBadge(number: 2, title: "桌面与布局", active: controller.step == .chooseTarget, completed: controller.step == .active) {
                 if !controller.selectedPIDs.isEmpty { controller.proceedToTargetStep() }
             }
+            .disabled(controller.selectedPIDs.isEmpty)
             Image(systemName: "chevron.right").font(.caption2).workbenchTertiaryText()
-            stepBadge(number: 3, title: "顶部悬浮切换", active: controller.step == .active, completed: false) {}
+            stepBadge(number: 3, title: "管理分组", active: controller.step == .active, completed: false) {
+                controller.showGroups()
+            }
+            .disabled(controller.groups.isEmpty)
             Spacer()
         }
+        .disabled(controller.isBusy)
     }
 
     private func stepBadge(number: Int, title: String, active: Bool, completed: Bool, action: @escaping () -> Void) -> some View {
@@ -123,7 +135,7 @@ struct WindowGatherView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("勾选需要汇聚的应用程序").font(.headline)
+                    Text(controller.editingGroup.map { "调整" + $0.name + "的应用" } ?? "选择要汇聚的应用").font(.headline)
                     Text("已选择 \(controller.selectedPIDs.count) / \(controller.runningApps.count) 个正在运行的应用")
                         .font(.caption).workbenchSecondaryText()
                 }
@@ -200,6 +212,9 @@ struct WindowGatherView: View {
     }
 
     private func appLocationSummary(_ app: GatherableApp) -> String {
+        if let group = controller.owner(of: app.pid) {
+            return "已在" + group.name + " · 可移组"
+        }
         if app.windowCount == 0 { return "当前无可见窗口" }
         if app.displayNames.isEmpty { return "\(app.windowCount) 个窗口" }
         let suffix = app.windowCount > 1 ? " · \(app.windowCount) 窗" : ""
@@ -224,7 +239,8 @@ struct WindowGatherView: View {
                     controller.startGathering()
                 } label: {
                     Label(
-                        controller.isBusy ? "正在切换并汇聚…" : "开始汇聚（\(controller.selectedPIDs.count) 个应用）",
+                        controller.isBusy ? "正在汇聚…" : controller.editingGroup == nil
+                            ? "开始汇聚（\(controller.selectedPIDs.count) 个应用）" : "应用分组设置",
                         systemImage: "macwindow.on.rectangle"
                     )
                 }
@@ -232,57 +248,77 @@ struct WindowGatherView: View {
                 .disabled(!trusted || controller.selectedPIDs.isEmpty || controller.isBusy)
             }
 
-            // Section A: Existing Spaces on target display + Create New Blank Desktop
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("选择当前显示器的目标桌面").font(.headline)
-                    Spacer()
-                    Text("共 \(controller.availableSpaces.count) 个已有桌面")
-                        .font(.caption).workbenchSecondaryText()
-                }
-
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 155), spacing: 10)], spacing: 10) {
-                    ForEach(controller.availableSpaces) { space in
-                        spaceChoiceCard(space)
-                    }
-                    newBlankSpaceCard
-                }
+            if let group = controller.editingGroup {
+                Label(controller.title(for: group), systemImage: "macwindow.on.rectangle")
+                    .font(.headline)
+            } else {
+                desktopChoices
+                customStageChoice
             }
-
-            // Section B: Optional custom resizable frame on current desktop
-            let customSelected = controller.targetChoice == .customStage
-            HStack(spacing: 12) {
-                Image(systemName: "plus.rectangle.on.rectangle")
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(accent)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("或在当前桌面自定义汇聚区域框").font(.callout.weight(.semibold))
-                    Text("尺寸：\(Int(controller.customStageAppKitFrame.width.rounded())) × \(Int(controller.customStageAppKitFrame.height.rounded())) 点 · 不切换系统桌面。")
-                        .font(.caption).workbenchSecondaryText()
-                }
-                Spacer()
-                Button(controller.isPreviewingStage ? "调整区域框" : "框选自定义区域") {
-                    controller.openNewStageWindow()
-                }
-                .workbenchGlassButton(prominent: customSelected)
-                .controlSize(.small)
-                .disabled(controller.isBusy)
-            }
-            .padding(12)
-            .background {
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(customSelected ? accent.opacity(scheme == .dark ? 0.16 : 0.09) : Color.primary.opacity(0.03))
-            }
-            .overlay {
-                RoundedRectangle(cornerRadius: 12)
-                    .strokeBorder(customSelected ? accent.opacity(0.55) : Color.primary.opacity(0.10), lineWidth: 1)
-            }
-            .onTapGesture {
-                if !controller.isBusy { controller.targetChoice = .customStage }
-            }
+            Divider()
+            WindowGatherLayoutEditor(controller: controller)
         }
         .padding(16)
         .modifier(WorkbenchSurface())
+    }
+
+    private var desktopChoices: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("选择目标桌面").font(.headline)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 155), spacing: 10)], spacing: 10) {
+                ForEach(controller.availableSpaces) { space in spaceChoiceCard(space) }
+                newBlankSpaceCard
+            }
+            if !controller.groups.isEmpty {
+                Text("加入已有分组").font(.callout.weight(.semibold))
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 8)], spacing: 8) {
+                    ForEach(controller.groups) { group in
+                        let selected = controller.targetChoice == .group(group.id)
+                        Button { controller.selectTarget(.group(group.id)) } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(selected ? accent : WorkbenchColors.tertiaryText(for: scheme))
+                                Text(controller.title(for: group)).lineLimit(1)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(9)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(selected ? accent.opacity(0.12) : .primary.opacity(0.045),
+                                        in: RoundedRectangle(cornerRadius: 8))
+                        }
+                        .buttonStyle(WorkbenchPress())
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                }
+            }
+        }
+        .disabled(controller.isBusy)
+    }
+
+    private var customStageChoice: some View {
+        let selected = controller.targetChoice == .customStage
+        return HStack(spacing: 12) {
+            Image(systemName: "plus.rectangle.on.rectangle")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(accent)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("在当前桌面自定义汇聚区域").font(.callout.weight(.semibold))
+                let size = controller.customStageAppKitFrame.size
+                Text("\(Int(size.width.rounded())) × \(Int(size.height.rounded())) 点")
+                    .font(.caption).workbenchSecondaryText()
+            }
+            Spacer()
+            Button(controller.isPreviewingStage ? "调整区域框" : "框选自定义区域") {
+                controller.openNewStageWindow()
+            }
+            .workbenchGlassButton(prominent: selected)
+            .controlSize(.small)
+        }
+        .padding(12)
+        .background(selected ? accent.opacity(0.09) : .primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 12))
+        .contentShape(Rectangle())
+        .onTapGesture { controller.selectTarget(.customStage) }
+        .disabled(controller.isBusy)
     }
 
     private func spaceChoiceCard(_ space: DisplaySpaceInfo) -> some View {
@@ -293,8 +329,7 @@ struct WindowGatherView: View {
             return false
         }()
         return Button {
-            controller.closeStagePreview()
-            controller.targetChoice = .existingSpace(space)
+            controller.selectTarget(.existingSpace(space))
         } label: {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
@@ -335,8 +370,7 @@ struct WindowGatherView: View {
     private var newBlankSpaceCard: some View {
         let selected = controller.targetChoice == .newBlankDesktop
         return Button {
-            controller.closeStagePreview()
-            controller.targetChoice = .newBlankDesktop
+            controller.selectTarget(.newBlankDesktop)
         } label: {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
@@ -348,7 +382,7 @@ struct WindowGatherView: View {
                         .foregroundStyle(selected ? accent : WorkbenchColors.tertiaryText(for: scheme))
                 }
                 Text("新建空白桌面").font(.headline)
-                Text("新建桌面 → 切换过去 → 移入应用")
+                Text("创建独立的 macOS 桌面")
                     .font(.caption).workbenchSecondaryText()
                     .lineLimit(1)
             }
@@ -369,60 +403,60 @@ struct WindowGatherView: View {
     }
 
     private var activeSessionSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("窗口汇聚进行中").font(.headline)
-                    Text("目标区域：\(Int(controller.activeStageAppKitFrame.width.rounded())) × \(Int(controller.activeStageAppKitFrame.height.rounded())) 点 · 顶部悬浮切换条已就绪")
-                        .font(.caption).workbenchSecondaryText()
-                }
+                Text("已汇聚 \(controller.groups.count) 组 · \(controller.assignedAppCount) 个应用")
+                    .font(.headline)
                 Spacer()
-                Button("重新对齐窗口") { controller.realignAllGatheredWindows() }
-                    .workbenchGlassButton()
-                Button("调整应用与区域") { controller.backToAppSelection() }
-                    .workbenchGlassButton()
-            }
-
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
-                ForEach(controller.gatheredApps) { item in
-                    let active = controller.activePID == item.pid
-                    Button {
-                        controller.focusApp(item.pid)
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(nsImage: controller.icon(for: item.pid))
-                                .resizable().scaledToFit().frame(width: 24, height: 24)
-                            Text(item.name).font(.callout.weight(active ? .semibold : .medium)).lineLimit(1)
-                            Spacer()
-                            if active {
-                                Circle().fill(accent).frame(width: 7, height: 7)
-                            }
-                        }
-                        .padding(.horizontal, 11).padding(.vertical, 9)
-                        .background {
-                            RoundedRectangle(cornerRadius: 11)
-                                .fill(active ? accent.opacity(scheme == .dark ? 0.20 : 0.12) : Color.primary.opacity(0.04))
-                        }
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 11)
-                                .strokeBorder(active ? accent.opacity(0.55) : Color.primary.opacity(0.09))
-                        }
-                    }
-                    .buttonStyle(WorkbenchPress())
-                }
-            }
-
-            Divider()
-
-            HStack {
-                Button("恢复原有位置并退出") { controller.restoreAndExit() }
+                Button("新建分组", systemImage: "plus") { controller.beginNewGroup() }
                     .workbenchGlassButton(prominent: true)
-                Button("仅关闭悬浮切换条") { controller.dismissSwitcherOnly() }
-                    .workbenchGlassButton()
-                Spacer()
             }
+            ForEach(controller.groups) { group in groupCard(group) }
         }
         .padding(16)
         .modifier(WorkbenchSurface())
+        .disabled(controller.isBusy)
+    }
+
+    private func groupCard(_ group: WindowGatherGroup) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(controller.title(for: group)).font(.callout.weight(.semibold))
+                    Text(group.mode.rawValue + (group.mode == .tiled ? " · " + group.layout.preset.rawValue : ""))
+                        .font(.caption).workbenchSecondaryText()
+                }
+                Spacer()
+                Button("编辑分组") { controller.beginEditing(group.id) }
+                    .workbenchGlassButton().controlSize(.small)
+                Menu {
+                    Button("解散当前分组", role: .destructive) { controller.dissolve(group.id) }
+                    Button("解散所有分组", role: .destructive) { controller.dissolveAll() }
+                } label: {
+                    Image(systemName: "ellipsis")
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .accessibilityLabel("解散" + group.name)
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 145), spacing: 6)], spacing: 6) {
+                ForEach(group.apps) { app in
+                    Button { controller.focusApp(app.pid, in: group.id) } label: {
+                        HStack(spacing: 7) {
+                            Image(nsImage: controller.icon(for: app.pid)).resizable().scaledToFit().frame(width: 20, height: 20)
+                            Text(app.name).font(.callout).lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 8).padding(.vertical, 6)
+                        .background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 7))
+                    }
+                    .buttonStyle(WorkbenchPress())
+                    .help("切换到 " + app.name)
+                }
+            }
+        }
+        .padding(12)
+        .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
     }
 }

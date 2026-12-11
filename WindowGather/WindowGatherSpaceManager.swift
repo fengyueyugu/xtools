@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import CoreGraphics
+import ObjectiveC.runtime
 
 struct SpaceShortcut {
     let keyCode: CGKeyCode
@@ -28,6 +29,7 @@ struct SpaceTransitionResult {
 
     private typealias MainConnFn = @convention(c) () -> Int32
     private typealias CopyManagedDisplaySpacesFn = @convention(c) (Int32) -> CFArray?
+    private typealias WindowSpacesFn = @convention(c) (Int32, UInt64, CFArray) -> CFArray?
 
     private static let skyLightHandle: UnsafeMutableRawPointer? = dlopen(
         "/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight",
@@ -76,6 +78,37 @@ struct SpaceTransitionResult {
         listSpaces(for: displayID).first(where: \.isCurrent)?.spaceID
     }
 
+    static func spaces(for windowID: CGWindowID) -> Set<Int>? {
+        guard let connection = mainConnectionID,
+              let symbol = dlsym(skyLightHandle, "SLSCopySpacesForWindows") else { return nil }
+        let read = unsafeBitCast(symbol, to: WindowSpacesFn.self)
+        let windows = [NSNumber(value: windowID)] as CFArray
+        guard let ids = read(connection, 7, windows) as? [NSNumber] else { return nil }
+        return Set(ids.map(\.intValue))
+    }
+
+    /// Requests the native transfer. Callers verify the new Space before committing membership.
+    static func requestMove(_ windows: [CGWindowID], to spaceID: Int) -> Bool {
+        guard #available(macOS 26.4, *), !windows.isEmpty, spaceID > 0, AXIsProcessTrusted(),
+              skyLightHandle != nil,
+              let operationClass = NSClassFromString("SLSBridgedMoveWindowsToManagedSpaceOperation") else { return false }
+        let initialize = NSSelectorFromString("initWithWindows:spaceID:")
+        let perform = NSSelectorFromString("performWithWMBridgeDelegate")
+        guard let initializer = class_getInstanceMethod(operationClass, initialize),
+              let performer = class_getInstanceMethod(operationClass, perform),
+              method_getNumberOfArguments(initializer) == 4, method_getNumberOfArguments(performer) == 2,
+              let allocation = (operationClass as AnyObject).perform(NSSelectorFromString("alloc")) else { return false }
+        typealias Initialize = @convention(c) (AnyObject, Selector, NSArray, UInt64) -> Unmanaged<AnyObject>?
+        typealias Perform = @convention(c) (AnyObject, Selector) -> Void
+        let make = unsafeBitCast(method_getImplementation(initializer), to: Initialize.self)
+        let invoke = unsafeBitCast(method_getImplementation(performer), to: Perform.self)
+        let windowNumbers = windows.map { NSNumber(value: $0) } as NSArray
+        guard let operation = make(allocation.takeUnretainedValue(), initialize, windowNumbers, UInt64(spaceID))?.takeRetainedValue()
+        else { return false }
+        invoke(operation, perform)
+        return true
+    }
+
     static func readSpaceSwitchShortcut(right: Bool) -> SpaceShortcut {
         let keyID = right ? "81" : "79"
         let fallbackKey: CGKeyCode = right ? 124 : 123
@@ -115,6 +148,9 @@ struct SpaceTransitionResult {
         }
 
         let beforeSpaces = listSpaces(for: targetDisplay.id)
+        guard let target = beforeSpaces.first(where: { $0.spaceID == target.spaceID }) else {
+            return SpaceTransitionResult(succeeded: false, targetSpaceID: nil, stepsFromPreviousSpace: 0, message: "选定的桌面已不存在。")
+        }
         let prevIndex = beforeSpaces.firstIndex(where: \.isCurrent) ?? 0
 
         await openMissionControl()
@@ -199,8 +235,8 @@ struct SpaceTransitionResult {
         }
 
         let afterSpaces = listSpaces(for: targetDisplay.id)
-        let newSpace = afterSpaces.first { !beforeIDs.contains($0.spaceID) } ?? afterSpaces.last
-        let created = afterSnapshot.spaceButtons.count > beforeButtonCount || (newSpace != nil && !beforeIDs.contains(newSpace!.spaceID))
+        let newSpace = afterSpaces.first { !beforeIDs.contains($0.spaceID) }
+        let created = newSpace != nil
 
         if created, let newestButton = afterSnapshot.spaceButtons.last {
             _ = AXUIElementPerformAction(newestButton, kAXPressAction as CFString)

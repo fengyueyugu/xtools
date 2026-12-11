@@ -1,9 +1,8 @@
 import AppKit
 import ApplicationServices
 import SwiftUI
-import UniformTypeIdentifiers
 
-enum WindowGatherStep: Int, Equatable {
+enum WindowGatherStep: Int {
     case selectApps = 1
     case chooseTarget = 2
     case active = 3
@@ -13,131 +12,116 @@ enum WindowGatherTargetChoice: Equatable {
     case existingSpace(DisplaySpaceInfo)
     case newBlankDesktop
     case customStage
-}
-
-struct GatheredAppItem: Identifiable, Equatable {
-    let pid: pid_t
-    let name: String
-    let bundleID: String
-    let preferredTitle: String
-
-    var id: pid_t { pid }
+    case group(UUID)
 }
 
 @MainActor final class WindowGatherController: ObservableObject {
-    @Published var step: WindowGatherStep = .selectApps
+    @Published private(set) var step: WindowGatherStep = .selectApps
     @Published private(set) var targetDisplay: MenuBarDisplay?
     @Published private(set) var availableSpaces: [DisplaySpaceInfo] = []
     @Published private(set) var runningApps: [GatherableApp] = []
-    @Published var selectedPIDs: Set<pid_t> = []
-    @Published var targetChoice: WindowGatherTargetChoice = .newBlankDesktop
+    @Published private(set) var selectedPIDs: Set<pid_t> = []
+    @Published private(set) var targetChoice: WindowGatherTargetChoice = .newBlankDesktop
     @Published private(set) var customStageAppKitFrame: CGRect = .zero
-    @Published private(set) var activeStageAppKitFrame: CGRect = .zero
-    @Published private(set) var activeStageAXFrame: CGRect = .zero
-    @Published private(set) var gatheredApps: [GatheredAppItem] = []
-    @Published private(set) var activePID: pid_t?
+    @Published private(set) var draftMode = WindowGatherMode.maximized
+    @Published private(set) var draftLayout = WindowGatherLayout()
+    @Published private(set) var editingGroupID: UUID?
     @Published private(set) var statusNotice: String?
     @Published private(set) var isPreviewingStage = false
     @Published private(set) var isBusy = false
+    @Published private var groupStore = WindowGatherGroups()
 
     var onOpenWorkbench: ((MenuBarDisplay?) -> Void)?
 
-    private var snapshots: [GatheredWindowSnapshot] = []
+    private var draftToken = UUID()
     private var stagePreviewWindow: GatherStagePreviewWindow?
-    private var switcherWindow: GatherSwitcherWindow?
-    private var activationObserver: NSObjectProtocol?
-    private var terminateObserver: NSObjectProtocol?
-    private var spaceObserver: NSObjectProtocol?
-    private var wakeObserver: NSObjectProtocol?
+    private var switchers: [UUID: GatherSwitcherWindow] = [:]
+    private var observations: [NSObjectProtocol] = []
 
-    var isActive: Bool { step == .active && !gatheredApps.isEmpty }
+    var groups: [WindowGatherGroup] { groupStore.groups }
+    var isActive: Bool { !groups.isEmpty }
+    var assignedAppCount: Int { groups.reduce(0) { $0 + $1.apps.count } }
+    var editingGroup: WindowGatherGroup? { editingGroupID.flatMap(groupStore.group(id:)) }
+
+    var draftApps: [GatherableApp] {
+        var pids = selectedPIDs
+        if editingGroupID == nil, let target = destinationGroup {
+            pids.formUnion(target.apps.map(\.pid))
+        }
+        return runningApps.filter { pids.contains($0.pid) }
+    }
+
+    private var destinationGroup: WindowGatherGroup? {
+        switch targetChoice {
+        case .group(let id): return groupStore.group(id: id)
+        case .existingSpace(let space):
+            return groups.first {
+                $0.customFrame == nil && $0.location.displayID == targetDisplay?.id && $0.location.spaceID == space.spaceID
+            }
+        case .customStage, .newBlankDesktop: return nil
+        }
+    }
 
     init() {
-        refreshTargetDisplay(screen: NSScreen.main ?? NSScreen.screens.first)
-        activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
-        ) { [weak self] notification in
+        updateTargetScreen(NSScreen.main ?? NSScreen.screens.first)
+        let center = NSWorkspace.shared.notificationCenter
+        observations.append(center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) {
+            [weak self] notification in
             guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
             let pid = app.processIdentifier
-            Task { @MainActor [weak self] in
-                guard let self, self.isActive else { return }
-                if self.gatheredApps.contains(where: { $0.pid == pid }) {
-                    self.activePID = pid
-                }
-            }
-        }
-        terminateObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main
-        ) { [weak self] notification in
+            Task { @MainActor [weak self] in self?.recordActivation(pid) }
+        })
+        observations.append(center.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) {
+            [weak self] notification in
             guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
             let pid = app.processIdentifier
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.selectedPIDs.remove(pid)
-                if self.isActive {
-                    self.gatheredApps.removeAll { $0.pid == pid }
-                    if self.gatheredApps.isEmpty {
-                        self.dismissSwitcherOnly()
-                    } else {
-                        self.layoutSwitcherWindow()
-                    }
-                }
-            }
-        }
-        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, self.isActive else { return }
-                self.layoutSwitcherWindow()
-                self.switcherWindow?.orderFrontRegardless()
-            }
-        }
-        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, self.isActive else { return }
-                self.layoutSwitcherWindow()
-                self.switcherWindow?.orderFrontRegardless()
-            }
+            Task { @MainActor [weak self] in self?.applicationExited(pid) }
+        })
+        for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.screensDidWakeNotification] {
+            observations.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.layoutSwitcherWindow() }
+            })
         }
     }
 
     func stop() {
         closeStagePreview()
-        closeSwitcherWindow()
-        if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
-        if let terminateObserver { NSWorkspace.shared.notificationCenter.removeObserver(terminateObserver) }
-        if let spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver) }
-        if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
-        activationObserver = nil
-        terminateObserver = nil
-        spaceObserver = nil
-        wakeObserver = nil
+        for panel in switchers.values { panel.close() }
+        switchers.removeAll()
+        for observation in observations { NSWorkspace.shared.notificationCenter.removeObserver(observation) }
+        observations.removeAll()
     }
 
     func updateTargetScreen(_ screen: NSScreen?) {
-        guard let screen = screen ?? NSScreen.main ?? NSScreen.screens.first,
+        guard !isBusy, let screen = screen ?? NSScreen.main ?? NSScreen.screens.first,
               let display = MenuBarDisplay(screen: screen) else { return }
         let changed = targetDisplay?.id != display.id
         targetDisplay = display
         if changed || customStageAppKitFrame == .zero {
             customStageAppKitFrame = WindowGatherGeometry.defaultStageFrame(visibleAppKitFrame: display.visibleFrame)
+            if case .existingSpace = targetChoice { selectTarget(.newBlankDesktop) }
         }
         refreshDiscovery()
     }
 
-    func refreshTargetDisplay(screen: NSScreen?) {
-        updateTargetScreen(screen)
+    func group(id: UUID) -> WindowGatherGroup? { groupStore.group(id: id) }
+    func owner(of pid: pid_t) -> WindowGatherGroup? { groupStore.owner(of: pid) }
+
+    func title(for group: WindowGatherGroup) -> String {
+        guard let display = display(for: group.location.displayID) else { return group.name + " · 显示器已断开" }
+        let desktop = WindowGatherSpaceManager.listSpaces(for: display.id).first { $0.spaceID == group.location.spaceID }
+        let space = desktop?.title ?? (group.location.spaceID == nil ? "当前桌面" : "桌面已移除")
+        return group.name + " · " + display.name + " · " + space
+    }
+
+    private func display(for id: String) -> MenuBarDisplay? {
+        NSScreen.screens.compactMap(MenuBarDisplay.init(screen:)).first { $0.id == id }
     }
 
     func refreshDiscovery() {
         let screens = NSScreen.screens
         let displays = screens.compactMap(MenuBarDisplay.init(screen:))
-        if targetDisplay == nil || !displays.contains(where: { $0.id == targetDisplay?.id }) {
-            targetDisplay = displays.first
-        }
+        targetDisplay = displays.first { $0.id == targetDisplay?.id } ?? displays.first
         guard let targetDisplay else {
             availableSpaces = []
             runningApps = []
@@ -151,13 +135,11 @@ struct GatheredAppItem: Identifiable, Equatable {
         }
 
         let displayBounds = displays.map(\.bounds)
-        let targetIndex = displays.firstIndex(where: { $0.id == targetDisplay.id })
         let ownPID = ProcessInfo.processInfo.processIdentifier
 
         let rawInfo = (CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
         var windowCountByPID: [pid_t: Int] = [:]
         var displaysByPID: [pid_t: Set<String>] = [:]
-        var onTargetByPID: [pid_t: Bool] = [:]
 
         let regularApps = NSWorkspace.shared.runningApplications.filter {
             $0.activationPolicy == .regular && !$0.isTerminated && $0.processIdentifier != ownPID
@@ -175,9 +157,6 @@ struct GatheredAppItem: Identifiable, Equatable {
             windowCountByPID[pidValue, default: 0] += 1
             if let index = WindowGatherGeometry.matchingDisplayIndex(forAXRect: axRect, displayAXBounds: displayBounds) {
                 displaysByPID[pidValue, default: []].insert(displays[index].name)
-                if index == targetIndex {
-                    onTargetByPID[pidValue] = true
-                }
             }
         }
 
@@ -187,12 +166,10 @@ struct GatheredAppItem: Identifiable, Equatable {
             let names = Array(displaysByPID[pid] ?? []).sorted()
             return GatherableApp(
                 pid: pid,
-                bundleID: app.bundleIdentifier ?? "",
                 name: app.localizedName ?? "未命名应用",
                 icon: icon,
                 windowCount: windowCountByPID[pid] ?? 0,
-                displayNames: names,
-                onTargetDisplay: onTargetByPID[pid] ?? false
+                displayNames: names
             )
         }.sorted { lhs, rhs in
             if lhs.windowCount != rhs.windowCount {
@@ -206,43 +183,146 @@ struct GatheredAppItem: Identifiable, Equatable {
 
         if case .existingSpace(let picked) = targetChoice,
            !availableSpaces.contains(where: { $0.spaceID == picked.spaceID }) {
-            targetChoice = availableSpaces.first(where: { !$0.isCurrent }).map { .existingSpace($0) } ?? .newBlankDesktop
+            selectTarget(.newBlankDesktop)
         }
+        reconcileLayout()
     }
 
     func toggleAppSelection(_ pid: pid_t) {
-        if selectedPIDs.contains(pid) {
-            selectedPIDs.remove(pid)
-        } else {
-            selectedPIDs.insert(pid)
-        }
+        guard !isBusy else { return }
+        if !selectedPIDs.insert(pid).inserted { selectedPIDs.remove(pid) }
+        reconcileLayout()
     }
 
     func selectAllApps() {
+        guard !isBusy else { return }
         selectedPIDs = Set(runningApps.map(\.pid))
+        reconcileLayout()
     }
 
     func clearSelection() {
+        guard !isBusy else { return }
         selectedPIDs.removeAll()
+        reconcileLayout()
     }
 
     func proceedToTargetStep() {
+        guard !isBusy else { return }
+        refreshDiscovery()
         guard !selectedPIDs.isEmpty else {
-            statusNotice = "请先勾选至少一个要汇聚的应用。"
+            statusNotice = "请先选择要汇聚的应用。"
             return
         }
         statusNotice = nil
-        refreshDiscovery()
         step = .chooseTarget
     }
 
     func backToAppSelection() {
+        guard !isBusy else { return }
         closeStagePreview()
+        statusNotice = nil
         step = .selectApps
+        refreshDiscovery()
+    }
+
+    func showGroups() {
+        guard !isBusy, isActive else { return }
+        closeStagePreview()
+        step = .active
+        statusNotice = nil
+    }
+
+    func beginNewGroup() {
+        guard !isBusy else { return }
+        closeStagePreview()
+        editingGroupID = nil
+        targetChoice = .newBlankDesktop
+        selectedPIDs = []
+        draftMode = .maximized
+        draftLayout = WindowGatherLayout()
+        draftToken = UUID()
+        statusNotice = nil
+        step = .selectApps
+        refreshDiscovery()
+    }
+
+    func beginEditing(_ id: UUID, openWorkbench: Bool = false) {
+        guard !isBusy, let group = group(id: id) else { return }
+        closeStagePreview()
+        editingGroupID = id
+        targetChoice = .group(id)
+        selectedPIDs = Set(group.apps.map(\.pid))
+        draftMode = group.mode
+        draftLayout = group.layout
+        draftToken = UUID()
+        statusNotice = nil
+        step = .chooseTarget
+        refreshDiscovery()
+        if openWorkbench { onOpenWorkbench?(display(for: group.location.displayID)) }
+    }
+
+    func selectTarget(_ choice: WindowGatherTargetChoice) {
+        guard !isBusy, editingGroupID == nil, choice != targetChoice else { return }
+        let previous = destinationGroup
+        targetChoice = choice
+        if choice != .customStage { closeStagePreview() }
+        if let group = destinationGroup, group.id != previous?.id {
+            draftMode = group.mode
+            draftLayout = group.layout
+        } else if previous != nil, destinationGroup == nil {
+            draftMode = .maximized
+            draftLayout = WindowGatherLayout()
+        }
+        reconcileLayout()
+    }
+
+    func setDraftMode(_ mode: WindowGatherMode) {
+        guard !isBusy else { return }
+        draftMode = mode
+    }
+
+    func choosePreset(_ preset: WindowGatherPreset) {
+        guard !isBusy else { return }
+        draftLayout.choose(preset, members: draftApps.map(\.pid))
+    }
+
+    func moveDivider(vertical: Bool, fraction: CGFloat) {
+        guard !isBusy else { return }
+        let size: CGSize
+        if let group = destinationGroup, let display = display(for: group.location.displayID) {
+            size = stageFrame(for: group, on: display).size
+        } else if targetChoice == .customStage {
+            size = customStageAppKitFrame.size
+        } else {
+            size = targetDisplay.map { WindowGatherGeometry.defaultStageFrame(visibleAppKitFrame: $0.visibleFrame).size } ?? .zero
+        }
+        draftLayout.setDivider(vertical: vertical, fraction: fraction, stageSize: size)
+    }
+
+    func layoutDragPayload(for pid: pid_t) -> String { draftToken.uuidString + "/" + String(pid) }
+
+    func acceptLayoutDrop(_ items: [String], in region: Int) -> Bool {
+        let prefix = draftToken.uuidString + "/"
+        guard items.count == 1, let item = items.first, item.hasPrefix(prefix),
+              let pid = pid_t(item.dropFirst(prefix.count)) else { return false }
+        return assignRegion(region, to: pid)
+    }
+
+    @discardableResult
+    func assignRegion(_ region: Int, to pid: pid_t) -> Bool {
+        guard !isBusy else { return false }
+        return draftLayout.assign(pid, to: region)
+    }
+
+    private func reconcileLayout() {
+        var next = draftLayout
+        next.reconcile(draftApps.map(\.pid))
+        if next != draftLayout { draftLayout = next }
     }
 
     func openNewStageWindow() {
-        targetChoice = .customStage
+        guard !isBusy else { return }
+        selectTarget(.customStage)
         guard let targetDisplay else { return }
         if customStageAppKitFrame == .zero {
             customStageAppKitFrame = WindowGatherGeometry.defaultStageFrame(visibleAppKitFrame: targetDisplay.visibleFrame)
@@ -295,329 +375,297 @@ struct GatheredAppItem: Identifiable, Equatable {
     func startGathering() {
         guard !isBusy else { return }
         guard AXIsProcessTrusted() else {
-            statusNotice = "需要先授权「辅助功能」权限，才能移动和调整其他应用窗口。"
+            statusNotice = "窗口汇聚需要辅助功能权限。"
             return
         }
-        guard let targetDisplay else {
-            statusNotice = "未检测到目标显示器。"
+        let previous = destinationGroup
+        let destination = previous.flatMap { display(for: $0.location.displayID) } ?? targetDisplay
+        guard let destination, previous == nil || previous?.location.displayID == destination.id else {
+            statusNotice = "目标显示器已断开。"
             return
         }
-        let chosenApps = runningApps.filter { selectedPIDs.contains($0.pid) }
-        guard !chosenApps.isEmpty else {
-            statusNotice = "请先勾选需要汇聚的应用。"
-            step = .selectApps
+        let requested = draftApps
+        guard !selectedPIDs.isEmpty, !requested.isEmpty else {
+            statusNotice = "请先选择要汇聚的应用。"
+            return
+        }
+        let windows = requested.compactMap { app in
+            let saved = owner(of: app.pid)?.apps.first { $0.pid == app.pid }
+            return WindowGatherPlacement.window(for: app.pid, name: app.name, preferred: saved)
+        }
+        guard !windows.isEmpty else {
+            statusNotice = "所选应用没有可移动的窗口。"
             return
         }
 
-        if let previewFrame = stagePreviewWindow?.frame, case .customStage = targetChoice {
-            customStageAppKitFrame = WindowGatherGeometry.clampStageFrame(previewFrame, within: targetDisplay.visibleFrame)
-        }
+        let choice = targetChoice
+        let mode = draftMode, layout = draftLayout
+        let customFrame = choice == .customStage
+            ? WindowGatherGeometry.clampStageFrame(stagePreviewWindow?.frame ?? customStageAppKitFrame, within: destination.visibleFrame)
+            : previous?.customFrame
         closeStagePreview()
+        isBusy = true
+        statusNotice = choice == .newBlankDesktop ? "正在新建目标桌面…" : "正在配置目标窗口…"
 
-        let screens = NSScreen.screens
-        let displays = screens.compactMap(MenuBarDisplay.init(screen:))
-        let primaryHeight = WindowGatherGeometry.primaryDisplayHeight(screens: screens.map(\.frame))
-        let stageAppKit: CGRect
-        switch targetChoice {
-        case .existingSpace, .newBlankDesktop:
-            stageAppKit = WindowGatherGeometry.defaultStageFrame(visibleAppKitFrame: targetDisplay.visibleFrame)
-        case .customStage:
-            let base = customStageAppKitFrame == .zero
-                ? WindowGatherGeometry.defaultStageFrame(visibleAppKitFrame: targetDisplay.visibleFrame)
-                : customStageAppKitFrame
-            stageAppKit = WindowGatherGeometry.clampStageFrame(base, within: targetDisplay.visibleFrame)
-        }
-        let stageAX = WindowGatherGeometry.appKitToAX(stageAppKit, primaryHeight: primaryHeight)
-
-        activeStageAppKitFrame = stageAppKit
-        activeStageAXFrame = stageAX
-        if !isActive {
-            snapshots.removeAll()
-        }
-
-        // Capture pre-gather snapshots and identify which selected apps currently live on targetDisplay's current Space.
-        var appsOnOldTargetSpace: [pid_t] = []
-        var preferredTitles: [pid_t: String] = [:]
-        for appInfo in chosenApps {
-            guard let running = NSRunningApplication(processIdentifier: appInfo.pid), !running.isTerminated else { continue }
-            if let axWindow = WindowGatherAX.primaryWindow(for: appInfo.pid) {
-                let title = WindowGatherAX.title(of: axWindow)
-                preferredTitles[appInfo.pid] = title
-                if !snapshots.contains(where: { $0.pid == appInfo.pid }),
-                   let originalFrame = WindowGatherAX.frame(of: axWindow) {
-                    snapshots.append(GatheredWindowSnapshot(
-                        pid: appInfo.pid,
-                        windowTitle: title,
-                        originalAXFrame: originalFrame,
-                        wasMinimized: WindowGatherAX.isMinimized(axWindow),
-                        wasHidden: running.isHidden
-                    ))
-                }
-                if appInfo.onTargetDisplay {
-                    appsOnOldTargetSpace.append(appInfo.pid)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.isBusy = false
+                self.refreshDiscovery()
+                self.layoutSwitcherWindow()
+            }
+            let space: Int?
+            if let previous {
+                guard await self.visit(previous.location, on: destination) else { return }
+                space = previous.location.spaceID
+            } else {
+                switch choice {
+                case .existingSpace(let desktop):
+                    let transition = await WindowGatherSpaceManager.switchToExistingSpace(desktop, on: destination)
+                    guard transition.succeeded else { self.statusNotice = transition.message; return }
+                    space = transition.targetSpaceID
+                case .newBlankDesktop:
+                    let transition = await WindowGatherSpaceManager.createAndSwitchToNewBlankSpace(on: destination)
+                    guard transition.succeeded else { self.statusNotice = transition.message; return }
+                    space = transition.targetSpaceID
+                case .customStage:
+                    space = WindowGatherSpaceManager.currentSpaceID(for: destination.id)
+                case .group:
+                    self.statusNotice = "所选分组已解散，请重新选择目标。"
+                    return
                 }
             }
-        }
 
-        let needsSpaceSwitch: Bool
-        switch targetChoice {
-        case .newBlankDesktop:
-            needsSpaceSwitch = true
-        case .existingSpace(let space):
-            needsSpaceSwitch = WindowGatherSpaceManager.currentSpaceID(for: targetDisplay.id) != space.spaceID
-        case .customStage:
-            needsSpaceSwitch = false
-        }
+            let location = WindowGatherLocation(displayID: destination.id, spaceID: space)
+            var group = previous ?? self.groupStore.create(at: location, customFrame: customFrame, mode: mode, layout: layout)
+            group.mode = mode
+            group.layout = layout
+            let stageAX = self.stageAXFrame(for: group, on: destination)
+            let result = await WindowGatherPlacement.place(windows, in: group, frame: stageAX, on: destination)
+            let placed = result.placed.filter { NSRunningApplication(processIdentifier: $0.pid)?.isTerminated == false }
+            let placedIDs = Set(placed.map(\.pid))
+            let requestedIDs = Set(requested.map(\.pid))
+            let retained = self.group(id: group.id)?.apps.filter {
+                requestedIDs.contains($0.pid) && !placedIDs.contains($0.pid)
+            } ?? []
+            guard !placed.isEmpty else {
+                self.statusNotice = "系统未能将所选窗口移动到目标桌面。"
+                return
+            }
 
-        if needsSpaceSwitch {
-            let transitDisplay = displays.first { $0.id != targetDisplay.id }
-            let choice = targetChoice
+            group.replaceApps(with: placed + retained)
+            self.groupStore.submit(group)
+            self.step = .active
+            self.editingGroupID = nil
+            self.targetChoice = .newBlankDesktop
+            self.selectedPIDs = []
+            self.draftLayout = WindowGatherLayout()
+            self.draftMode = .maximized
+            self.layoutSwitcherWindow()
+
+            let failed = requested.filter { !placedIDs.contains($0.pid) }.map(\.name)
+            var notice = "已汇聚 \(placed.count) 个应用到\(group.name)。"
+            if !failed.isEmpty { notice += " \(failed.joined(separator: "、"))未能移动。" }
+            if !result.constrained.isEmpty { notice += " \(result.constrained.joined(separator: "、"))受窗口尺寸限制。" }
+            self.statusNotice = notice
+            self.restoreRegionFronts(group)
+            if let first = placed.first(where: { $0.pid == group.activePID }) ?? placed.first {
+                self.focusWindow(first, in: group, on: destination)
+            }
+        }
+    }
+
+    private func visit(_ location: WindowGatherLocation, on display: MenuBarDisplay) async -> Bool {
+        guard let space = location.spaceID else { return true }
+        let known = WindowGatherSpaceManager.listSpaces(for: display.id)
+        guard let desktop = known.first(where: { $0.spaceID == space }) else {
+            statusNotice = "目标桌面已不存在。"
+            return false
+        }
+        let transition = await WindowGatherSpaceManager.switchToExistingSpace(desktop, on: display)
+        if !transition.succeeded { statusNotice = transition.message }
+        return transition.succeeded
+    }
+
+    func focusApp(_ pid: pid_t, in groupID: UUID) {
+        guard !isBusy, let group = group(id: groupID),
+              let item = group.apps.first(where: { $0.pid == pid }),
+              let display = display(for: group.location.displayID) else { return }
+        if isVisible(group) {
+            focusWindow(item, in: group, on: display)
+        } else {
             isBusy = true
-            switch choice {
-            case .newBlankDesktop:
-                statusNotice = "正在「\(targetDisplay.name)」上新建空白桌面并切换过去…"
-            case .existingSpace(let space):
-                statusNotice = "正在切换到「\(targetDisplay.name) · \(space.title)」并移动选中应用…"
-            case .customStage:
-                break
-            }
-
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                defer { self.isBusy = false }
-
-                // Step 1: On multi-display setups, park apps currently on targetDisplay's old Space onto another display
-                // BEFORE switching targetDisplay's Space. Once targetDisplay switches to the target Space, moving them
-                // back via AXPosition lands them cleanly inside the new/target Space without swooshing back to Space 1!
-                if let transit = transitDisplay, !appsOnOldTargetSpace.isEmpty {
-                    let transitBounds = transit.bounds
-                    for pid in appsOnOldTargetSpace {
-                        guard let axWindow = WindowGatherAX.primaryWindow(for: pid, preferredTitle: preferredTitles[pid]) else { continue }
-                        let currentSize = WindowGatherAX.size(of: axWindow) ?? CGSize(width: 900, height: 640)
-                        let parkedFrame = CGRect(
-                            x: transitBounds.minX + 40,
-                            y: transitBounds.minY + 40,
-                            width: min(currentSize.width, max(420, transitBounds.width - 80)),
-                            height: min(currentSize.height, max(300, transitBounds.height - 80))
-                        )
-                        WindowGatherAX.setFrame(parkedFrame, on: axWindow)
-                    }
-                    try? await Task.sleep(nanoseconds: 160_000_000)
-                }
-
-                // Step 2: Create or switch to the target Space on targetDisplay.
-                let transition: SpaceTransitionResult
-                switch choice {
-                case .newBlankDesktop:
-                    transition = await WindowGatherSpaceManager.createAndSwitchToNewBlankSpace(on: targetDisplay)
-                case .existingSpace(let space):
-                    transition = await WindowGatherSpaceManager.switchToExistingSpace(space, on: targetDisplay)
-                case .customStage:
-                    transition = SpaceTransitionResult(succeeded: true, targetSpaceID: nil, stepsFromPreviousSpace: 0, message: nil)
-                }
-
-                self.availableSpaces = WindowGatherSpaceManager.listSpaces(for: targetDisplay.id)
-
-                // Step 3: Pull & tile all selected apps into targetDisplay's active (newly switched) Space.
-                let label: String
-                switch choice {
-                case .newBlankDesktop: label = "新建空白桌面"
-                case .existingSpace(let space): label = space.title
-                case .customStage: label = "当前桌面"
-                }
-                self.tileChosenApps(
-                    chosenApps,
-                    preferredTitles: preferredTitles,
-                    stageAX: stageAX,
-                    stageAppKit: stageAppKit,
-                    spaceLabel: transition.succeeded ? label : nil,
-                    fallbackMessage: transition.succeeded ? nil : transition.message,
-                    skipFocusForPIDs: (transitDisplay == nil && transition.succeeded) ? Set(appsOnOldTargetSpace) : []
-                )
+                defer { self.isBusy = false; self.layoutSwitcherWindow() }
+                guard await self.visit(group.location, on: display),
+                      let current = self.group(id: groupID), current.apps.contains(where: { $0.pid == pid }) else { return }
+                self.focusWindow(item, in: current, on: display)
             }
+        }
+    }
+
+    private func focusWindow(_ item: GatheredAppItem, in original: WindowGatherGroup, on display: MenuBarDisplay) {
+        guard AXIsProcessTrusted(), var group = group(id: original.id),
+              let app = NSRunningApplication(processIdentifier: item.pid), !app.isTerminated else { return }
+        guard let window = WindowGatherPlacement.window(for: item.pid, name: item.name, preferred: item),
+              group.location.spaceID.map({ WindowGatherPlacement.belongs(window.item, to: $0) }) ?? true else {
+            statusNotice = item.name + "的窗口已离开该分组桌面。"
             return
         }
-
-        let currentLabel: String?
-        if case .existingSpace(let space) = targetChoice { currentLabel = space.title } else { currentLabel = nil }
-        tileChosenApps(chosenApps, preferredTitles: preferredTitles, stageAX: stageAX, stageAppKit: stageAppKit, spaceLabel: currentLabel, fallbackMessage: nil, skipFocusForPIDs: [])
+        if app.isHidden { app.unhide() }
+        let frame = group.frame(for: item.pid, in: stageAXFrame(for: group, on: display))
+        let actual = WindowGatherAX.frame(of: window.element)
+        if actual.map({ !WindowGatherAX.matches($0, intended: frame) }) ?? true
+            || WindowGatherAX.isMinimized(window.element) || WindowGatherAX.isFullscreen(window.element) {
+            WindowGatherAX.setFrame(frame, on: window.element)
+        }
+        WindowGatherAX.bringApplicationToFront(pid: item.pid)
+        WindowGatherAX.raise(window.element)
+        app.activate()
+        if window.item != item {
+            group.replaceApps(with: group.apps.map { $0.pid == item.pid ? window.item : $0 })
+        }
+        group.bringToFront(item.pid)
+        groupStore.submit(group)
+        switchers[group.id]?.orderFrontRegardless()
     }
 
-    private func tileChosenApps(
-        _ chosenApps: [GatherableApp],
-        preferredTitles: [pid_t: String],
-        stageAX: CGRect,
-        stageAppKit: CGRect,
-        spaceLabel: String?,
-        fallbackMessage: String?,
-        skipFocusForPIDs: Set<pid_t>
-    ) {
-        var items: [GatheredAppItem] = []
-        var movedCount = 0
+    private func recordActivation(_ pid: pid_t) {
+        guard !isBusy, var group = owner(of: pid), group.activePID != pid, isVisible(group) else { return }
+        group.bringToFront(pid)
+        groupStore.submit(group)
+    }
 
-        for appInfo in chosenApps {
-            guard let running = NSRunningApplication(processIdentifier: appInfo.pid), !running.isTerminated else { continue }
-            if running.isHidden { running.unhide() }
-            let preferred = preferredTitles[appInfo.pid] ?? ""
-            if let axWindow = WindowGatherAX.primaryWindow(for: appInfo.pid, preferredTitle: preferred) {
-                let title = preferred.isEmpty ? WindowGatherAX.title(of: axWindow) : preferred
-                if WindowGatherAX.setFrame(stageAX, on: axWindow) {
-                    movedCount += 1
-                }
-                items.append(GatheredAppItem(pid: appInfo.pid, name: appInfo.name, bundleID: appInfo.bundleID, preferredTitle: title))
-            } else {
-                items.append(GatheredAppItem(pid: appInfo.pid, name: appInfo.name, bundleID: appInfo.bundleID, preferredTitle: preferred))
+    func setMode(_ mode: WindowGatherMode, in groupID: UUID) {
+        guard !isBusy, AXIsProcessTrusted(), var group = group(id: groupID), group.mode != mode, isVisible(group),
+              let display = display(for: group.location.displayID) else { return }
+        group.mode = mode
+        groupStore.submit(group)
+        let stage = stageAXFrame(for: group, on: display)
+        var constrained: [String] = []
+        for item in group.apps {
+            guard let window = WindowGatherPlacement.window(for: item.pid, name: item.name, preferred: item),
+                  group.location.spaceID.map({ WindowGatherPlacement.belongs(window.item, to: $0) }) ?? true else { continue }
+            let frame = group.frame(for: item.pid, in: stage)
+            WindowGatherAX.setFrame(frame, on: window.element)
+            if let actual = WindowGatherAX.frame(of: window.element), !WindowGatherAX.matches(actual, intended: frame) {
+                constrained.append(item.name)
             }
         }
-
-        gatheredApps = items
-        step = .active
-        if let fallbackMessage {
-            statusNotice = fallbackMessage
-        } else if let spaceLabel {
-            statusNotice = "已切换到「\(spaceLabel)」，并将 \(items.count) 个应用汇聚至目标区域（\(Int(stageAppKit.width)) × \(Int(stageAppKit.height))）"
-        } else {
-            statusNotice = movedCount > 0
-                ? "已将 \(items.count) 个应用汇聚至目标区域（\(Int(stageAppKit.width)) × \(Int(stageAppKit.height))）"
-                : "已开启悬浮切换条，点击图标可切换并对齐窗口。"
+        restoreRegionFronts(group)
+        if let pid = group.activePID, let item = group.apps.first(where: { $0.pid == pid }) {
+            focusWindow(item, in: group, on: display)
         }
+        statusNotice = constrained.isEmpty ? group.name + "已切换为" + mode.rawValue + "。"
+            : constrained.joined(separator: "、") + "受窗口尺寸限制。"
+    }
 
-        showSwitcherWindow()
-        if let first = items.first(where: { !skipFocusForPIDs.contains($0.pid) }) ?? items.first {
-            focusApp(first.pid)
+    private func restoreRegionFronts(_ group: WindowGatherGroup) {
+        guard group.mode == .tiled, isVisible(group) else { return }
+        for region in group.layout.preset.regions.indices {
+            guard let pid = group.front(in: region), let item = group.apps.first(where: { $0.pid == pid }),
+                  let window = WindowGatherPlacement.window(for: pid, name: item.name, preferred: item),
+                  group.location.spaceID.map({ WindowGatherPlacement.belongs(window.item, to: $0) }) ?? true else { continue }
+            WindowGatherAX.orderFront(window.element)
         }
     }
 
-    func focusApp(_ pid: pid_t) {
-        guard let item = gatheredApps.first(where: { $0.pid == pid }),
-              let running = NSRunningApplication(processIdentifier: pid),
-              !running.isTerminated else {
-            return
-        }
-        if running.isHidden { running.unhide() }
-
-        if AXIsProcessTrusted() {
-            WindowGatherAX.bringApplicationToFront(pid: pid)
-            if let axWindow = WindowGatherAX.primaryWindow(for: pid, preferredTitle: item.preferredTitle) {
-                let needsRefit: Bool
-                if let current = WindowGatherAX.frame(of: axWindow) {
-                    needsRefit = abs(current.minX - activeStageAXFrame.minX) > 4
-                        || abs(current.minY - activeStageAXFrame.minY) > 4
-                        || abs(current.width - activeStageAXFrame.width) > 8
-                        || abs(current.height - activeStageAXFrame.height) > 8
-                        || WindowGatherAX.isMinimized(axWindow)
-                        || WindowGatherAX.isFullscreen(axWindow)
-                } else {
-                    needsRefit = true
-                }
-                if needsRefit {
-                    WindowGatherAX.setFrame(activeStageAXFrame, on: axWindow)
-                }
-                WindowGatherAX.raise(axWindow)
-            }
-        }
-
-        running.activate()
-        activePID = pid
-        switcherWindow?.orderFrontRegardless()
+    private func applicationExited(_ pid: pid_t) {
+        selectedPIDs.remove(pid)
+        runningApps.removeAll { $0.pid == pid }
+        groupStore.removeApp(pid)
+        groupsChanged()
     }
 
-    func realignAllGatheredWindows() {
-        guard AXIsProcessTrusted(), isActive else { return }
-        for item in gatheredApps {
-            guard let running = NSRunningApplication(processIdentifier: item.pid), !running.isTerminated else { continue }
-            if running.isHidden { running.unhide() }
-            if let axWindow = WindowGatherAX.primaryWindow(for: item.pid, preferredTitle: item.preferredTitle) {
-                WindowGatherAX.setFrame(activeStageAXFrame, on: axWindow)
-            }
-        }
-        if let current = activePID {
-            focusApp(current)
-        }
-        statusNotice = "已重新对齐全部汇聚窗口。"
+    func dissolve(_ id: UUID) {
+        guard !isBusy else { return }
+        groupStore.dissolve(id)
+        groupsChanged()
+        statusNotice = "已解散当前分组。"
     }
 
-    func restoreAndExit() {
-        if AXIsProcessTrusted() {
-            for snapshot in snapshots {
-                guard let running = NSRunningApplication(processIdentifier: snapshot.pid), !running.isTerminated else { continue }
-                if let axWindow = WindowGatherAX.primaryWindow(for: snapshot.pid, preferredTitle: snapshot.windowTitle) {
-                    WindowGatherAX.setFrame(snapshot.originalAXFrame, on: axWindow)
-                    if snapshot.wasMinimized {
-                        AXUIElementSetAttributeValue(axWindow, kAXMinimizedAttribute as CFString, kCFBooleanTrue)
-                    }
-                }
-                if snapshot.wasHidden {
-                    running.hide()
-                }
-            }
-        }
-        snapshots.removeAll()
-        gatheredApps.removeAll()
-        activePID = nil
-        closeSwitcherWindow()
-        step = .selectApps
-        statusNotice = "已恢复原有窗口布局并关闭悬浮切换条。"
-        refreshDiscovery()
+    func dissolveAll() {
+        guard !isBusy else { return }
+        groupStore.dissolveAll()
+        groupsChanged()
+        statusNotice = "已解散所有分组。"
     }
 
-    func dismissSwitcherOnly() {
-        snapshots.removeAll()
-        gatheredApps.removeAll()
-        activePID = nil
-        closeSwitcherWindow()
-        step = .selectApps
-        refreshDiscovery()
+    private func groupsChanged() {
+        if !isBusy {
+            if let editingGroupID, group(id: editingGroupID) == nil { beginNewGroup() }
+            if case .group(let id) = targetChoice, group(id: id) == nil { selectTarget(.newBlankDesktop) }
+            if step == .active, groups.isEmpty { beginNewGroup() }
+        }
+        reconcileLayout()
+        layoutSwitcherWindow()
     }
 
     func icon(for pid: pid_t) -> NSImage {
-        if let app = NSRunningApplication(processIdentifier: pid), let icon = app.icon {
-            return icon
-        }
-        return NSWorkspace.shared.icon(for: .applicationBundle)
+        NSRunningApplication(processIdentifier: pid)?.icon ?? NSWorkspace.shared.icon(for: .applicationBundle)
     }
 
-    private func showSwitcherWindow() {
-        if switcherWindow == nil {
-            let panel = GatherSwitcherWindow(
-                contentRect: .zero,
-                styleMask: [.borderless, .nonactivatingPanel],
-                backing: .buffered,
-                defer: false
-            )
-            panel.title = "XTools 窗口切换条"
-            panel.identifier = NSUserInterfaceItemIdentifier("XToolsGatherSwitcher")
-            panel.isFloatingPanel = true
-            panel.hidesOnDeactivate = false
-            panel.becomesKeyOnlyIfNeeded = true
-            panel.isOpaque = false
-            panel.backgroundColor = .clear
-            panel.hasShadow = true
-            panel.isReleasedWhenClosed = false
-            panel.level = .floating
-            panel.isMovableByWindowBackground = false
-            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-            panel.contentView = FirstMouseHostingView(rootView: GatherSwitcherBarView(controller: self))
-            switcherWindow = panel
+    private func stageFrame(for group: WindowGatherGroup, on display: MenuBarDisplay) -> CGRect {
+        if let custom = group.customFrame {
+            return WindowGatherGeometry.clampStageFrame(custom, within: display.visibleFrame)
         }
-        layoutSwitcherWindow()
-        switcherWindow?.orderFrontRegardless()
+        return WindowGatherGeometry.defaultStageFrame(visibleAppKitFrame: display.visibleFrame)
+    }
+
+    private func stageAXFrame(for group: WindowGatherGroup, on display: MenuBarDisplay) -> CGRect {
+        let height = WindowGatherGeometry.primaryDisplayHeight(screens: NSScreen.screens.map(\.frame))
+        return WindowGatherGeometry.appKitToAX(stageFrame(for: group, on: display), primaryHeight: height)
+    }
+
+    private func isVisible(_ group: WindowGatherGroup) -> Bool {
+        guard display(for: group.location.displayID) != nil else { return false }
+        return group.location.spaceID.map { WindowGatherSpaceManager.currentSpaceID(for: group.location.displayID) == $0 } ?? true
     }
 
     func layoutSwitcherWindow() {
-        guard let panel = switcherWindow, let targetDisplay else { return }
-        let appCount = max(1, gatheredApps.count)
-        let iconsWidth = CGFloat(appCount) * 40 + CGFloat(max(0, appCount - 1)) * 4
-        let controlsWidth: CGFloat = 112
-        let horizontalPadding: CGFloat = 24
-        let barSize = CGSize(width: iconsWidth + controlsWidth + horizontalPadding, height: 48)
-        let frame = WindowGatherGeometry.switcherBarFrame(visibleAppKitFrame: targetDisplay.visibleFrame, barSize: barSize, topMargin: 8)
-        panel.setFrame(frame, display: true)
+        let ids = Set(groups.map(\.id))
+        for id in Array(switchers.keys) where !ids.contains(id) { switchers.removeValue(forKey: id)?.close() }
+        let displays = NSScreen.screens.compactMap(MenuBarDisplay.init(screen:))
+        let currentSpaces = Dictionary(uniqueKeysWithValues: displays.map {
+            ($0.id, WindowGatherSpaceManager.currentSpaceID(for: $0.id))
+        })
+        var rows: [String: Int] = [:]
+        for group in groups {
+            guard let display = displays.first(where: { $0.id == group.location.displayID }),
+                  group.location.spaceID.map({ (currentSpaces[display.id] ?? nil) == $0 }) ?? true else {
+                switchers[group.id]?.orderOut(nil)
+                continue
+            }
+            let panel = switchers[group.id] ?? makeSwitcher(for: group.id)
+            let count = CGFloat(group.apps.count)
+            let size = CGSize(width: count * 42 + 112 + 24, height: 48)
+            let row = rows[display.id, default: 0]
+            let frame = WindowGatherGeometry.switcherBarFrame(visibleAppKitFrame: display.visibleFrame, barSize: size,
+                                                              topMargin: 8 + CGFloat(row) * 54)
+            panel.setFrame(frame, display: true)
+            if !panel.isVisible { panel.orderFrontRegardless() }
+            rows[display.id] = row + 1
+        }
     }
 
-    private func closeSwitcherWindow() {
-        switcherWindow?.orderOut(nil)
-        switcherWindow = nil
+    private func makeSwitcher(for id: UUID) -> GatherSwitcherWindow {
+        let panel = GatherSwitcherWindow(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                                        backing: .buffered, defer: false)
+        panel.title = "XTools 窗口切换条 · " + (group(id: id)?.name ?? "")
+        panel.identifier = NSUserInterfaceItemIdentifier("XToolsGatherSwitcher")
+        panel.isFloatingPanel = true
+        panel.hidesOnDeactivate = false
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.isReleasedWhenClosed = false
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        panel.contentView = FirstMouseHostingView(rootView: GatherSwitcherBarView(controller: self, groupID: id))
+        switchers[id] = panel
+        return panel
     }
 }
 
@@ -688,98 +736,5 @@ private struct GatherStagePreviewContent: View {
         .modifier(WorkbenchSurface(radius: 18, tint: accent.opacity(0.08), prominence: .floating))
         .clipShape(RoundedRectangle(cornerRadius: 18))
         .tint(WorkbenchColors.controlTint(for: scheme))
-    }
-}
-
-private struct GatherSwitcherBarView: View {
-    @ObservedObject var controller: WindowGatherController
-    @Environment(\.colorScheme) private var scheme
-    @State private var hoveredPID: pid_t?
-
-    var body: some View {
-        let accent = WorkbenchColors.accent(for: scheme)
-        HStack(spacing: 6) {
-            HStack(spacing: 4) {
-                ForEach(controller.gatheredApps) { item in
-                    let active = controller.activePID == item.pid
-                    let hovered = hoveredPID == item.pid
-                    Button {
-                        controller.focusApp(item.pid)
-                    } label: {
-                        VStack(spacing: 2) {
-                            Image(nsImage: controller.icon(for: item.pid))
-                                .resizable()
-                                .interpolation(.high)
-                                .scaledToFit()
-                                .frame(width: 26, height: 26)
-                            Circle()
-                                .fill(active ? accent : .clear)
-                                .frame(width: 4, height: 4)
-                        }
-                        .frame(width: 38, height: 38)
-                        .background {
-                            if active {
-                                RoundedRectangle(cornerRadius: 10)
-                                    .fill(accent.opacity(scheme == .dark ? 0.24 : 0.16))
-                                    .overlay {
-                                        RoundedRectangle(cornerRadius: 10)
-                                            .strokeBorder(accent.opacity(0.55), lineWidth: 1)
-                                    }
-                            } else if hovered {
-                                RoundedRectangle(cornerRadius: 10)
-                                    .fill(.primary.opacity(0.09))
-                            }
-                        }
-                        .scaleEffect(hovered ? 1.06 : 1.0)
-                        .animation(.easeOut(duration: 0.12), value: hovered)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .onHover { isOver in hoveredPID = isOver ? item.pid : (hoveredPID == item.pid ? nil : hoveredPID) }
-                    .help(item.name)
-                    .accessibilityLabel("切换到 " + item.name)
-                }
-            }
-
-            Divider().frame(height: 22).padding(.horizontal, 2)
-
-            HStack(spacing: 4) {
-                barAction(symbol: "rectangle.inset.filled", help: "重新对齐全部窗口") {
-                    controller.realignAllGatheredWindows()
-                }
-                barAction(symbol: "slider.horizontal.3", help: "打开汇聚设置") {
-                    controller.onOpenWorkbench?(controller.targetDisplay)
-                }
-                Menu {
-                    Button("恢复原有位置并退出") { controller.restoreAndExit() }
-                    Button("仅关闭悬浮切换条") { controller.dismissSwitcherOnly() }
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 14, weight: .medium))
-                        .frame(width: 28, height: 28)
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("退出窗口汇聚")
-                .accessibilityLabel("退出窗口汇聚")
-            }
-        }
-        .padding(.horizontal, 12)
-        .frame(height: 48)
-        .modifier(WorkbenchSurface(radius: 22, tint: accent.opacity(0.05), prominence: .floating))
-        .clipShape(RoundedRectangle(cornerRadius: 22))
-        .tint(WorkbenchColors.controlTint(for: scheme))
-    }
-
-    private func barAction(symbol: String, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 13, weight: .medium))
-                .frame(width: 28, height: 28)
-        }
-        .buttonStyle(WorkbenchPress())
-        .help(help)
-        .accessibilityLabel(help)
     }
 }

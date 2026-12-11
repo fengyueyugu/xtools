@@ -12,7 +12,7 @@ xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macos14.0" -warnings-as
 xcrun swiftc -swift-version 5 -warnings-as-errors App/GlassAppearance.swift App/MenuBar*.swift App/SystemMenuBarOverflow.swift \
     App/Tests/MenuBarExpansion/main.swift -o build/check-menu-bar-expansion
 build/check-menu-bar-expansion
-xcrun swiftc -swift-version 5 -warnings-as-errors WindowGather/WindowGatherModel.swift WindowGather/Tests/main.swift -o build/check-window-gather
+xcrun swiftc -swift-version 5 -warnings-as-errors WindowGather/WindowGatherModel.swift WindowGather/WindowGatherGroups.swift WindowGather/Tests/main.swift -o build/check-window-gather
 build/check-window-gather
 xcrun swiftc -swift-version 5 -warnings-as-errors Finder/Shared/*.swift Finder/Tests/main.swift -o build/check-finder
 build/check-finder

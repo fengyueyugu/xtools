@@ -5,7 +5,7 @@ private extension ToolPage {
     var summary: String {
         switch self {
         case .overview: ""
-        case .windowGather: "将多屏应用平铺到当前显示器的指定窗口区域，并在顶部悬浮切换。"
+        case .windowGather: "把应用汇聚到不同桌面，按布局平铺或在顶部浮动栏切换。"
         case .menuBar: "为每块显示器选择图标范围与双箭头联动。"
         case .gestures: "编辑触控板手势、适用应用和快捷键。"
         case .shortcuts: "默认查看运行中的程序，系统快捷键单独列出。"

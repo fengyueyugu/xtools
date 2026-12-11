@@ -140,7 +140,7 @@ enum ToolPage: String, CaseIterable, Identifiable {
         switch tool {
         case .overview, .menuBar, .shortcuts, .screenshots, .fans: return ""
         case .windowGather:
-            return windowGather.isActive ? "已汇聚 \(windowGather.gatheredApps.count) 个应用" : "单屏窗口调度"
+            return windowGather.isActive ? "\(windowGather.groups.count) 个分组 · \(windowGather.assignedAppCount) 个应用" : "桌面分组与平铺"
         case .finder: return finderEnabled ? "已启用扩展" : "Finder 服务可用"
         case .selection:
             return wantsSelection ? (trusted ? "已开启" : "等待授权") : "已关闭"
