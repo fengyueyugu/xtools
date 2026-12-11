@@ -331,11 +331,24 @@ struct ShortcutInspectorView: View {
         var original = model.report.facts.filter { $0.chord == chord }
         let all = model.scope == .all
         let running = model.report.runningIDs
-        if (all || running.contains("local.xtools.app")), let data = captureBinding, let capture = try? JSONDecoder().decode(ShortcutChord.self, from:data), capture == chord {
-            original.insert(ShortcutFact(chord:chord,scope:.globalPreference,owner:"local.xtools.app",name:"XTools",
+        let ownID = Bundle.main.bundleIdentifier ?? "local.xtools.app"
+        if (all || running.contains(ownID) || running.contains("local.xtools.app")), let data = captureBinding, let capture = try? JSONDecoder().decode(ShortcutChord.self, from:data), capture == chord {
+            original.insert(ShortcutFact(chord:chord,scope:.globalPreference,owner:ownID,name:"XTools",
                 action:"启动截图",source:"截图快捷键配置 · 注册状态需在截图页确认"))
         }
-        for rule in gestureStore.bindings where rule.enabled && (all || running.contains("local.xtools.app")) {
+        struct StoredToolHotKey: Decodable {
+            let command: XToolsCommand
+            let chord: ShortcutChord
+        }
+        if (all || running.contains(ownID) || running.contains("local.xtools.app")),
+           let hkData = UserDefaults.standard.data(forKey: "toolCommands.hotkeys.v1"),
+           let hkBindings = try? JSONDecoder().decode([StoredToolHotKey].self, from: hkData) {
+            for item in hkBindings where item.chord == chord {
+                original.insert(ShortcutFact(chord: chord, scope: .globalPreference, owner: ownID, name: "XTools",
+                    action: item.command.label, source: "XTools 动作热键配置 · 注册状态需在快捷动作页确认"))
+            }
+        }
+        for rule in gestureStore.bindings where rule.enabled && (all || running.contains(ownID) || running.contains("local.xtools.app")) {
             if !all {
                 guard running.contains(where: { id in
                     id != "local.xtools.app" && gestureStore.rule(for: rule.trigger, bundle: id)?.id == rule.id
@@ -349,7 +362,7 @@ struct ShortcutInspectorView: View {
             }
             let targets: String
             switch rule.action {
-            case .ignore: continue
+            case .ignore, .toolCommand: continue
             case .chord(let bound):
                 guard bound == chord else { continue }
                 targets = rule.scope.label

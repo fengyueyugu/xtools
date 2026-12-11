@@ -4,6 +4,7 @@ import ApplicationServices
 // The controller owns onOutcome on the main thread. AX work stays on a bounded serial queue.
 final class GestureActions {
     var onOutcome: ((String) -> Void)?
+    var onToolCommand: ((XToolsCommand, String) -> Void)?
 
     private let queue = DispatchQueue(label: "xtools.gestures.actions")
     private let lock = NSLock()
@@ -41,6 +42,55 @@ final class GestureActions {
         let destination = front?.localizedName ?? bundle
         if binding.action == .ignore {
             if gesture != .firstFourTap { report("\(destination) · 命中应用排除，已忽略\(trigger.label)") }
+            return
+        }
+        if case .toolCommand(let command) = binding.action {
+            guard AXIsProcessTrusted() else {
+                invalidate()
+                if gesture != .firstFourTap { report("需要辅助功能授权") }
+                return
+            }
+            guard let front,
+                  front.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
+                invalidate()
+                if gesture != .firstFourTap { report("前台没有可操作的目标") }
+                return
+            }
+            let pid = front.processIdentifier
+            guard let token = reserve() else { report("动作队列繁忙，本次已取消"); return }
+            let scopeLabel = binding.scope.label
+            queue.async {
+                defer { self.lock.withLock { self.outstanding -= 1 } }
+                if gesture == .firstFourTap {
+                    self.lock.withLock {
+                        if self.generation == token { self.armed[device] = nil }
+                    }
+                    guard self.currentIssue(pid: pid, stamp: timestamp, token: token) == nil else { return }
+                    let target = Target(pid: pid, window: Self.focusedWindow(pid), time: timestamp)
+                    self.lock.withLock {
+                        if self.generation == token { self.armed[device] = target }
+                    }
+                    return
+                }
+                let target: Target? = self.lock.withLock {
+                    guard self.generation == token, gesture == .fourDoubleTap else { return nil }
+                    return self.armed.removeValue(forKey: device)
+                }
+                if let issue = self.currentIssue(pid: pid, stamp: timestamp, token: token) {
+                    self.report(issue)
+                    return
+                }
+                if gesture == .fourDoubleTap {
+                    guard let target, target.pid == pid,
+                          timestamp >= target.time, timestamp - target.time <= interval + 0.40 else {
+                        self.report("双击目标或时间已变化，本次已取消")
+                        return
+                    }
+                }
+                DispatchQueue.main.async {
+                    self.onToolCommand?(command, "\(destination) · \(scopeLabel)规则 · 触发 \(command.label)")
+                }
+            }
             return
         }
         guard let shortcut = binding.action.shortcut(for: bundle) else { return }

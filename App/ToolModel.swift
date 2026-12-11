@@ -47,6 +47,11 @@ enum ToolPage: String, CaseIterable, Identifiable {
     let screenshots = ScreenshotTool()
     let menuBarPreferences = MenuBarPreferences()
     let windowGather = WindowGatherController()
+    let toolCommandDispatcher = ToolCommandDispatcher()
+    lazy var toolCommandHotKeys = ToolCommandHotKeys(
+        captureHotKeyProvider: { [weak self] in self?.screenshots.hotKey }
+    )
+    var onShowFrontAppShortcuts: (() -> Void)?
     var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.1" }
 
     func query(_ seed: ShortcutChord?) {
@@ -90,6 +95,68 @@ enum ToolPage: String, CaseIterable, Identifiable {
             pendingGestureAdoption = request
             page = .gestures
             showGestureBindings?()
+        }
+        gestureController.onToolCommand = { [weak self] command, desc in
+            guard let self else { return }
+            let outcome = self.toolCommandDispatcher.dispatch(command, context: ToolCommandContext(source: .gesture))
+            self.lastGestureAction = desc + " · " + Self.describe(outcome)
+        }
+        toolCommandDispatcher.onRecognizeRegion = { [weak self] in
+            guard let self else { return .blocked("应用未就绪") }
+            guard !self.screenshots.busy else { return .busy("当前正在截屏或取字") }
+            guard CGPreflightScreenCaptureAccess() else {
+                self.screenshots.captureTextArea()
+                return .unauthorized("需要屏幕录制权限")
+            }
+            self.screenshots.captureTextArea()
+            return .dispatched("已发起框选取字")
+        }
+        toolCommandDispatcher.onRepeatCapture = { [weak self] in
+            guard let self else { return .blocked("应用未就绪") }
+            guard self.screenshots.lastRegion != nil else { return .blocked("尚无上次截图选区") }
+            self.screenshots.repeatArea()
+            return .dispatched("已重复上次截图")
+        }
+        toolCommandDispatcher.onRestoreWorkspace = { [weak self] id in
+            guard let self else { return .blocked("应用未就绪") }
+            if self.windowGather.showWorkspacePreview(id: id) {
+                return .dispatched("已打开工作区恢复预览")
+            }
+            return .missingTemplate(id)
+        }
+        toolCommandDispatcher.onShowFrontAppShortcuts = { [weak self] in
+            guard let self, let show = self.onShowFrontAppShortcuts else { return .blocked("速查面板未就绪") }
+            show()
+            return .dispatched("已打开当前应用快捷键速查")
+        }
+        windowGather.affectedBindingsForWorkspace = { [weak self] templateID in
+            var affected: [String] = []
+            for rule in GestureBindingStore.shared.bindings {
+                if case .toolCommand(let cmd) = rule.action, cmd.workspaceID == templateID {
+                    affected.append("手势：\(rule.trigger.label)（\(rule.scope.label)）")
+                }
+            }
+            if let self {
+                for hk in self.toolCommandHotKeys.bindings where hk.command.workspaceID == templateID {
+                    affected.append("热键：\(hk.chord.displayName)")
+                }
+            }
+            return affected
+        }
+        toolCommandHotKeys.onTrigger = { [weak self] command in
+            guard let self else { return }
+            _ = self.toolCommandDispatcher.dispatch(command, context: ToolCommandContext(source: .hotkey))
+        }
+        toolCommandHotKeys.loadPersisted()
+    }
+
+    private static func describe(_ outcome: ToolCommandOutcome) -> String {
+        switch outcome {
+        case .dispatched(let msg): return msg
+        case .blocked(let msg): return msg
+        case .busy(let msg): return msg
+        case .unauthorized(let msg): return msg
+        case .missingTemplate: return "工作区模板不存在，请重新绑定"
         }
     }
 

@@ -125,7 +125,12 @@ struct ControlCenter: View {
         return Group {
             if model.page == .shortcuts {
                 ShortcutInspectorView(initialChord: model.querySeed,
-                    openLocalSettings: { model.page = $0 == .gestures ? .gestures : .screenshots })
+                    openLocalSettings: { target in
+                        switch target {
+                        case .gestures, .toolCommands: model.page = .gestures
+                        case .screenshots: model.page = .screenshots
+                        }
+                    })
                     .id(model.querySeed).padding(17).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
                 ScrollView {
@@ -173,6 +178,7 @@ struct ControlCenter: View {
         switch model.page {
         case .overview:
             WorkbenchHome(model:model)
+            ConfigurationMigrationView(model: model)
         case .windowGather:
             WindowGatherView(controller: model.windowGather, trusted: model.trusted, authorize: model.requestAccessibility)
         case .menuBar:
@@ -185,6 +191,7 @@ struct ControlCenter: View {
                 Button(action: model.showTest) { Label("测试手势", systemImage: "hand.tap") }
             }
             GestureBindingsView(adoption: $model.pendingGestureAdoption).padding(16).modifier(WorkbenchSurface())
+            ToolCommandSettingsView(hotKeys: model.toolCommandHotKeys, windowGather: model.windowGather)
             if let last = model.lastGestureAction {
                 LabeledContent("最近后台动作", value: last).font(.callout)
             }

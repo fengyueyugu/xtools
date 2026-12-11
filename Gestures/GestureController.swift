@@ -12,6 +12,7 @@ final class GestureController: NSObject, NSWindowDelegate {
     }
     var onStatusChange: ((String) -> Void)?
     var onActionOutcome: ((String) -> Void)?
+    var onToolCommand: ((XToolsCommand, String) -> Void)?
     var onAdopt: ((GestureAdoptionRequest) -> Void)?
 
     private var enabled = false
@@ -45,6 +46,7 @@ final class GestureController: NSObject, NSWindowDelegate {
             DispatchQueue.main.async { self?.configure() }
         }
         actions.onOutcome = { [weak self] in self?.onActionOutcome?($0) }
+        actions.onToolCommand = { [weak self] cmd, desc in self?.onToolCommand?(cmd, desc) }
         observe(NSWorkspace.willSleepNotification) { $0.sleeping = true; $0.configure() }
         observe(NSWorkspace.didWakeNotification) { $0.sleeping = false; $0.configure() }
         observe(NSWorkspace.sessionDidResignActiveNotification) { $0.inactiveSession = true; $0.configure() }

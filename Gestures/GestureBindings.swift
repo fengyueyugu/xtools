@@ -130,11 +130,54 @@ struct GestureAdoptionRequest: Equatable, Identifiable {
     let scope: GestureScope
 }
 
+enum XToolsCommandKind: String, Codable, CaseIterable, Hashable, Sendable {
+    case recognizeRegion
+    case repeatCapture
+    case restoreWorkspace
+    case showFrontAppShortcuts
+}
+
+struct XToolsCommand: Hashable, Codable, Sendable {
+    let kind: XToolsCommandKind
+    let workspaceID: UUID?
+
+    init(kind: XToolsCommandKind, workspaceID: UUID? = nil) {
+        self.kind = kind
+        self.workspaceID = workspaceID
+    }
+
+    static let recognizeRegion = XToolsCommand(kind: .recognizeRegion)
+    static let repeatCapture = XToolsCommand(kind: .repeatCapture)
+    static let showFrontAppShortcuts = XToolsCommand(kind: .showFrontAppShortcuts)
+    static func restoreWorkspace(_ id: UUID) -> XToolsCommand {
+        XToolsCommand(kind: .restoreWorkspace, workspaceID: id)
+    }
+
+    var isValid: Bool {
+        switch kind {
+        case .restoreWorkspace:
+            return workspaceID != nil
+        case .recognizeRegion, .repeatCapture, .showFrontAppShortcuts:
+            return workspaceID == nil
+        }
+    }
+
+    var label: String {
+        switch kind {
+        case .recognizeRegion: return "框选取字 (OCR)"
+        case .repeatCapture: return "重复上次截图"
+        case .restoreWorkspace: return "恢复工作区"
+        case .showFrontAppShortcuts: return "当前应用快捷键速查"
+        }
+    }
+}
+
 enum GestureBindingAction: Hashable, Codable {
     case chord(ShortcutChord)
     case previousTab
     case nextTab
     case ignore
+    case toolCommand(XToolsCommand)
 
     var label: String {
         switch self {
@@ -143,12 +186,13 @@ enum GestureBindingAction: Hashable, Codable {
             GestureShortcutPreset.allCases.first { $0.chord == value }?.label ?? value.displayName
         case .previousTab: "上一个标签页"
         case .nextTab: "下一个标签页"
+        case .toolCommand(let command): command.label
         }
     }
 
     func shortcut(for bundle: String) -> ShortcutChord? {
         switch self {
-        case .ignore: return nil
+        case .ignore, .toolCommand: return nil
         case .chord(let shortcut):
             return shortcut.isUsable ? shortcut : nil
         case .previousTab, .nextTab:
@@ -185,6 +229,7 @@ struct GestureBinding: Codable, Identifiable, Hashable {
             return false
         }
         if case .chord(let value) = action { return value.isUsable }
+        if case .toolCommand(let command) = action { return command.isValid }
         return scope == .browsers || GestureScope.browserIDs.contains(scope.identifier)
     }
 }
@@ -192,8 +237,8 @@ struct GestureBinding: Codable, Identifiable, Hashable {
 /// Rules are read and edited on the main thread. GestureActions receives an immutable resolved rule.
 final class GestureBindingStore: ObservableObject {
     static let shared = GestureBindingStore()
-    static let preferenceKey = "gestures.bindings.v2"
-    // Preserve the old payload for rollback; version 1 readers cannot decode an exclusion.
+    static let preferenceKey = "gestures.bindings.v3"
+    private static let previousV2Key = "gestures.bindings.v2"
     private static let previousKey = "gestures.bindings.v1"
     @Published private(set) var bindings: [GestureBinding]
     @Published private(set) var loadIssue: String?
@@ -201,10 +246,12 @@ final class GestureBindingStore: ObservableObject {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        if let data = defaults.data(forKey: Self.preferenceKey) ?? defaults.data(forKey: Self.previousKey) {
+        let raw = defaults.data(forKey: Self.preferenceKey)
+            ?? defaults.data(forKey: Self.previousV2Key)
+            ?? defaults.data(forKey: Self.previousKey)
+        if let data = raw {
             if let list = try? JSONDecoder().decode([GestureBinding].self, from: data),
-               list.allSatisfy(\.isValid), Set(list.map(\.id)).count == list.count,
-               Set(list.map { "\($0.trigger.rawValue):\($0.scope.identifier)" }).count == list.count {
+               Self.isValidList(list) {
                 bindings = list
             } else {
                 bindings = []
@@ -217,6 +264,18 @@ final class GestureBindingStore: ObservableObject {
                 GestureBinding(trigger: .fourDoubleTap, scope: .allApps, action: .chord(ShortcutChord(keyCode: 13, modifiers: [.command])))
             ]
         }
+    }
+
+    static func isValidList(_ list: [GestureBinding]) -> Bool {
+        list.allSatisfy(\.isValid)
+            && Set(list.map(\.id)).count == list.count
+            && Set(list.map { "\($0.trigger.rawValue):\($0.scope.identifier)" }).count == list.count
+    }
+
+    @discardableResult
+    func replaceAll(validating next: [GestureBinding]) -> Bool {
+        guard Self.isValidList(next) else { return false }
+        return persist(next)
     }
 
     var extraMask: UInt32 { bindings.filter { $0.enabled && $0.action != .ignore }.reduce(UInt32(0)) { $0 | $1.trigger.mask } }

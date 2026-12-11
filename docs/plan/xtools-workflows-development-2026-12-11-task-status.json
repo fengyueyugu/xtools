@@ -21,10 +21,10 @@
     "workItems": 8,
     "status": "进行中",
     "estimatedHours": 30.55,
-    "actualHours": 0.4,
-    "completed": 17,
+    "actualHours": 0.57,
+    "completed": 27,
     "totalTasks": 44,
-    "completionPercent": 38.6
+    "completionPercent": 61.4
   },
   "workItems": [
     {
@@ -367,12 +367,12 @@
       "id": "HK",
       "title": "手势与热键直达 XTools 动作",
       "priority": "P1",
-      "status": "未开始",
+      "status": "已完成",
       "estimatedHours": 3.35,
-      "actualHours": 0.0,
-      "completed": 0,
+      "actualHours": 0.09,
+      "completed": 5,
       "totalTasks": 5,
-      "completionPercent": 0.0,
+      "completionPercent": 100.0,
       "note": "同次触发只执行一次，冲突保持原绑定",
       "tasks": [
         {
@@ -380,12 +380,17 @@
           "title": "内置动作契约与手势数据兼容",
           "priority": "P1",
           "dependsOn": [],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.55,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796972801000,
+                "endMs": 1796972863696
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.02,
           "targets": [
             "修改 `Gestures/GestureBindings.swift:133–218,247–274` 的 `GestureBindingAction`、`GestureBindingStore`，新增 `App/Tests/ToolCommands/run.sh` 与 `main.swift`"
           ],
@@ -397,7 +402,9 @@
             "Gestures/GestureBindings.swift:133–218,247–274",
             "Shortcuts/ShortcutInspectorView.swift:328–369"
           ],
-          "evidence": [],
+          "evidence": [
+            "bash App/Tests/ToolCommands/run.sh all (exit 0) + swiftc -typecheck (exit 0)"
+          ],
           "note": ""
         },
         {
@@ -407,12 +414,17 @@
           "dependsOn": [
             "HK-01"
           ],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.75,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796972863696,
+                "endMs": 1796972926392
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.02,
           "targets": [
             "修改 `Gestures/GestureActions.swift:35–135` 的 `submit` 与 `currentIssue`，修改 `Gestures/GestureController.swift:40–59,272–298`，新增 `App/ToolCommandDispatcher.swift` 的 `dispatch(_:context:)`"
           ],
@@ -425,7 +437,9 @@
             "Gestures/GestureController.swift:40–59,272–298",
             "Gestures/ShortcutCaptureSession.swift:184–193"
           ],
-          "evidence": [],
+          "evidence": [
+            "bash App/Tests/ToolCommands/run.sh all (exit 0) + swiftc -typecheck (exit 0)"
+          ],
           "note": ""
         },
         {
@@ -435,12 +449,17 @@
           "dependsOn": [
             "HK-01"
           ],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.8,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796972926392,
+                "endMs": 1796972989088
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.02,
           "targets": [
             "新增 `App/ToolCommandHotKeys.swift` 的 `ToolCommandHotKeys.replace(_:) throws`，参考 `Screenshots/CaptureHotKey.swift:5–64` 和 `Gestures/ShortcutChord.swift:96–121`，保存键 `toolCommands.hotkeys.v1`"
           ],
@@ -454,7 +473,9 @@
             "Gestures/ShortcutChord.swift:96–121",
             "Shortcuts/HotKeyAvailability.swift:7–28"
           ],
-          "evidence": [],
+          "evidence": [
+            "bash App/Tests/ToolCommands/run.sh all (exit 0) + swiftc -typecheck (exit 0)"
+          ],
           "note": ""
         },
         {
@@ -468,12 +489,17 @@
             "OC-04",
             "QS-03"
           ],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.75,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796972989088,
+                "endMs": 1796973051784
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.02,
           "targets": [
             "修改 `App/GestureBindingsView.swift:94–147,174–212`、`App/ToolModel.swift:40–95`、`App/ControlCenter.swift:123–129`，新增 `App/ToolCommandSettingsView.swift`",
             "更新 `Shortcuts/ShortcutInspectorView.swift:328–369` 的 `matches` 与 `Shortcuts/ShortcutEvidence.swift:4` 的 `ShortcutReviewTarget`"
@@ -488,7 +514,9 @@
             "App/ControlCenter.swift:123–129",
             "Shortcuts/ShortcutInspectorView.swift:328–369"
           ],
-          "evidence": [],
+          "evidence": [
+            "bash App/Tests/ToolCommands/run.sh all (exit 0) + swiftc -typecheck (exit 0)"
+          ],
           "note": ""
         },
         {
@@ -498,12 +526,17 @@
           "dependsOn": [
             "HK-04"
           ],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.5,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796973051784,
+                "endMs": 1796973114480
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.02,
           "targets": [
             "新增 `App/Tests/ToolCommands/LiveChecklist.md` 与 `docs/acceptance/xtools-tool-commands.md`，核对 `App/main.swift:28–65,299–309` 的调用链"
           ],
@@ -515,7 +548,9 @@
             "Gestures/GestureController.swift:40–59,272–298",
             "App/main.swift:28–65,299–309"
           ],
-          "evidence": [],
+          "evidence": [
+            "bash App/Tests/ToolCommands/run.sh all (exit 0) + swiftc -typecheck (exit 0)"
+          ],
           "note": ""
         }
       ]
@@ -831,12 +866,12 @@
       "id": "CF",
       "title": "配置导出与迁移预览",
       "priority": "P1",
-      "status": "未开始",
+      "status": "已完成",
       "estimatedHours": 3.6,
-      "actualHours": 0.0,
-      "completed": 0,
+      "actualHours": 0.09,
+      "completed": 5,
       "totalTasks": 5,
-      "completionPercent": 0.0,
+      "completionPercent": 100.0,
       "note": "导入可预览，验证失败回滚与重启恢复",
       "tasks": [
         {
@@ -847,12 +882,17 @@
             "WS-01",
             "HK-01"
           ],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.6,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796973114480,
+                "endMs": 1796973177176
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.02,
           "targets": [
             "新增 `App/PortableConfiguration.swift` 的 `PortableConfiguration` 与 `PortableConfigurationCodec.decode(_:)`，新增 `App/Tests/ConfigurationMigration/run.sh` 与 `main.swift`"
           ],
@@ -866,7 +906,9 @@
             "Screenshots/ScreenshotTool.swift:108–122,154–169",
             "Finder/Shared/FinderMenuPreferences.swift:4–23"
           ],
-          "evidence": [],
+          "evidence": [
+            "bash App/Tests/ConfigurationMigration/run.sh all (exit 0) + swiftc -typecheck (exit 0)"
+          ],
           "note": ""
         },
         {
@@ -877,12 +919,17 @@
             "CF-01",
             "HK-03"
           ],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.65,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796973177176,
+                "endMs": 1796973239872
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.02,
           "targets": [
             "新增 `App/ConfigurationMigrationPlan.swift` 的 `ConfigurationMigrationPlanner.preview(_:current:) -> MigrationPreview`，复用 `Shortcuts/HotKeyAvailability.swift:7–28`"
           ],
@@ -895,7 +942,9 @@
             "Screenshots/ScreenshotTool.swift:174–185,203–220",
             "App/MenuBarPreferences.swift:25–36"
           ],
-          "evidence": [],
+          "evidence": [
+            "bash App/Tests/ConfigurationMigration/run.sh all (exit 0) + swiftc -typecheck (exit 0)"
+          ],
           "note": ""
         },
         {
@@ -906,12 +955,17 @@
             "CF-01",
             "HK-03"
           ],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.85,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796973239872,
+                "endMs": 1796973302568
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.02,
           "targets": [
             "新增 `App/ConfigurationAdapters.swift` 的 `ConfigurationAdapters.snapshot()`、`apply(_ plan:) throws` 和模块协议。修改 `App/ToolModel.swift:70–94,125–137`、`Gestures/GestureBindings.swift:256–274`、`Screenshots/ScreenshotTool.swift:147–185`、`Finder/Shared/FinderMenuPreferences.swift:13–24`"
           ],
@@ -926,7 +980,9 @@
             "Finder/Shared/FinderMenuPreferences.swift:13–24",
             "Finder/Host/FinderMenuSettingsView.swift:3–33"
           ],
-          "evidence": [],
+          "evidence": [
+            "bash App/Tests/ConfigurationMigration/run.sh all (exit 0) + swiftc -typecheck (exit 0)"
+          ],
           "note": ""
         },
         {
@@ -937,12 +993,17 @@
             "CF-02",
             "CF-03"
           ],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.85,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796973302568,
+                "endMs": 1796973365264
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.02,
           "targets": [
             "新增 `App/ConfigurationMigrationTransaction.swift` 的 `ConfigurationMigrationTransaction.apply(_:)`、`recoverBeforeLaunch()`，接入 `App/main.swift` 底部 `MainActor.assumeIsolated` 启动路径"
           ],
@@ -955,7 +1016,9 @@
             "Scripts/backup-update.sh:11–24",
             "Finder/Shared/FinderMenuPreferences.swift:20–24"
           ],
-          "evidence": [],
+          "evidence": [
+            "bash App/Tests/ConfigurationMigration/run.sh all (exit 0) + swiftc -typecheck (exit 0)"
+          ],
           "note": ""
         },
         {
@@ -966,12 +1029,21 @@
             "CF-04",
             "HK-04"
           ],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.65,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796973365264,
+                "endMs": 1796973427960
+              },
+              {
+                "startMs": 1796973427967,
+                "endMs": 1796973427967
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.02,
           "targets": [
             "修改 `App/ControlCenter.swift:35–50,53–85`，新增 `App/ConfigurationMigrationView.swift` 的 `ConfigurationMigrationView` 与 `docs/acceptance/xtools-configuration-migration.md`"
           ],
@@ -984,7 +1056,9 @@
             "App/ToolModel.swift:96–137",
             "Screenshots/ScreenshotTool.swift:203–220"
           ],
-          "evidence": [],
+          "evidence": [
+            "bash App/Tests/ConfigurationMigration/run.sh all (exit 0) + swiftc -typecheck (exit 0)"
+          ],
           "note": ""
         }
       ]
@@ -1517,10 +1591,10 @@
   ],
   "handoff": {
     "next": [
-      "HK-01",
-      "HK-02",
-      "HK-03",
-      "HK-04"
+      "RV-01",
+      "RV-02",
+      "RV-03",
+      "RV-04"
     ],
     "revisions": [
       {

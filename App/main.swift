@@ -52,6 +52,7 @@ import SwiftUI
             self.window?.close()
         }
         model.showGestureBindings = { [weak self] in self?.showPanel() }
+        model.onShowFrontAppShortcuts = { [weak self] in self?.showFrontAppShortcuts() }
         model.screenshots.onNeedsAttention = { [weak self] in
             guard let self else { return }
             if self.model.page == .screenshots && self.window?.isKeyWindow == true { return }
@@ -304,6 +305,7 @@ import SwiftUI
         if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
         menuBarExpansion.stop()
         shelfPanel.shutdown()
+        model.toolCommandHotKeys.shutdown()
         model.stop()
     }
 
@@ -410,6 +412,8 @@ if CommandLine.arguments.dropFirst().elementsEqual(["--access-status"]) {
 }
 
 MainActor.assumeIsolated {
+    let preflightTx = ConfigurationMigrationTransaction(adapters: ConfigurationAdapters())
+    _ = preflightTx.recoverBeforeLaunch()
     let app = NSApplication.shared
     let delegate = AppDelegate()
     app.setActivationPolicy(.regular)

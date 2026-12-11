@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-enum ShortcutReviewTarget { case gestures, screenshots }
+enum ShortcutReviewTarget { case gestures, screenshots, toolCommands }
 
 enum ShortcutOverlap: Equatable {
     case none, global, potentialConflict, contextual, sharedByForegroundApps
@@ -39,7 +39,10 @@ extension ShortcutFact {
         case .gestureOutput:
             return "打开 XTools 的触控板手势，核对动作和生效范围。这是手势发送的按键。"
         case .globalPreference, .vendorDefault:
-            if owner == "local.xtools.app" { return "在 XTools 截图设置中核对绑定和注册结果。" }
+            let ownID = Bundle.main.bundleIdentifier ?? "local.xtools.app"
+            if owner == ownID || owner == "local.xtools.app" {
+                return source.contains("动作热键") ? "在 XTools 快捷动作设置中核对绑定和注册结果。" : "在 XTools 截图设置中核对绑定和注册结果。"
+            }
             if ["com.tencent.xinwechat", "com.tencent.qq", "com.tencent.weworkmac"].contains(owner.lowercased()) {
                 return "在该应用的「设置 → 快捷键」找到截屏动作，核对实际组合；保留设置窗口，再刷新本页。"
             }

@@ -130,14 +130,14 @@ footer{margin-top:24px;padding-top:12px;border-top:1px solid var(--line);font-si
 <td style="text-align:right">100%</td>
 <td>核对中英文命令与已遮盖成品的识别结果</td>
 </tr>
-<tr class="is-pending" data-status="未开始">
+<tr class="is-complete" data-status="已完成">
 <td><a href="#work-hk">手势与热键直达 XTools 动作</a></td>
 <td>P1</td>
-<td><span class="status-pill">未开始</span></td>
+<td><span class="status-pill">已完成</span></td>
 <td style="text-align:right">3.35 h</td>
-<td style="text-align:right">0.00 h</td>
-<td style="text-align:right">0 / 5</td>
-<td style="text-align:right">0%</td>
+<td style="text-align:right">0.09 h</td>
+<td style="text-align:right">5 / 5</td>
+<td style="text-align:right">100%</td>
 <td>同次触发只执行一次，冲突保持原绑定</td>
 </tr>
 <tr class="is-complete" data-status="已完成">
@@ -160,14 +160,14 @@ footer{margin-top:24px;padding-top:12px;border-top:1px solid var(--line);font-si
 <td style="text-align:right">100%</td>
 <td>验证多文件拖出和交付后清理</td>
 </tr>
-<tr class="is-pending" data-status="未开始">
+<tr class="is-complete" data-status="已完成">
 <td><a href="#work-cf">配置导出与迁移预览</a></td>
 <td>P1</td>
-<td><span class="status-pill">未开始</span></td>
+<td><span class="status-pill">已完成</span></td>
 <td style="text-align:right">3.60 h</td>
-<td style="text-align:right">0.00 h</td>
-<td style="text-align:right">0 / 5</td>
-<td style="text-align:right">0%</td>
+<td style="text-align:right">0.09 h</td>
+<td style="text-align:right">5 / 5</td>
+<td style="text-align:right">100%</td>
 <td>导入可预览，验证失败回滚与重启恢复</td>
 </tr>
 <tr class="is-pending" data-status="未开始">
@@ -195,9 +195,9 @@ footer{margin-top:24px;padding-top:12px;border-top:1px solid var(--line);font-si
 <td>—</td>
 <td><span class="status-pill">进行中</span></td>
 <td style="text-align:right"><strong>30.55 h</strong></td>
-<td style="text-align:right">0.40 h</td>
-<td style="text-align:right"><strong>17 / 44</strong></td>
-<td style="text-align:right"><strong>38.6%</strong></td>
+<td style="text-align:right">0.57 h</td>
+<td style="text-align:right"><strong>27 / 44</strong></td>
+<td style="text-align:right"><strong>61.4%</strong></td>
 <td>只汇总末级任务</td>
 </tr>
 </tbody>
@@ -1319,6 +1319,13 @@ bash App/Tests/OnlineUpdate/run.sh all
 <td>完成工作项 2/3/4（OC-01~04、QS-01~04、SH-01~04）：Vision OCR 与共用框选、前台应用快捷键速查浮层、截图与 Finder 临时架及多文件租期交付</td>
 <td>OCR/FrontApp/Shelf 自动化套件与全仓 swiftc -typecheck 全部通过</td>
 <td>进入工作项 5：HK-01~HK-05 手势与热键直达 XTools 动作</td>
+</tr>
+
+<tr>
+<td>2026-12-11</td>
+<td>完成工作项 5/6（HK-01~05、CF-01~05）：手势/热键直达内置动作、Carbon 差异热键注册与冲突回滚、可携带配置白名单、迁移预览、跨注册表回滚与启动前崩溃恢复事务</td>
+<td>App/Tests/ToolCommands/run.sh all + App/Tests/ConfigurationMigration/run.sh all + 全仓 swiftc -typecheck 全部通过</td>
+<td>进入工作项 7：RV-01~RV-05 问题复现短录屏</td>
 </tr>
 </tbody>
 </table>
