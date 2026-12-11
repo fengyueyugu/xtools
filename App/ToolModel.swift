@@ -5,7 +5,7 @@ import FinderSync
 import ServiceManagement
 
 enum ToolPage: String, CaseIterable, Identifiable {
-    case overview, windowGather, menuBar, gestures, shortcuts, finder, selection, screenshots, fans
+    case overview, windowGather, menuBar, gestures, shortcuts, finder, selection, screenshots, ocr, fans
     var id: Self { self }
 
     var title: String {
@@ -14,7 +14,8 @@ enum ToolPage: String, CaseIterable, Identifiable {
         case .windowGather: "窗口汇聚"
         case .menuBar: "菜单栏设置"
         case .shortcuts: "快捷键查询"
-        case .screenshots: "截图录屏"
+        case .screenshots: "截图与录制视频"
+        case .ocr: "屏幕 OCR"
         case .fans: "风扇控制"
         case .gestures: "触控板手势"
         case .finder: "Finder 扩展"
@@ -29,6 +30,7 @@ enum ToolPage: String, CaseIterable, Identifiable {
         case .menuBar: "menubar.rectangle"
         case .shortcuts: "keyboard"
         case .screenshots: "viewfinder"
+        case .ocr: "text.viewfinder"
         case .fans: "fanblades"
         case .gestures: "hand.tap"
         case .finder: "folder"
@@ -226,7 +228,7 @@ enum ToolPage: String, CaseIterable, Identifiable {
 
     func status(for tool: ToolPage) -> String {
         switch tool {
-        case .overview, .menuBar, .shortcuts, .screenshots, .fans: return ""
+        case .overview, .menuBar, .shortcuts, .screenshots, .ocr, .fans: return ""
         case .windowGather:
             return windowGather.isActive ? "\(windowGather.groups.count) 个分组 · \(windowGather.assignedAppCount) 个应用" : "桌面分组与平铺"
         case .finder: return finderEnabled ? "已启用扩展" : "Finder 服务可用"

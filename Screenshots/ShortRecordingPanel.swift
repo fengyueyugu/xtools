@@ -113,7 +113,7 @@ final class ShortRecordingPanel: NSObject, NSWindowDelegate {
                 backing: .buffered,
                 defer: false
             )
-            p.title = "区域短录屏"
+            p.title = "区域录制视频"
             p.level = .floating
             p.isReleasedWhenClosed = false
             p.hidesOnDeactivate = false
@@ -196,6 +196,7 @@ private struct RecordingPlayerPreview: NSViewRepresentable {
 private struct VideoTrimTimelineBar: View {
     let duration: TimeInterval
     let thumbnails: [NSImage]
+    let currentTime: Double
     @Binding var trimStart: Double
     @Binding var trimEnd: Double
     let onScrub: (Double) -> Void
@@ -209,10 +210,11 @@ private struct VideoTrimTimelineBar: View {
             let safeDuration = max(minSegment, duration)
             let startX = CGFloat(min(max(0, trimStart / safeDuration), 1)) * totalWidth
             let endX = CGFloat(min(max(0, trimEnd / safeDuration), 1)) * totalWidth
+            let playheadX = CGFloat(min(max(0, currentTime / safeDuration), 1)) * totalWidth
             let selectedWidth = max(handleWidth * 2, endX - startX)
 
             ZStack(alignment: .leading) {
-                // Filmstrip background
+                // Filmstrip background (tap or drag inside to scrub playhead)
                 HStack(spacing: 0) {
                     if thumbnails.isEmpty {
                         Rectangle().fill(Color.primary.opacity(0.08))
@@ -227,13 +229,22 @@ private struct VideoTrimTimelineBar: View {
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 7))
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0, coordinateSpace: .named("trimTimeline"))
+                        .onChanged { value in
+                            let ratio = min(max(0, value.location.x / totalWidth), 1)
+                            let target = min(max(trimStart, Double(ratio) * safeDuration), trimEnd)
+                            onScrub(target)
+                        }
+                )
 
                 // Dimmed excluded left area
                 if startX > 0 {
                     Rectangle()
                         .fill(Color.black.opacity(0.55))
                         .frame(width: startX, height: geo.size.height)
-                        .clipShape(RoundedRectangle(cornerRadius: 7))
+                        .allowsHitTesting(false)
                 }
 
                 // Dimmed excluded right area
@@ -242,7 +253,7 @@ private struct VideoTrimTimelineBar: View {
                         .fill(Color.black.opacity(0.55))
                         .frame(width: max(0, totalWidth - endX), height: geo.size.height)
                         .offset(x: endX)
-                        .clipShape(RoundedRectangle(cornerRadius: 7))
+                        .allowsHitTesting(false)
                 }
 
                 // Highlighted selection frame
@@ -250,12 +261,21 @@ private struct VideoTrimTimelineBar: View {
                     .strokeBorder(Color.accentColor, lineWidth: 2.5)
                     .frame(width: selectedWidth, height: geo.size.height)
                     .offset(x: startX)
+                    .allowsHitTesting(false)
 
-                // Left drag handle
+                // Live playhead indicator
+                Rectangle()
+                    .fill(Color.white)
+                    .frame(width: 2, height: geo.size.height + 4)
+                    .shadow(color: .black.opacity(0.6), radius: 1)
+                    .offset(x: max(1, min(totalWidth - 2, playheadX)))
+                    .allowsHitTesting(false)
+
+                // Left drag handle (uses named parent coordinateSpace for smooth 1:1 tracking)
                 trimHandle(isLeft: true)
                     .offset(x: max(0, min(startX, totalWidth - handleWidth * 2)))
                     .gesture(
-                        DragGesture(minimumDistance: 0)
+                        DragGesture(minimumDistance: 0, coordinateSpace: .named("trimTimeline"))
                             .onChanged { value in
                                 let ratio = min(max(0, value.location.x / totalWidth), 1)
                                 let proposed = Double(ratio) * safeDuration
@@ -269,7 +289,7 @@ private struct VideoTrimTimelineBar: View {
                 trimHandle(isLeft: false)
                     .offset(x: max(handleWidth, min(endX - handleWidth, totalWidth - handleWidth)))
                     .gesture(
-                        DragGesture(minimumDistance: 0)
+                        DragGesture(minimumDistance: 0, coordinateSpace: .named("trimTimeline"))
                             .onChanged { value in
                                 let ratio = min(max(0, value.location.x / totalWidth), 1)
                                 let proposed = Double(ratio) * safeDuration
@@ -279,8 +299,10 @@ private struct VideoTrimTimelineBar: View {
                             }
                     )
             }
+            .coordinateSpace(name: "trimTimeline")
+            .clipShape(RoundedRectangle(cornerRadius: 7))
         }
-        .frame(height: 52)
+        .frame(height: 56)
     }
 
     private func trimHandle(isLeft: Bool) -> some View {
@@ -305,12 +327,14 @@ private struct ShortRecordingPanelView: View {
 
     @State private var trimStart: Double = 0
     @State private var trimEnd: Double = 1
+    @State private var currentTime: Double = 0
     @State private var exportStatus: String?
     @State private var isExporting = false
     @State private var player: AVPlayer?
     @State private var thumbnails: [NSImage] = []
     @State private var loadedAssetID: UUID?
     @State private var segmentEndObserver: Any?
+    @State private var periodicTimeObserver: Any?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -377,15 +401,17 @@ private struct ShortRecordingPanelView: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("拖动左右蓝色手柄裁剪起止位置")
+                Text("拖动左右蓝色手柄裁剪起止位置，点击胶片可定位预览")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 VideoTrimTimelineBar(
                     duration: duration,
                     thumbnails: thumbnails,
+                    currentTime: currentTime,
                     trimStart: $trimStart,
                     trimEnd: $trimEnd,
                     onScrub: { seconds in
+                        currentTime = seconds
                         player?.pause()
                         let target = CMTime(seconds: seconds, preferredTimescale: 600)
                         player?.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
@@ -445,6 +471,16 @@ private struct ShortRecordingPanelView: View {
 
         let avPlayer = AVPlayer(url: url)
         self.player = avPlayer
+        currentTime = 0
+        periodicTimeObserver = avPlayer.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 0.05, preferredTimescale: 600),
+            queue: .main
+        ) { time in
+            let sec = CMTimeGetSeconds(time)
+            if sec.isFinite && sec >= 0 {
+                currentTime = sec
+            }
+        }
 
         Task {
             let frames = await Self.extractThumbnails(url: url, duration: duration, count: 8)
@@ -476,7 +512,11 @@ private struct ShortRecordingPanelView: View {
         if let obs = segmentEndObserver, let player {
             player.removeTimeObserver(obs)
         }
+        if let pObs = periodicTimeObserver, let player {
+            player.removeTimeObserver(pObs)
+        }
         segmentEndObserver = nil
+        periodicTimeObserver = nil
         player?.pause()
         player = nil
         loadedAssetID = nil

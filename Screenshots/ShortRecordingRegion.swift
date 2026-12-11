@@ -35,6 +35,7 @@ struct ShortRecordingRegionSpec: Equatable, Sendable {
         config.sourceRect = sourceRect
         config.width = outputWidth
         config.height = outputHeight
+        config.pixelFormat = kCVPixelFormatType_32BGRA
         config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(maxFPS))
         config.queueDepth = queueDepth
         config.capturesAudio = capturesAudio

@@ -105,7 +105,9 @@ final class ShortRecordingWriter: @unchecked Sendable {
         sampleQueue.sync {
             guard !finished, !cancelled, fatalError == nil,
                   let writer, let videoInput,
-                  CMSampleBufferDataIsReady(sampleBuffer) else {
+                  CMSampleBufferIsValid(sampleBuffer),
+                  CMSampleBufferDataIsReady(sampleBuffer),
+                  CMSampleBufferGetImageBuffer(sampleBuffer) != nil else {
                 return false
             }
 

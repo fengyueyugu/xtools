@@ -125,8 +125,8 @@ import SwiftUI
         commands.addItem(withTitle: "菜单栏设置…", action: #selector(showMenuBarSettings), keyEquivalent: "").target = self
         commands.addItem(withTitle: "当前应用快捷键…", action: #selector(showFrontAppShortcuts), keyEquivalent: "").target = self
         commands.addItem(withTitle: "临时架…", action: #selector(showShelf), keyEquivalent: "").target = self
-        commands.addItem(withTitle: "框选取字 (OCR)…", action: #selector(captureTextArea), keyEquivalent: "").target = self
-        commands.addItem(withTitle: "录制区域 (短录屏)…", action: #selector(startShortRecording), keyEquivalent: "").target = self
+        commands.addItem(withTitle: "屏幕 OCR 取字…", action: #selector(captureTextArea), keyEquivalent: "").target = self
+        commands.addItem(withTitle: "录制视频…", action: #selector(startShortRecording), keyEquivalent: "").target = self
         commands.addItem(withTitle: "测试手势…", action: #selector(showTest), keyEquivalent: "").target = self
         commands.addItem(.separator())
         commands.addItem(withTitle: "隐藏 XTools", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
@@ -183,8 +183,8 @@ import SwiftUI
         _ = add("临时架（\(shelfPanel.store.items.count)）…", #selector(showShelf))
         _ = add(model.screenshots.busy ? "取消截图" : "开始截图", #selector(capture))
         if !model.screenshots.busy {
-            _ = add("框选取字…", #selector(captureTextArea))
-            _ = add(model.screenshots.isRecordingOrReviewing ? "查看/停止短录屏…" : "录制区域…", #selector(startShortRecording))
+            _ = add("屏幕 OCR 取字…", #selector(captureTextArea))
+            _ = add(model.screenshots.isRecordingOrReviewing ? "查看/停止录制视频…" : "录制视频…", #selector(startShortRecording))
             _ = add("滚动长截图…", #selector(captureScrollingArea))
             if model.screenshots.lastRegion != nil { _ = add("重复上次选区", #selector(repeatCapture)) }
             if model.screenshots.recent != nil { _ = add("上次截图", #selector(showRecentCapture)) }

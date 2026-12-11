@@ -170,10 +170,17 @@ final class ShortRecordingController: ObservableObject {
                     let activeStream = self?.stream
                     self?.stream = nil
                     self?.streamOutput = nil
-                    Task { try? await activeStream?.stopCapture() }
+                    if let activeStream {
+                        Task { try? await activeStream.stopCapture() }
+                    }
                 },
-                finalize: {
-                    try await recWriter.finish()
+                finalize: { [weak self] in
+                    if let activeStream = self?.stream {
+                        self?.stream = nil
+                        self?.streamOutput = nil
+                        try? await activeStream.stopCapture()
+                    }
+                    return try await recWriter.finish()
                 }
             ) else { return }
 
@@ -283,6 +290,15 @@ private final class StreamOutputBridge: NSObject, SCStreamOutput, SCStreamDelega
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen else { return }
+        guard CMSampleBufferIsValid(sampleBuffer), CMSampleBufferDataIsReady(sampleBuffer) else { return }
+        // Filter out ScreenCaptureKit idle/blank/suspended frames that carry no image buffer.
+        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+           let rawStatus = attachments.first?[.status] as? Int,
+           let status = SCFrameStatus(rawValue: rawStatus),
+           status != .complete {
+            return
+        }
+        guard CMSampleBufferGetImageBuffer(sampleBuffer) != nil else { return }
         onSample(sampleBuffer)
     }
 

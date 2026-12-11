@@ -11,7 +11,8 @@ private extension ToolPage {
         case .shortcuts: "默认查看运行中的程序，也可打开当前应用快捷键速查浮窗。"
         case .finder: "把文件操作放进 Finder 的上下文菜单。"
         case .selection: "选择划词方向、工具栏外观和文本操作。"
-        case .screenshots: "截图、框选取字 (OCR)、单屏短录屏与临时架。"
+        case .screenshots: "区域截图、滚动长截图、区域录制视频与临时架。"
+        case .ocr: "框选屏幕区域离线识别中英文文字，可设置独立全局快捷键。"
         case .fans: "查看芯片温度、风扇转速与散热记录。"
         }
     }
@@ -26,8 +27,8 @@ struct ControlCenter: View {
     @State private var showingVersionHistory = false
 
     private let groups: [(String, [ToolPage])] = [
-        ("输入与交互", [.windowGather, .menuBar, .gestures, .shortcuts, .selection]),
-        ("文件与图像", [.finder, .screenshots]),
+        ("输入与交互", [.windowGather, .menuBar, .shortcuts, .gestures, .selection]),
+        ("图像与文件", [.screenshots, .ocr, .finder]),
         ("设备", [.fans])
     ]
     private var accent: Color { WorkbenchColors.accent(for: scheme) }
@@ -208,7 +209,8 @@ struct ControlCenter: View {
         case .selection: SelectionSettingsView(lastResult: model.lastSelectionResult).padding(16).modifier(WorkbenchSurface()); permission
         case .screenshots:
             ScreenshotSettingsView(tool: model.screenshots, inspect: model.query, openShelf: { model.onOpenShelf?() })
-                .padding(16).modifier(WorkbenchSurface())
+        case .ocr:
+            OCRSettingsView(tool: model.screenshots, hotKeys: model.toolCommandHotKeys, inspect: model.query)
         case .fans: FanControlView()
         case .shortcuts: EmptyView()
         }
