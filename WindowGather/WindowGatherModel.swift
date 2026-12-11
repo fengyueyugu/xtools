@@ -99,58 +99,97 @@ struct TargetWindowCandidate: Identifiable, Equatable {
 }
 
 enum WindowGatherAX {
+    struct ServerWindow: Sendable {
+        let id: CGWindowID
+        let frame: CGRect
+        let onScreen: Bool
+    }
+
     private typealias WindowIDFunction = @convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError
     private static let windowIDFunction = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "_AXUIElementGetWindow")
         .map { unsafeBitCast($0, to: WindowIDFunction.self) }
 
-    static func windowID(of window: AXUIElement) -> CGWindowID? {
+    static func windowID(of window: AXUIElement, candidates: [ServerWindow] = []) -> CGWindowID? {
         var id: CGWindowID = 0
-        guard windowIDFunction?(window, &id) == .success, id != 0 else { return nil }
-        return id
+        if windowIDFunction?(window, &id) == .success, id != 0 { return id }
+        guard let frame = frame(of: window) else { return nil }
+        let matches = candidates.filter {
+            abs($0.frame.minX - frame.minX) <= 2 && abs($0.frame.minY - frame.minY) <= 2
+                && abs($0.frame.width - frame.width) <= 2 && abs($0.frame.height - frame.height) <= 2
+        }
+        // A geometry match must identify just one window belonging to the same app.
+        return matches.count == 1 ? matches.first?.id : nil
+    }
+
+    static func serverWindows(for pids: Set<pid_t>) -> [pid_t: [ServerWindow]] {
+        let info = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        var result: [pid_t: [ServerWindow]] = [:]
+        for entry in info {
+            guard let pid = entry[kCGWindowOwnerPID as String] as? pid_t, pids.contains(pid),
+                  entry[kCGWindowLayer as String] as? Int == 0,
+                  let id = entry[kCGWindowNumber as String] as? CGWindowID,
+                  let raw = entry[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: raw), !rect.isEmpty else { continue }
+            result[pid, default: []].append(ServerWindow(
+                id: id, frame: rect, onScreen: entry[kCGWindowIsOnscreen as String] as? Bool == true
+            ))
+        }
+        return result
     }
 
     static func windows(for pid: pid_t) -> [AXUIElement] {
-        let app = AXUIElementCreateApplication(pid)
-        var raw: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &raw) == .success,
-              let list = raw as? [AXUIElement] else {
-            return []
-        }
-        return list.filter { window in
-            var subroleRaw: CFTypeRef?
-            let subrole = (AXUIElementCopyAttributeValue(window, kAXSubroleAttribute as CFString, &subroleRaw) == .success)
-                ? (subroleRaw as? String ?? "")
-                : ""
-            if subrole == "AXSystemDialog" || subrole == "AXFloatingWindow" || subrole == "AXUnknown" {
-                return false
-            }
-            var size = CGSize.zero
-            if let currentSize = self.size(of: window) {
-                size = currentSize
-            }
-            return size.width >= 120 && size.height >= 80
-        }
+        primaryCandidates(for: pid).windows
     }
 
-    static func primaryWindow(for pid: pid_t, preferredTitle: String? = nil, preferredID: CGWindowID? = nil) -> AXUIElement? {
-        let all = windows(for: pid)
-        if let preferredID, let matched = all.first(where: { windowID(of: $0) == preferredID }) {
+    private static func primaryCandidates(for pid: pid_t) -> (windows: [AXUIElement], focused: AXUIElement?, main: AXUIElement?) {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.6)
+        func windowAttribute(_ name: String) -> AXUIElement? {
+            var raw: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(app, name as CFString, &raw) == .success,
+                  let raw, CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
+            return unsafeBitCast(raw, to: AXUIElement.self)
+        }
+        var raw: CFTypeRef?
+        AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &raw)
+        var list = raw as? [AXUIElement] ?? []
+        let focused = windowAttribute(kAXFocusedWindowAttribute)
+        let main = windowAttribute(kAXMainWindowAttribute)
+        for window in [focused, main].compactMap({ $0 }) where !list.contains(where: { CFEqual($0, window) }) {
+            list.append(window)
+        }
+        let eligible = list.filter { window in
+            AXUIElementSetMessagingTimeout(window, 0.6)
+            var rawRole: CFTypeRef?
+            AXUIElementCopyAttributeValue(window, kAXRoleAttribute as CFString, &rawRole)
+            if let role = rawRole as? String, role != kAXWindowRole { return false }
+            var rawSubrole: CFTypeRef?
+            AXUIElementCopyAttributeValue(window, kAXSubroleAttribute as CFString, &rawSubrole)
+            if let subrole = rawSubrole as? String,
+               ["AXSystemDialog", "AXFloatingWindow", "AXUnknown"].contains(subrole) { return false }
+            if let size = size(of: window) { return size.width > 0 && size.height > 0 }
+            return windowID(of: window) != nil
+        }
+        return (eligible, focused, main)
+    }
+
+    static func primaryWindow(for pid: pid_t, preferredTitle: String? = nil, preferredID: CGWindowID? = nil,
+                              candidates: [ServerWindow] = [], sourceBounds: CGRect? = nil) -> AXUIElement? {
+        let (all, focused, main) = primaryCandidates(for: pid)
+        if let preferredID, let matched = all.first(where: { windowID(of: $0, candidates: candidates) == preferredID }) {
             return matched
         }
         if let preferredTitle, !preferredTitle.isEmpty,
            let matched = all.first(where: { title(of: $0) == preferredTitle }) {
             return matched
         }
-        let app = AXUIElementCreateApplication(pid)
-        var focusedRaw: CFTypeRef?
-        if AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &focusedRaw) == .success,
-           let focused = focusedRaw, CFGetTypeID(focused) == AXUIElementGetTypeID() {
-            let element = unsafeBitCast(focused, to: AXUIElement.self)
-            if all.contains(where: { CFEqual($0, element) }) {
-                return element
-            }
+        let sourceOrder = candidates.filter { entry in
+            entry.onScreen && (sourceBounds?.contains(CGPoint(x: entry.frame.midX, y: entry.frame.midY)) ?? true)
         }
-        return all.first
+        for candidate in sourceOrder {
+            if let window = all.first(where: { windowID(of: $0, candidates: candidates) == candidate.id }) { return window }
+        }
+        return [focused, main].compactMap { $0 }.first { window in all.contains { CFEqual($0, window) } } ?? all.first
     }
 
     static func title(of window: AXUIElement) -> String {

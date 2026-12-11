@@ -10,6 +10,18 @@ enum WorkbenchColors {
         scheme == .dark ? Color(red: 0.56, green: 0.25, blue: 0.16) : accent(for: scheme)
     }
 
+    static func action(for scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0.29, green: 0.46, blue: 0.82) : Color(red: 0.18, green: 0.34, blue: 0.72)
+    }
+
+    static func success(for scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0.48, green: 0.88, blue: 0.64) : Color(red: 0.08, green: 0.41, blue: 0.25)
+    }
+
+    static func attention(for scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 1, green: 0.77, blue: 0.43) : Color(red: 0.57, green: 0.32, blue: 0.05)
+    }
+
     static func secondaryText(for scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Color {
         let opacity: Double
         if contrast == .increased {
@@ -130,9 +142,23 @@ private struct WorkbenchTextTone: ViewModifier {
     }
 }
 
+private struct WorkbenchActionTreatment: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    let primary: Bool
+
+    func body(content: Content) -> some View {
+        content.workbenchGlassButton(prominent: primary)
+            .tint(primary ? WorkbenchColors.action(for: scheme) : Color(nsColor: .labelColor))
+    }
+}
+
 extension View {
     func workbenchGlassButton(prominent: Bool = false) -> some View {
         modifier(GlassButtonTreatment(prominent: prominent))
+    }
+
+    func workbenchActionButton(primary: Bool = false) -> some View {
+        modifier(WorkbenchActionTreatment(primary: primary))
     }
 
     func workbenchSecondaryText() -> some View {

@@ -93,7 +93,7 @@ struct WindowGatherLayout: Equatable {
     }
 }
 
-struct GatheredAppItem: Identifiable, Equatable {
+struct GatheredAppItem: Identifiable, Equatable, Sendable {
     let pid: pid_t
     let name: String
     let preferredTitle: String

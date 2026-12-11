@@ -24,7 +24,7 @@ struct WindowGatherView: View {
             case .active:
                 activeSessionSection
             }
-            if let notice = controller.statusNotice {
+            if controller.step != .chooseTarget, let notice = controller.statusNotice {
                 Text(notice)
                     .font(.callout)
                     .workbenchSecondaryText()
@@ -49,7 +49,7 @@ struct WindowGatherView: View {
             Spacer()
             if controller.isActive && controller.step != .active {
                 Button("新建分组", systemImage: "plus") { controller.beginNewGroup() }
-                    .workbenchGlassButton()
+                    .workbenchActionButton()
                     .controlSize(.small)
                     .disabled(controller.isBusy)
             }
@@ -58,7 +58,7 @@ struct WindowGatherView: View {
             } label: {
                 Label("刷新", systemImage: "arrow.clockwise")
             }
-            .workbenchGlassButton()
+            .workbenchActionButton()
             .controlSize(.small)
             .disabled(controller.isBusy)
         }
@@ -74,7 +74,7 @@ struct WindowGatherView: View {
                 .font(.callout)
             Spacer()
             Button("授权辅助功能", action: authorize)
-                .workbenchGlassButton(prominent: true)
+                .workbenchActionButton(primary: true)
         }
         .padding(14)
         .modifier(WorkbenchSurface(radius: 14))
@@ -141,17 +141,17 @@ struct WindowGatherView: View {
                 }
                 Spacer()
                 Button("全选") { controller.selectAllApps() }
-                    .workbenchGlassButton().controlSize(.small)
+                    .workbenchActionButton().controlSize(.small)
                     .disabled(controller.runningApps.isEmpty)
                 Button("清空") { controller.clearSelection() }
-                    .workbenchGlassButton().controlSize(.small)
+                    .workbenchActionButton().controlSize(.small)
                     .disabled(controller.selectedPIDs.isEmpty)
                 Button {
                     controller.proceedToTargetStep()
                 } label: {
                     Label("下一步", systemImage: "arrow.right")
                 }
-                .workbenchGlassButton(prominent: true)
+                .workbenchActionButton(primary: true)
                 .disabled(controller.selectedPIDs.isEmpty)
             }
 
@@ -209,6 +209,9 @@ struct WindowGatherView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(WorkbenchPress())
+        .accessibilityLabel(app.name)
+        .accessibilityValue(appLocationSummary(app) + (selected ? "，已选择" : "，可选择"))
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func appLocationSummary(_ app: GatherableApp) -> String {
@@ -229,7 +232,7 @@ struct WindowGatherView: View {
                 } label: {
                     Label("返回重选应用", systemImage: "chevron.left")
                 }
-                .workbenchGlassButton().controlSize(.small)
+                .workbenchActionButton().controlSize(.small)
                 .disabled(controller.isBusy)
                 Spacer()
                 if controller.isBusy {
@@ -238,14 +241,25 @@ struct WindowGatherView: View {
                 Button {
                     controller.startGathering()
                 } label: {
-                    Label(
-                        controller.isBusy ? "正在汇聚…" : controller.editingGroup == nil
-                            ? "开始汇聚（\(controller.selectedPIDs.count) 个应用）" : "应用分组设置",
-                        systemImage: "macwindow.on.rectangle"
-                    )
+                    Label(gatherActionTitle, systemImage: "macwindow.on.rectangle")
                 }
-                .workbenchGlassButton(prominent: true)
+                .workbenchActionButton(primary: true)
                 .disabled(!trusted || controller.selectedPIDs.isEmpty || controller.isBusy)
+            }
+            if let notice = controller.statusNotice {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label(notice, systemImage: controller.isBusy ? "arrow.clockwise" : "exclamationmark.circle")
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(controller.isBusy ? accent : WorkbenchColors.attention(for: scheme))
+                    ForEach(controller.placementIssues) { issue in
+                        Text(issue.name + " · " + issue.reason)
+                            .font(.callout).workbenchSecondaryText()
+                    }
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 9))
+                .accessibilityElement(children: .contain)
             }
 
             if let group = controller.editingGroup {
@@ -260,6 +274,13 @@ struct WindowGatherView: View {
         }
         .padding(16)
         .modifier(WorkbenchSurface())
+    }
+
+    private var gatherActionTitle: String {
+        if controller.isBusy { return "正在汇聚…" }
+        if !controller.placementIssues.isEmpty { return "重试汇聚（\(controller.selectedPIDs.count) 个应用）" }
+        if controller.editingGroup != nil { return "应用分组设置" }
+        return "开始汇聚（\(controller.selectedPIDs.count) 个应用）"
     }
 
     private var desktopChoices: some View {
@@ -311,7 +332,7 @@ struct WindowGatherView: View {
             Button(controller.isPreviewingStage ? "调整区域框" : "框选自定义区域") {
                 controller.openNewStageWindow()
             }
-            .workbenchGlassButton(prominent: selected)
+            .workbenchActionButton(primary: selected)
             .controlSize(.small)
         }
         .padding(12)
@@ -364,6 +385,8 @@ struct WindowGatherView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(WorkbenchPress())
+        .accessibilityLabel(space.title)
+        .accessibilityValue(space.isCurrent ? "当前桌面" : "")
         .disabled(controller.isBusy)
     }
 
@@ -409,7 +432,7 @@ struct WindowGatherView: View {
                     .font(.headline)
                 Spacer()
                 Button("新建分组", systemImage: "plus") { controller.beginNewGroup() }
-                    .workbenchGlassButton(prominent: true)
+                    .workbenchActionButton(primary: true)
             }
             ForEach(controller.groups) { group in groupCard(group) }
         }
@@ -428,7 +451,7 @@ struct WindowGatherView: View {
                 }
                 Spacer()
                 Button("编辑分组") { controller.beginEditing(group.id) }
-                    .workbenchGlassButton().controlSize(.small)
+                    .workbenchActionButton().controlSize(.small)
                 Menu {
                     Button("解散当前分组", role: .destructive) { controller.dissolve(group.id) }
                     Button("解散所有分组", role: .destructive) { controller.dissolveAll() }

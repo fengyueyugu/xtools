@@ -2,7 +2,14 @@ import AppKit
 import ApplicationServices
 
 @MainActor enum WindowGatherPlacement {
-    struct Window {
+    struct Request: Sendable {
+        let pid: pid_t
+        let name: String
+        let preferred: GatheredAppItem?
+    }
+
+    // AX references are handed from the discovery worker to the controller without concurrent access.
+    struct Window: @unchecked Sendable {
         let item: GatheredAppItem
         let element: AXUIElement
     }
@@ -10,65 +17,128 @@ import ApplicationServices
     struct Result {
         var placed: [GatheredAppItem] = []
         var constrained: [String] = []
+        var issues: [pid_t: String] = [:]
     }
 
-    static func window(for pid: pid_t, name: String, preferred: GatheredAppItem?) -> Window? {
+    nonisolated static func window(for pid: pid_t, name: String, preferred: GatheredAppItem?,
+                                   candidates: [WindowGatherAX.ServerWindow] = [], sourceBounds: CGRect? = nil) -> Window? {
         guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
               let window = WindowGatherAX.primaryWindow(for: pid, preferredTitle: preferred?.preferredTitle,
-                                                         preferredID: preferred?.windowID) else { return nil }
+                                                         preferredID: preferred?.windowID,
+                                                         candidates: candidates, sourceBounds: sourceBounds) else { return nil }
         let item = GatheredAppItem(pid: pid, name: name, preferredTitle: WindowGatherAX.title(of: window),
-                                   windowID: WindowGatherAX.windowID(of: window))
+                                   windowID: WindowGatherAX.windowID(of: window, candidates: candidates))
         return Window(item: item, element: window)
     }
 
-    static func place(_ windows: [Window], in group: WindowGatherGroup, frame: CGRect, on display: MenuBarDisplay) async -> Result {
-        for window in windows {
-            let app = NSRunningApplication(processIdentifier: window.item.pid)
-            if app?.isHidden == true { app?.unhide() }
+    static func prepare(_ requests: [Request], sourceBounds: CGRect?) async -> [Window] {
+        let hidden = requests.compactMap { NSRunningApplication(processIdentifier: $0.pid) }.filter(\.isHidden)
+        for app in hidden { app.unhide() }
+        if !hidden.isEmpty { try? await Task.sleep(for: .milliseconds(160)) }
+
+        let windows = await resolve(requests, sourceBounds: sourceBounds)
+        let changing = windows.filter {
+            WindowGatherAX.isMinimized($0.element) || WindowGatherAX.isFullscreen($0.element)
+        }
+        for window in changing {
             WindowGatherAX.prepare(window.element)
         }
-        if windows.contains(where: { WindowGatherAX.isFullscreen($0.element) }) {
+        if !changing.isEmpty {
             for _ in 0..<8 {
-                try? await Task.sleep(for: .milliseconds(100))
-                if !windows.contains(where: { WindowGatherAX.isFullscreen($0.element) }) { break }
-            }
-        }
-        let eligible = windows.filter { !WindowGatherAX.isFullscreen($0.element) }
-        let frames = Dictionary(uniqueKeysWithValues: eligible.map { ($0.item.pid, group.frame(for: $0.item.pid, in: frame)) })
-        if let space = group.location.spaceID {
-            let moving = eligible.filter { !belongs($0.item, to: space) }
-            let ids = moving.compactMap(\.item.windowID)
-            if WindowGatherSpaceManager.requestMove(ids, to: space) {
-                for _ in 0..<8 {
-                    try? await Task.sleep(for: .milliseconds(85))
-                    if moving.allSatisfy({ belongs($0.item, to: space) }) { break }
+                try? await Task.sleep(for: .milliseconds(80))
+                if changing.allSatisfy({ !WindowGatherAX.isFullscreen($0.element) && !WindowGatherAX.isMinimized($0.element) }) {
+                    break
                 }
             }
-            for window in moving where !belongs(window.item, to: space) {
+            let known = Dictionary(uniqueKeysWithValues: windows.map { ($0.item.pid, $0) })
+            let refreshed = await resolve(requests.map { request in
+                Request(pid: request.pid, name: request.name, preferred: known[request.pid]?.item ?? request.preferred)
+            }, sourceBounds: sourceBounds)
+            let latest = Dictionary(uniqueKeysWithValues: refreshed.map { ($0.item.pid, $0) })
+            return requests.compactMap { latest[$0.pid] ?? known[$0.pid] }
+        }
+        return windows
+    }
+
+    private static func resolve(_ requests: [Request], sourceBounds: CGRect?) async -> [Window] {
+        await Task.detached(priority: .userInitiated) {
+            let server = WindowGatherAX.serverWindows(for: Set(requests.map(\.pid)))
+            return requests.compactMap { request in
+                window(for: request.pid, name: request.name, preferred: request.preferred,
+                       candidates: server[request.pid, default: []], sourceBounds: sourceBounds)
+            }
+        }.value
+    }
+
+    static func place(_ windows: [Window], in group: WindowGatherGroup, frame: CGRect, on display: MenuBarDisplay) async -> Result {
+        var result = Result()
+        let eligible = windows.filter { !WindowGatherAX.isFullscreen($0.element) }
+        for window in windows where WindowGatherAX.isFullscreen(window.element) {
+            result.issues[window.item.pid] = "窗口仍处于系统全屏"
+        }
+        let frames = Dictionary(uniqueKeysWithValues: eligible.map { ($0.item.pid, group.frame(for: $0.item.pid, in: frame)) })
+        if let space = group.location.spaceID {
+            let moving = eligible.filter { !belongs($0.item, to: space, on: display) }
+            let ids = moving.compactMap(\.item.windowID)
+            if WindowGatherSpaceManager.requestMove(ids, to: space) {
+                await waitForMoves(moving, to: space, on: display)
+                let missing = moving.filter { !belongs($0.item, to: space, on: display) }
+                for window in missing {
+                    if let id = window.item.windowID { _ = WindowGatherSpaceManager.requestMove([id], to: space) }
+                }
+                await waitForMoves(missing, to: space, on: display)
+            }
+            for window in moving where !belongs(window.item, to: space, on: display) {
                 if let slot = frames[window.item.pid] {
                     await moveViaDisplays(window, to: slot, on: display, space: space)
                 }
             }
         }
 
-        var result = Result()
         for window in eligible {
-            guard let app = NSRunningApplication(processIdentifier: window.item.pid), !app.isTerminated,
-                  let slot = frames[window.item.pid] else { continue }
-            if let space = group.location.spaceID, !belongs(window.item, to: space) { continue }
+            let pid = window.item.pid
+            guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
+                  let slot = frames[pid] else {
+                result.issues[pid] = "应用已退出"
+                continue
+            }
+            if let space = group.location.spaceID, !belongs(window.item, to: space, on: display) {
+                result.issues[pid] = "窗口未到达目标桌面"
+                continue
+            }
             WindowGatherAX.setFrame(slot, on: window.element)
-            guard let actual = WindowGatherAX.frame(of: window.element),
-                  !actual.intersection(display.bounds).isEmpty else { continue }
-            if let space = group.location.spaceID, !belongs(window.item, to: space) { continue }
+            let actual = WindowGatherAX.frame(of: window.element) ?? serverWindow(for: window.item)?.frame
+            guard let actual, !actual.intersection(display.bounds).isEmpty else {
+                result.issues[pid] = "系统暂未返回窗口位置"
+                continue
+            }
+            if let space = group.location.spaceID, !belongs(window.item, to: space, on: display) {
+                result.issues[pid] = "窗口未停留在目标桌面"
+                continue
+            }
             result.placed.append(window.item)
             if !WindowGatherAX.matches(actual, intended: slot) { result.constrained.append(window.item.name) }
         }
         return result
     }
 
-    static func belongs(_ item: GatheredAppItem, to space: Int) -> Bool {
+    static func belongs(_ item: GatheredAppItem, to space: Int, on display: MenuBarDisplay? = nil) -> Bool {
         guard let windowID = item.windowID else { return false }
-        return WindowGatherSpaceManager.spaces(for: windowID)?.contains(space) == true
+        if let spaces = WindowGatherSpaceManager.spaces(for: windowID), !spaces.isEmpty { return spaces.contains(space) }
+        guard let display, WindowGatherSpaceManager.currentSpaceID(for: display.id) == space,
+              let window = serverWindow(for: item), window.onScreen else { return false }
+        return display.bounds.contains(CGPoint(x: window.frame.midX, y: window.frame.midY))
+    }
+
+    private static func serverWindow(for item: GatheredAppItem) -> WindowGatherAX.ServerWindow? {
+        WindowGatherAX.serverWindows(for: [item.pid])[item.pid]?.first { $0.id == item.windowID }
+    }
+
+    private static func waitForMoves(_ windows: [Window], to space: Int, on display: MenuBarDisplay) async {
+        for _ in 0..<8 {
+            if windows.allSatisfy({ belongs($0.item, to: space, on: display) }) { return }
+            try? await Task.sleep(for: .milliseconds(85))
+        }
     }
 
     /// Moving to a different physical display places the window on its current Space.
@@ -91,14 +161,14 @@ import ApplicationServices
             }
         }
         WindowGatherAX.setFrame(slot, on: window.element)
-        if !(await waitForSpace(space, window: window)) { WindowGatherAX.setFrame(original, on: window.element) }
+        if !(await waitForSpace(space, window: window, on: display)) { WindowGatherAX.setFrame(original, on: window.element) }
     }
 
-    private static func waitForSpace(_ space: Int, window: Window) async -> Bool {
+    private static func waitForSpace(_ space: Int, window: Window, on display: MenuBarDisplay? = nil) async -> Bool {
         for _ in 0..<5 {
-            if belongs(window.item, to: space) { return true }
+            if belongs(window.item, to: space, on: display) { return true }
             try? await Task.sleep(for: .milliseconds(60))
         }
-        return belongs(window.item, to: space)
+        return belongs(window.item, to: space, on: display)
     }
 }

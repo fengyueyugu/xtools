@@ -23,6 +23,7 @@ struct ControlCenter: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var selectionRail
+    @State private var showingVersionHistory = false
 
     private let groups: [(String, [ToolPage])] = [
         ("输入与交互", [.windowGather, .menuBar, .gestures, .shortcuts, .selection]),
@@ -43,6 +44,7 @@ struct ControlCenter: View {
         .background { WorkbenchBackdrop().ignoresSafeArea() }
         .tint(WorkbenchColors.controlTint(for: scheme))
         .sheet(isPresented: $model.showingPermissions) { PermissionPanel(model: model) }
+        .sheet(isPresented: $showingVersionHistory) { VersionUpdatePanel(version: model.version) }
         .alert("XTools", isPresented: Binding(get: { model.feedback != nil }, set: { if !$0 { model.feedback = nil } })) {
             Button("好") { model.feedback = nil }
         } message: { Text(model.feedback ?? "") }
@@ -69,11 +71,11 @@ struct ControlCenter: View {
             }.scrollIndicators(.hidden)
             Divider().padding(.vertical, 8)
             Button {
-                model.refresh()
-                model.showingPermissions = true
+                showingVersionHistory = true
             } label: {
-                Label("权限与签名", systemImage: "lock.shield").frame(maxWidth: .infinity, alignment: .leading)
-            }.workbenchGlassButton()
+                Label("版本与更新", systemImage: "arrow.clockwise.circle")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }.workbenchActionButton()
             Toggle("登录时启动", isOn: Binding(
                 get: { [.enabled, .requiresApproval].contains(model.loginStatus) },
                 set: model.changeLogin))
@@ -98,13 +100,21 @@ struct ControlCenter: View {
                     get: { page == .gestures ? model.wantsGestures : model.wantsSelection },
                     set: { model.enable(page, $0) })).labelsHidden().toggleStyle(.switch)
             } else if model.page == .overview {
+                let ready = model.trusted && model.screenAllowed
+                let tone = ready ? WorkbenchColors.success(for: scheme) : WorkbenchColors.attention(for: scheme)
                 Button {
                     model.refresh()
                     model.showingPermissions = true
                 } label: {
-                    Label(model.trusted && model.screenAllowed ? "访问权限就绪" : "权限待配置",
-                          systemImage: model.trusted && model.screenAllowed ? "checkmark.shield" : "lock.shield")
-                }.workbenchGlassButton()
+                    Label(ready ? "访问权限就绪" : "权限待配置", systemImage: ready ? "checkmark.shield.fill" : "lock.shield")
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(tone)
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(tone.opacity(scheme == .dark ? 0.14 : 0.10), in: Capsule())
+                        .overlay { Capsule().strokeBorder(tone.opacity(0.32)) }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(WorkbenchPress())
             }
         }.padding(.horizontal, 19).padding(.vertical, 13)
             .modifier(WorkbenchSurface(radius: 21))

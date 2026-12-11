@@ -15,6 +15,12 @@ enum WindowGatherTargetChoice: Equatable {
     case group(UUID)
 }
 
+struct WindowGatherIssue: Identifiable {
+    let id: pid_t
+    let name: String
+    let reason: String
+}
+
 @MainActor final class WindowGatherController: ObservableObject {
     @Published private(set) var step: WindowGatherStep = .selectApps
     @Published private(set) var targetDisplay: MenuBarDisplay?
@@ -27,6 +33,7 @@ enum WindowGatherTargetChoice: Equatable {
     @Published private(set) var draftLayout = WindowGatherLayout()
     @Published private(set) var editingGroupID: UUID?
     @Published private(set) var statusNotice: String?
+    @Published private(set) var placementIssues: [WindowGatherIssue] = []
     @Published private(set) var isPreviewingStage = false
     @Published private(set) var isBusy = false
     @Published private var groupStore = WindowGatherGroups()
@@ -79,7 +86,13 @@ enum WindowGatherTargetChoice: Equatable {
         })
         for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.screensDidWakeNotification] {
             observations.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.layoutSwitcherWindow() }
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.layoutSwitcherWindow()
+                    if !self.isBusy, let display = self.targetDisplay {
+                        self.availableSpaces = WindowGatherSpaceManager.listSpaces(for: display.id)
+                    }
+                }
             })
         }
     }
@@ -152,7 +165,7 @@ enum WindowGatherTargetChoice: Equatable {
                   appByPID[pidValue] != nil,
                   let boundsDict = entry[kCGWindowBounds as String] as? NSDictionary,
                   let axRect = CGRect(dictionaryRepresentation: boundsDict),
-                  axRect.width >= 120, axRect.height >= 80 else { continue }
+                  axRect.width >= 40, axRect.height >= 40 else { continue }
 
             windowCountByPID[pidValue, default: 0] += 1
             if let index = WindowGatherGeometry.matchingDisplayIndex(forAXRect: axRect, displayAXBounds: displayBounds) {
@@ -182,8 +195,8 @@ enum WindowGatherTargetChoice: Equatable {
         selectedPIDs = selectedPIDs.intersection(livePIDs)
 
         if case .existingSpace(let picked) = targetChoice,
-           !availableSpaces.contains(where: { $0.spaceID == picked.spaceID }) {
-            selectTarget(.newBlankDesktop)
+           !availableSpaces.contains(where: { $0.spaceID == picked.spaceID }), statusNotice == nil {
+            statusNotice = "所选桌面已不可用，请重新选择。"
         }
         reconcileLayout()
     }
@@ -242,6 +255,7 @@ enum WindowGatherTargetChoice: Equatable {
         draftLayout = WindowGatherLayout()
         draftToken = UUID()
         statusNotice = nil
+        placementIssues = []
         step = .selectApps
         refreshDiscovery()
     }
@@ -249,6 +263,11 @@ enum WindowGatherTargetChoice: Equatable {
     func beginEditing(_ id: UUID, openWorkbench: Bool = false) {
         guard !isBusy, let group = group(id: id) else { return }
         closeStagePreview()
+        if targetChoice == .group(id), !placementIssues.isEmpty {
+            step = .chooseTarget
+            if openWorkbench { onOpenWorkbench?(display(for: group.location.displayID)) }
+            return
+        }
         editingGroupID = id
         targetChoice = .group(id)
         selectedPIDs = Set(group.apps.map(\.pid))
@@ -256,6 +275,7 @@ enum WindowGatherTargetChoice: Equatable {
         draftLayout = group.layout
         draftToken = UUID()
         statusNotice = nil
+        placementIssues = []
         step = .chooseTarget
         refreshDiscovery()
         if openWorkbench { onOpenWorkbench?(display(for: group.location.displayID)) }
@@ -265,6 +285,8 @@ enum WindowGatherTargetChoice: Equatable {
         guard !isBusy, editingGroupID == nil, choice != targetChoice else { return }
         let previous = destinationGroup
         targetChoice = choice
+        statusNotice = nil
+        placementIssues = []
         if choice != .customStage { closeStagePreview() }
         if let group = destinationGroup, group.id != previous?.id {
             draftMode = group.mode
@@ -389,15 +411,12 @@ enum WindowGatherTargetChoice: Equatable {
             statusNotice = "请先选择要汇聚的应用。"
             return
         }
-        let windows = requested.compactMap { app in
+        let requests = requested.map { app in
             let saved = owner(of: app.pid)?.apps.first { $0.pid == app.pid }
-            return WindowGatherPlacement.window(for: app.pid, name: app.name, preferred: saved)
+            return WindowGatherPlacement.Request(pid: app.pid, name: app.name, preferred: saved)
         }
-        guard !windows.isEmpty else {
-            statusNotice = "所选应用没有可移动的窗口。"
-            return
-        }
-
+        let sourceBounds = targetDisplay?.bounds
+        let originalSpace = WindowGatherSpaceManager.currentSpaceID(for: destination.id)
         let choice = targetChoice
         let mode = draftMode, layout = draftLayout
         let customFrame = choice == .customStage
@@ -405,15 +424,25 @@ enum WindowGatherTargetChoice: Equatable {
             : previous?.customFrame
         closeStagePreview()
         isBusy = true
-        statusNotice = choice == .newBlankDesktop ? "正在新建目标桌面…" : "正在配置目标窗口…"
+        placementIssues = []
+        statusNotice = "正在识别 \(requested.count) 个应用的窗口…"
 
         Task { @MainActor [weak self] in
             guard let self else { return }
+            var showOutcome = false
             defer {
                 self.isBusy = false
                 self.refreshDiscovery()
                 self.layoutSwitcherWindow()
+                if showOutcome { self.onOpenWorkbench?(destination) }
             }
+            let windows = await WindowGatherPlacement.prepare(requests, sourceBounds: sourceBounds)
+            guard !windows.isEmpty else {
+                self.placementIssues = self.issues(for: requested, placed: [], reasons: [:])
+                self.statusNotice = "所选应用暂无可移动窗口。"
+                return
+            }
+            self.statusNotice = choice == .newBlankDesktop ? "正在新建目标桌面…" : "正在定位目标桌面…"
             let space: Int?
             if let previous {
                 guard await self.visit(previous.location, on: destination) else { return }
@@ -441,6 +470,7 @@ enum WindowGatherTargetChoice: Equatable {
             group.mode = mode
             group.layout = layout
             let stageAX = self.stageAXFrame(for: group, on: destination)
+            self.statusNotice = "正在移动并调整 \(windows.count) 个窗口…"
             let result = await WindowGatherPlacement.place(windows, in: group, frame: stageAX, on: destination)
             let placed = result.placed.filter { NSRunningApplication(processIdentifier: $0.pid)?.isTerminated == false }
             let placedIDs = Set(placed.map(\.pid))
@@ -448,6 +478,8 @@ enum WindowGatherTargetChoice: Equatable {
             let retained = self.group(id: group.id)?.apps.filter {
                 requestedIDs.contains($0.pid) && !placedIDs.contains($0.pid)
             } ?? []
+            self.placementIssues = self.issues(for: requested, placed: placedIDs, reasons: result.issues)
+            showOutcome = !self.placementIssues.isEmpty && originalSpace != space
             guard !placed.isEmpty else {
                 self.statusNotice = "系统未能将所选窗口移动到目标桌面。"
                 return
@@ -455,23 +487,36 @@ enum WindowGatherTargetChoice: Equatable {
 
             group.replaceApps(with: placed + retained)
             self.groupStore.submit(group)
-            self.step = .active
             self.editingGroupID = nil
-            self.targetChoice = .newBlankDesktop
-            self.selectedPIDs = []
-            self.draftLayout = WindowGatherLayout()
-            self.draftMode = .maximized
+            if self.placementIssues.isEmpty {
+                self.step = .active
+                self.targetChoice = .newBlankDesktop
+                self.selectedPIDs = []
+                self.draftLayout = WindowGatherLayout()
+                self.draftMode = .maximized
+            } else {
+                self.step = .chooseTarget
+                self.targetChoice = .group(group.id)
+                self.selectedPIDs = Set(self.placementIssues.map(\.id))
+            }
             self.layoutSwitcherWindow()
 
-            let failed = requested.filter { !placedIDs.contains($0.pid) }.map(\.name)
-            var notice = "已汇聚 \(placed.count) 个应用到\(group.name)。"
-            if !failed.isEmpty { notice += " \(failed.joined(separator: "、"))未能移动。" }
+            var notice = "已汇聚 \(placed.count)/\(requested.count) 个应用到\(group.name)。"
             if !result.constrained.isEmpty { notice += " \(result.constrained.joined(separator: "、"))受窗口尺寸限制。" }
             self.statusNotice = notice
             self.restoreRegionFronts(group)
-            if let first = placed.first(where: { $0.pid == group.activePID }) ?? placed.first {
+            if self.placementIssues.isEmpty,
+               let first = placed.first(where: { $0.pid == group.activePID }) ?? placed.first {
                 self.focusWindow(first, in: group, on: destination)
             }
+        }
+    }
+
+    private func issues(for requested: [GatherableApp], placed: Set<pid_t>, reasons: [pid_t: String]) -> [WindowGatherIssue] {
+        requested.filter { !placed.contains($0.pid) }.map { app in
+            let running = NSRunningApplication(processIdentifier: app.pid)?.isTerminated == false
+            return WindowGatherIssue(id: app.pid, name: app.name,
+                                     reason: reasons[app.pid] ?? (running ? "请打开应用窗口后重试" : "应用已退出"))
         }
     }
 
@@ -508,8 +553,9 @@ enum WindowGatherTargetChoice: Equatable {
     private func focusWindow(_ item: GatheredAppItem, in original: WindowGatherGroup, on display: MenuBarDisplay) {
         guard AXIsProcessTrusted(), var group = group(id: original.id),
               let app = NSRunningApplication(processIdentifier: item.pid), !app.isTerminated else { return }
-        guard let window = WindowGatherPlacement.window(for: item.pid, name: item.name, preferred: item),
-              group.location.spaceID.map({ WindowGatherPlacement.belongs(window.item, to: $0) }) ?? true else {
+        let observed = WindowGatherAX.serverWindows(for: [item.pid])[item.pid, default: []]
+        guard let window = WindowGatherPlacement.window(for: item.pid, name: item.name, preferred: item, candidates: observed),
+              group.location.spaceID.map({ WindowGatherPlacement.belongs(window.item, to: $0, on: display) }) ?? true else {
             statusNotice = item.name + "的窗口已离开该分组桌面。"
             return
         }
@@ -543,10 +589,12 @@ enum WindowGatherTargetChoice: Equatable {
         group.mode = mode
         groupStore.submit(group)
         let stage = stageAXFrame(for: group, on: display)
+        let observed = WindowGatherAX.serverWindows(for: Set(group.apps.map(\.pid)))
         var constrained: [String] = []
         for item in group.apps {
-            guard let window = WindowGatherPlacement.window(for: item.pid, name: item.name, preferred: item),
-                  group.location.spaceID.map({ WindowGatherPlacement.belongs(window.item, to: $0) }) ?? true else { continue }
+            guard let window = WindowGatherPlacement.window(for: item.pid, name: item.name, preferred: item,
+                                                             candidates: observed[item.pid, default: []]),
+                  group.location.spaceID.map({ WindowGatherPlacement.belongs(window.item, to: $0, on: display) }) ?? true else { continue }
             let frame = group.frame(for: item.pid, in: stage)
             WindowGatherAX.setFrame(frame, on: window.element)
             if let actual = WindowGatherAX.frame(of: window.element), !WindowGatherAX.matches(actual, intended: frame) {
@@ -562,11 +610,13 @@ enum WindowGatherTargetChoice: Equatable {
     }
 
     private func restoreRegionFronts(_ group: WindowGatherGroup) {
-        guard group.mode == .tiled, isVisible(group) else { return }
+        guard group.mode == .tiled, isVisible(group), let display = display(for: group.location.displayID) else { return }
+        let observed = WindowGatherAX.serverWindows(for: Set(group.apps.map(\.pid)))
         for region in group.layout.preset.regions.indices {
             guard let pid = group.front(in: region), let item = group.apps.first(where: { $0.pid == pid }),
-                  let window = WindowGatherPlacement.window(for: pid, name: item.name, preferred: item),
-                  group.location.spaceID.map({ WindowGatherPlacement.belongs(window.item, to: $0) }) ?? true else { continue }
+                  let window = WindowGatherPlacement.window(for: pid, name: item.name, preferred: item,
+                                                             candidates: observed[pid, default: []]),
+                  group.location.spaceID.map({ WindowGatherPlacement.belongs(window.item, to: $0, on: display) }) ?? true else { continue }
             WindowGatherAX.orderFront(window.element)
         }
     }
