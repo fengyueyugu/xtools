@@ -26,6 +26,17 @@ enum ShortRecordingWriterError: LocalizedError, Equatable {
     }
 }
 
+@objc private protocol CompatibleAssetWriterInput {
+    @objc(setExpectsMediaDataInRealTime:) optional func xtools_setExpectsMediaDataInRealTime(_ value: Bool)
+    @objc(isReadyForMoreMediaData) optional var xtools_isReadyForMoreMediaData: Bool { get }
+    @objc(appendSampleBuffer:) optional func xtools_appendSampleBuffer(_ sampleBuffer: CMSampleBuffer) -> Bool
+}
+
+@objc private protocol CompatibleAssetWriter {
+    @objc(addInput:) optional func xtools_addInput(_ input: AVAssetWriterInput)
+    @objc(startWriting) optional func xtools_startWriting() -> Bool
+}
+
 final class ShortRecordingWriter: @unchecked Sendable {
     static let maxBitrate = 8_000_000
     static let maxFileBytes = 128 * 1024 * 1024
@@ -76,11 +87,11 @@ final class ShortRecordingWriter: @unchecked Sendable {
             ],
         ]
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
-        input.expectsMediaDataInRealTime = true
+        (input as AnyObject).xtools_setExpectsMediaDataInRealTime?(true)
         guard assetWriter.canAdd(input) else {
             throw ShortRecordingWriterError.writerFailed("无法添加 H.264 视频轨道。")
         }
-        assetWriter.add(input)
+        (assetWriter as AnyObject).xtools_addInput?(input)
         self.writer = assetWriter
         self.videoInput = input
     }
@@ -107,7 +118,7 @@ final class ShortRecordingWriter: @unchecked Sendable {
             }
 
             if !sessionStarted {
-                guard writer.startWriting() else {
+                guard ((writer as AnyObject).xtools_startWriting?() ?? false) else {
                     fatalError = .writerFailed(writer.error?.localizedDescription ?? "无法启动写入器")
                     return false
                 }
@@ -117,12 +128,13 @@ final class ShortRecordingWriter: @unchecked Sendable {
                 onFirstFrame?()
             }
 
-            guard videoInput.isReadyForMoreMediaData else {
+            let compatInput = videoInput as AnyObject
+            guard (compatInput.xtools_isReadyForMoreMediaData ?? false) else {
                 droppedFrameCount += 1
                 return false
             }
 
-            if !videoInput.append(sampleBuffer) {
+            if !(compatInput.xtools_appendSampleBuffer?(sampleBuffer) ?? false) {
                 fatalError = .writerFailed(writer.error?.localizedDescription ?? "写入帧失败")
                 return false
             }

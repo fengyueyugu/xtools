@@ -60,14 +60,17 @@ enum ShortRecordingOutput {
         guard let exporter = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality) else {
             throw ShortRecordingOutputError.exportFailed("无法初始化视频导出会话。")
         }
-        exporter.outputURL = tempURL
-        exporter.outputFileType = .mp4
         exporter.shouldOptimizeForNetworkUse = true
 
-        await exporter.export()
-        guard exporter.status == .completed else {
-            try? FileManager.default.removeItem(at: tempURL)
-            throw ShortRecordingOutputError.exportFailed(exporter.error?.localizedDescription ?? "导出未完成")
+        if #available(macOS 15.0, *) {
+            do {
+                try await exporter.export(to: tempURL, as: .mp4)
+            } catch {
+                try? FileManager.default.removeItem(at: tempURL)
+                throw ShortRecordingOutputError.exportFailed(error.localizedDescription)
+            }
+        } else {
+            try await Self.legacyExport(exporter, to: tempURL)
         }
 
         let exportedAsset = AVURLAsset(url: tempURL)
@@ -84,6 +87,17 @@ enum ShortRecordingOutput {
             try FileManager.default.moveItem(at: tempURL, to: destinationURL)
         }
         return destinationURL
+    }
+
+    @available(macOS, deprecated: 15.0)
+    private static func legacyExport(_ exporter: AVAssetExportSession, to tempURL: URL) async throws {
+        exporter.outputURL = tempURL
+        exporter.outputFileType = .mp4
+        await exporter.export()
+        guard exporter.status == .completed else {
+            try? FileManager.default.removeItem(at: tempURL)
+            throw ShortRecordingOutputError.exportFailed(exporter.error?.localizedDescription ?? "导出未完成")
+        }
     }
 }
 
