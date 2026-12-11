@@ -199,7 +199,11 @@ struct GestureBindingEditor: View {
                             }
                         }
                     }
-                    Text("XTools 内置动作").tag(BindingDraft.ActionChoice.toolCommand)
+                    // Built-in XTools actions are configured on their own feature pages. Existing
+                    // legacy rules keep working and stay editable, but new rules only send shortcuts.
+                    if draft.action == .toolCommand {
+                        Text("XTools 内置动作（旧规则）").tag(BindingDraft.ActionChoice.toolCommand)
+                    }
                     Text("在此应用忽略手势").tag(BindingDraft.ActionChoice.ignore)
                 }
                 .onChange(of: draft.action) { _, choice in

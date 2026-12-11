@@ -1,60 +1,63 @@
 import SwiftUI
 
-struct ToolCommandSettingsView: View {
+/// A single hotkey row for one XTools built-in command. Each feature page embeds the rows it owns,
+/// so hotkeys live next to the feature they trigger instead of in a shared catch-all list.
+struct ToolCommandHotKeyRow: View {
     @ObservedObject var hotKeys: ToolCommandHotKeys
-    @ObservedObject var windowGather: WindowGatherController
-    @State private var feedback: String?
+    let title: String
+    var caption: String? = nil
+    var symbol: String? = nil
+    let command: XToolsCommand
+    @State private var error: String?
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("XTools 快捷动作热键").font(.headline)
-            Text("全局热键默认为空，由用户按需绑定。与截图热键或其他应用冲突时会保留原有绑定。")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-
-            if let error = feedback ?? hotKeys.lastError {
-                Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .font(.callout)
-                    .foregroundStyle(.orange)
-            }
-
-            commandRow(title: "框选取字 (OCR)", command: .recognizeRegion)
-            commandRow(title: "重复上次截图", command: .repeatCapture)
-            commandRow(title: "当前应用快捷键速查", command: .showFrontAppShortcuts)
-
-            if !windowGather.workspaceTemplates.isEmpty {
-                Divider()
-                Text("恢复工作区模板").font(.subheadline.weight(.semibold))
-                ForEach(windowGather.workspaceTemplates) { template in
-                    commandRow(title: "恢复「\(template.name)」", command: .restoreWorkspace(template.id))
-                }
-            }
-        }
-        .padding(16)
-        .modifier(WorkbenchSurface())
+    private var current: ShortcutChord? {
+        hotKeys.bindings.first(where: { $0.command == command })?.chord
     }
 
-    private func commandRow(title: String, command: XToolsCommand) -> some View {
-        let currentChord = hotKeys.bindings.first(where: { $0.command == command })?.chord
-        return HStack(spacing: 12) {
-            Text(title).font(.callout)
-            Spacer()
-            ShortcutRecorder(chord: Binding(
-                get: { currentChord },
-                set: { newChord in
-                    var next = hotKeys.bindings.filter { $0.command != command }
-                    if let newChord {
-                        next.append(ToolCommandHotKeyBinding(command: command, chord: newChord))
-                    }
-                    do {
-                        try hotKeys.replace(next)
-                        feedback = nil
-                    } catch {
-                        feedback = error.localizedDescription
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsRow(title: title, caption: caption, symbol: symbol) {
+                HStack(spacing: 6) {
+                    ShortcutRecorder(chord: Binding(get: { current }, set: { update($0) }))
+                        .frame(width: 170)
+                    if current != nil {
+                        Button("清除") { update(nil) }.controlSize(.small)
                     }
                 }
-            ))
-            .frame(width: 170, height: 27)
+            }
+            if let error {
+                Text(error).font(.caption).foregroundStyle(.orange)
+                    .padding(.horizontal, 16).padding(.bottom, 6)
+            }
+        }
+    }
+
+    private func update(_ chord: ShortcutChord?) {
+        var next = hotKeys.bindings.filter { $0.command != command }
+        if let chord { next.append(ToolCommandHotKeyBinding(command: command, chord: chord)) }
+        do {
+            try hotKeys.replace(next)
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+/// Hotkeys for restoring saved workspace templates. Shown on the window-gather page that owns templates.
+struct WorkspaceHotKeysCard: View {
+    @ObservedObject var hotKeys: ToolCommandHotKeys
+    @ObservedObject var windowGather: WindowGatherController
+
+    var body: some View {
+        if !windowGather.workspaceTemplates.isEmpty {
+            SettingsCard(title: "工作区快捷键", caption: "为常用工作区模板绑定全局快捷键，按下后打开恢复预览。") {
+                ForEach(Array(windowGather.workspaceTemplates.enumerated()), id: \.element.id) { index, template in
+                    if index > 0 { SettingsDivider() }
+                    ToolCommandHotKeyRow(hotKeys: hotKeys, title: template.name, symbol: "rectangle.3.group",
+                                         command: .restoreWorkspace(template.id))
+                }
+            }
         }
     }
 }

@@ -7,12 +7,13 @@ private extension ToolPage {
         case .overview: ""
         case .windowGather: "把应用汇聚到不同桌面，按布局平铺或在顶部浮动栏切换。"
         case .menuBar: "为每块显示器选择图标范围与双箭头联动。"
-        case .gestures: "编辑触控板手势、XTools 内置工具动作与全局热键分发。"
-        case .shortcuts: "默认查看运行中的程序，也可打开当前应用快捷键速查浮窗。"
+        case .gestures: "为触控板手势绑定快捷键，按应用分别生效。"
+        case .shortcuts: "查询任意组合键的归属与冲突，或打开当前应用速查。"
         case .finder: "把文件操作放进 Finder 的上下文菜单。"
         case .selection: "选择划词方向、工具栏外观和文本操作。"
-        case .screenshots: "区域截图、滚动长截图、区域录制视频与临时架。"
-        case .ocr: "框选屏幕区域离线识别中英文文字，可设置独立全局快捷键。"
+        case .screenshots: "框选、标注与交付截图。"
+        case .recording: "区域录制视频，结束后拖拽剪辑。"
+        case .ocr: "框选屏幕区域，离线识别文字。"
         case .fans: "查看芯片温度、风扇转速与散热记录。"
         }
     }
@@ -27,9 +28,10 @@ struct ControlCenter: View {
     @State private var showingVersionHistory = false
 
     private let groups: [(String, [ToolPage])] = [
-        ("输入与交互", [.windowGather, .menuBar, .shortcuts, .gestures, .selection]),
-        ("图像与文件", [.screenshots, .ocr, .finder]),
-        ("设备", [.fans])
+        ("捕获与识别", [.screenshots, .recording, .ocr]),
+        ("输入", [.gestures, .shortcuts, .selection]),
+        ("窗口与桌面", [.windowGather, .menuBar]),
+        ("文件与设备", [.finder, .fans])
     ]
     private var accent: Color { WorkbenchColors.accent(for: scheme) }
 
@@ -125,20 +127,33 @@ struct ControlCenter: View {
         let shape = RoundedRectangle(cornerRadius: 22)
         return Group {
             if model.page == .shortcuts {
-                ShortcutInspectorView(initialChord: model.querySeed,
-                    openLocalSettings: { target in
-                        switch target {
-                        case .gestures, .toolCommands: model.page = .gestures
-                        case .screenshots: model.page = .screenshots
+                VStack(alignment: .leading, spacing: 12) {
+                    SettingsCard {
+                        HStack(spacing: 0) {
+                            ToolCommandHotKeyRow(hotKeys: model.toolCommandHotKeys, title: "当前应用速查",
+                                                 caption: "全局快捷键呼出前台应用的快捷键浮窗",
+                                                 symbol: "command.square", command: .showFrontAppShortcuts)
+                            Button { model.onShowFrontAppShortcuts?() } label: { Label("打开", systemImage: "arrow.up.forward.app") }
+                                .controlSize(.small).padding(.trailing, 16)
                         }
-                    },
-                    openFrontAppShortcuts: { model.onShowFrontAppShortcuts?() })
-                    .id(model.querySeed).padding(17).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    }
+                    ShortcutInspectorView(initialChord: model.querySeed,
+                        openLocalSettings: { target in
+                            switch target {
+                            case .gestures: model.page = .gestures
+                            case .screenshots: model.page = .screenshots
+                            case .toolCommands: model.page = .ocr
+                            }
+                        })
+                        .id(model.querySeed)
+                }
+                .padding(17).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) { pageContents }
+                        .frame(maxWidth: 760, alignment: .leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(17)
+                        .padding(.horizontal, 20).padding(.vertical, 18)
                 }.id(model.page)
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -148,14 +163,22 @@ struct ControlCenter: View {
     }
 
     private func nav(_ page: ToolPage) -> some View {
-        Button {
+        let child = page == .recording
+        return Button {
             if page == .shortcuts { model.query(nil) } else { model.page = page }
         } label: {
-            HStack(spacing: 11) {
-                Image(systemName: page.icon).font(.system(size: 14, weight: .medium)).frame(width: 20)
-                Text(page.title).font(.system(size: 13, weight: model.page == page ? .semibold : .medium))
+            HStack(spacing: 10) {
+                if child {
+                    RoundedRectangle(cornerRadius: 1).fill(.primary.opacity(0.14)).frame(width: 1.5, height: 18)
+                        .padding(.leading, 9).padding(.trailing, 2)
+                }
+                Image(systemName: page.icon)
+                    .font(.system(size: child ? 12.5 : 14, weight: .medium))
+                    .frame(width: child ? 16 : 20)
+                Text(page.title)
+                    .font(.system(size: child ? 12.5 : 13, weight: model.page == page ? .semibold : .medium))
                 Spacer()
-            }.padding(.horizontal, 11).frame(height: 30)
+            }.padding(.horizontal, 11).frame(height: child ? 27 : 30)
                 .background {
                     if model.page == page {
                         if #available(macOS 26.0, *), !reduceTransparency {
@@ -183,6 +206,7 @@ struct ControlCenter: View {
             ConfigurationMigrationView(model: model)
         case .windowGather:
             WindowGatherView(controller: model.windowGather, trusted: model.trusted, authorize: model.requestAccessibility)
+            WorkspaceHotKeysCard(hotKeys: model.toolCommandHotKeys, windowGather: model.windowGather)
         case .menuBar:
             MenuBarSettingsView(preferences: model.menuBarPreferences, trusted: model.trusted,
                                 authorize: model.requestAccessibility, preview: { model.previewMenuBar?($0) })
@@ -193,7 +217,6 @@ struct ControlCenter: View {
                 Button(action: model.showTest) { Label("测试手势", systemImage: "hand.tap") }
             }
             GestureBindingsView(adoption: $model.pendingGestureAdoption).padding(16).modifier(WorkbenchSurface())
-            ToolCommandSettingsView(hotKeys: model.toolCommandHotKeys, windowGather: model.windowGather)
             if let last = model.lastGestureAction {
                 LabeledContent("最近后台动作", value: last).font(.callout)
             }
@@ -208,7 +231,12 @@ struct ControlCenter: View {
             FinderTransferHistoryView()
         case .selection: SelectionSettingsView(lastResult: model.lastSelectionResult).padding(16).modifier(WorkbenchSurface()); permission
         case .screenshots:
-            ScreenshotSettingsView(tool: model.screenshots, inspect: model.query, openShelf: { model.onOpenShelf?() })
+            ScreenshotSettingsView(tool: model.screenshots, inspect: model.query, openShelf: { model.onOpenShelf?() },
+                                   extraShortcuts: AnyView(
+                                    ToolCommandHotKeyRow(hotKeys: model.toolCommandHotKeys, title: "重复上次选区",
+                                                         symbol: "arrow.counterclockwise", command: .repeatCapture)))
+        case .recording:
+            RecordingSettingsView(tool: model.screenshots, inspect: model.query)
         case .ocr:
             OCRSettingsView(tool: model.screenshots, hotKeys: model.toolCommandHotKeys, inspect: model.query)
         case .fans: FanControlView()

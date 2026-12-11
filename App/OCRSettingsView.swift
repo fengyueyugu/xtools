@@ -4,141 +4,64 @@ struct OCRSettingsView: View {
     @ObservedObject var tool: ScreenshotTool
     @ObservedObject var hotKeys: ToolCommandHotKeys
     var inspect: ((ShortcutChord?) -> Void)? = nil
-    @State private var hotKeyError: String?
 
-    private var ocrBinding: ToolCommandHotKeyBinding? {
-        hotKeys.bindings.first { $0.command == .recognizeRegion }
+    private var boundChord: ShortcutChord? {
+        hotKeys.bindings.first { $0.command == .recognizeRegion }?.chord
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            // Card 1: Quick Launch
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 12) {
-                    Image(systemName: "text.viewfinder")
-                        .font(.system(size: 26, weight: .medium))
-                        .foregroundStyle(Color.accentColor)
-                        .frame(width: 42, height: 42)
-                        .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("框选屏幕区域并识别文字")
-                            .font(.headline)
-                        Text("使用本机 Apple Vision 离线引擎识别中英文，框选后立即弹出可编辑文本框。")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
+        VStack(alignment: .leading, spacing: 14) {
+            SettingsHero(symbol: "text.viewfinder", tint: FeatureTint.ocr, title: "屏幕 OCR",
+                         caption: "框选屏幕上的任意区域，立即弹出可编辑的识别文字。全部在本机完成，不上传。",
+                         shortcut: boundChord?.displayName) {
+                Button(action: tool.captureTextArea) {
+                    Label("框选识别", systemImage: "text.viewfinder").padding(.horizontal, 4)
                 }
-
-                HStack(spacing: 10) {
-                    Button(action: tool.captureTextArea) {
-                        Label("开始框选取字 (OCR)", systemImage: "text.viewfinder")
+                .buttonStyle(.borderedProminent).tint(FeatureTint.ocr).controlSize(.large)
+                .disabled(tool.busy)
+                if let recent = tool.recent {
+                    Button { tool.recognizeResult(recent) } label: {
+                        Label("识别上次截图", systemImage: "doc.text.viewfinder")
                     }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(tool.busy)
-
-                    if tool.busy {
-                        Button("取消", action: tool.cancel)
-                    }
-                    if tool.recent != nil {
-                        Button {
-                            if let recent = tool.recent {
-                                tool.recognizeResult(recent)
-                            }
-                        } label: {
-                            Label("识别上次截图", systemImage: "doc.text.viewfinder")
-                        }
-                        .disabled(tool.busy)
-                    }
+                    .controlSize(.large).disabled(tool.busy)
                 }
+                if tool.busy { Button("取消", action: tool.cancel).controlSize(.large) }
+            }
 
-                if !tool.status.isEmpty {
-                    Text(tool.status)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-
-                if tool.needsPermission {
-                    HStack(spacing: 10) {
+            if tool.needsPermission {
+                VStack(alignment: .leading, spacing: 8) {
+                    SettingsNotice(text: "OCR 需要「屏幕录制」权限读取选区画面。", tone: .orange, symbol: "lock.shield")
+                    HStack(spacing: 8) {
                         Button("申请屏幕录制权限", action: tool.requestScreenPermission)
-                        Button("系统设置", action: tool.openScreenSettings)
-                    }
+                        Button("打开系统设置", action: tool.openScreenSettings)
+                    }.controlSize(.small)
                 }
             }
-            .padding(16)
-            .modifier(WorkbenchSurface())
 
-            // Card 2: Dedicated Global Hotkey
-            VStack(alignment: .leading, spacing: 12) {
-                Text("全局 OCR 快捷键")
-                    .font(.headline)
-                Text("设置后，在任意应用内按下快捷键即可直接框选取字，无需切回 XTools。")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+            SettingsCard(title: "快捷键", caption: "在任意应用中按下即进入框选，识别结果复制后自动回到原应用。") {
+                ToolCommandHotKeyRow(hotKeys: hotKeys, title: "框选识别", symbol: "text.viewfinder",
+                                     command: .recognizeRegion)
+            }
 
-                HStack(spacing: 10) {
-                    Text("框选取字 (OCR)")
-                        .font(.body.weight(.medium))
-                    Spacer()
-                    ShortcutRecorder(
-                        chord: Binding(
-                            get: { ocrBinding?.chord },
-                            set: { newChord in
-                                var next = hotKeys.bindings.filter { $0.command != .recognizeRegion }
-                                if let newChord {
-                                    next.append(ToolCommandHotKeyBinding(command: .recognizeRegion, chord: newChord))
-                                }
-                                do {
-                                    try hotKeys.replace(next)
-                                    hotKeyError = nil
-                                } catch {
-                                    hotKeyError = error.localizedDescription
-                                }
-                            }
-                        )
-                    )
-                    .frame(width: 170)
-
-                    if ocrBinding != nil {
-                        Button("清除") {
-                            let next = hotKeys.bindings.filter { $0.command != .recognizeRegion }
-                            do {
-                                try hotKeys.replace(next)
-                                hotKeyError = nil
-                            } catch {
-                                hotKeyError = error.localizedDescription
-                            }
-                        }
-                        .controlSize(.small)
-                    }
+            SettingsCard(title: "识别能力") {
+                SettingsRow(title: "语言", symbol: "character.book.closed") {
+                    Text("简体中文 · 英文，可混排").font(.callout).foregroundStyle(.secondary)
                 }
-
-                if let err = hotKeyError ?? hotKeys.lastError {
-                    HStack {
-                        Text(err).font(.callout).foregroundStyle(.orange)
-                        if let chord = ocrBinding?.chord, let inspect {
-                            Button("查询冲突") { inspect(chord) }
-                        }
-                    }
+                SettingsDivider()
+                SettingsRow(title: "引擎", symbol: "cpu") {
+                    Text("Apple Vision 离线识别").font(.callout).foregroundStyle(.secondary)
+                }
+                SettingsDivider()
+                SettingsRow(title: "选区", symbol: "rectangle.dashed") {
+                    Text("支持跨显示器框选").font(.callout).foregroundStyle(.secondary)
                 }
             }
-            .padding(16)
-            .modifier(WorkbenchSurface())
 
-            // Card 3: Workflow Tips
-            VStack(alignment: .leading, spacing: 8) {
-                Text("使用说明")
-                    .font(.headline)
-                Label("支持跨显示器选区与简体中文、英文混合识别，全部在本机完成，不上传云端。", systemImage: "lock.shield")
-                    .font(.callout).foregroundStyle(.secondary)
-                Label("框选释放鼠标后立即弹出文本框；识别完成后可直接修改文字，按 ↩ 一键复制并返回原应用。", systemImage: "keyboard")
-                    .font(.callout).foregroundStyle(.secondary)
-                Label("也可在截图结果卡中点击「识别文字」对任意已有截图执行 OCR。", systemImage: "sparkles.rectangle.stack")
-                    .font(.callout).foregroundStyle(.secondary)
+            SettingsCard(title: "使用流程") {
+                SettingsStep(index: 1, title: "框选文字区域", detail: "松开鼠标后结果窗口立即出现，先显示识别进度。")
+                SettingsStep(index: 2, title: "校对与修改", detail: "识别完成后文字可直接编辑，字数实时更新。")
+                SettingsStep(index: 3, title: "复制并返回", detail: "按 ↩ 复制到剪贴板并回到原来的应用，Esc 关闭。")
             }
-            .padding(16)
-            .modifier(WorkbenchSurface())
         }
     }
 }

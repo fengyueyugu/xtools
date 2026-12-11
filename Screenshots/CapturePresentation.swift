@@ -432,7 +432,7 @@ import SwiftUI
         content.addSubview(detail)
         let actions: [(String, Selector, CGFloat)] = [
             ("复制", #selector(copyClick), 56), (offersFinder ? "Finder" : "保存", #selector(saveClick), 60),
-            ("取字", #selector(recognizeTextClick), 56), ("背景…", #selector(backgroundClick), 66),
+            ("背景…", #selector(backgroundClick), 66),
             ("钉图", #selector(pinClick), 56), ("临时架", #selector(stageToShelfClick), 64)
         ]
         var left: CGFloat = 12

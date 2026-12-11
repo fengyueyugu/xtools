@@ -155,7 +155,6 @@ enum CaptureOutput {
         pinnedChanged: { [weak self] in self?.pinnedCount = $0 },
         reportError: { [weak self] in self?.status = $0 },
         edit: { [weak self] result, screen in self?.editPin(result, on: screen) },
-        recognizeText: { [weak self] result in self?.recognizeResult(result) },
         stageToShelf: { [weak self] result in self?.onStageCaptureToShelf?(result) }
     )
 
@@ -676,174 +675,165 @@ struct ScreenshotSettingsView: View {
     @ObservedObject var tool: ScreenshotTool
     var inspect: ((ShortcutChord?) -> Void)? = nil
     var openShelf: (() -> Void)? = nil
+    /// Extra hotkey rows owned by the host (for example "重复上次截图"), rendered inside the shortcut card.
+    var extraShortcuts: AnyView? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            // Card 1: Quick Actions
-            sectionCard(title: "快速操作", subtitle: "截图标注、区域录制视频（全程红框提示 + 拖拽剪辑）与临时架") {
-                HStack(spacing: 10) {
-                    Button(action: tool.capture) {
-                        Label("开始截图", systemImage: "camera")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(tool.busy)
-
-                    Button(action: tool.startShortRecording) {
-                        Label(tool.isRecordingOrReviewing ? "查看/停止录制视频" : "录制视频", systemImage: "record.circle")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.red)
-                    .disabled(tool.busy && !tool.isRecordingOrReviewing)
-
-                    Button(action: tool.captureTextArea) {
-                        Label("屏幕 OCR", systemImage: "text.viewfinder")
-                    }
-                    .disabled(tool.busy)
-
-                    if let openShelf {
-                        Button(action: openShelf) {
-                            Label("打开临时架", systemImage: "tray.full")
-                        }
-                    }
-
-                    if tool.busy {
-                        Button("取消", action: tool.cancel)
-                    }
+        VStack(alignment: .leading, spacing: 14) {
+            SettingsHero(symbol: "camera.viewfinder", tint: FeatureTint.capture, title: "屏幕截图",
+                         caption: "框选后直接标注，复制、保存、钉在屏幕上或放入临时架。",
+                         shortcut: tool.hotKey?.displayName) {
+                Button(action: tool.capture) {
+                    Label("开始截图", systemImage: "camera.viewfinder").padding(.horizontal, 4)
                 }
-
-                if tool.lastRegion != nil || tool.recent != nil || tool.pinnedCount > 0 {
-                    HStack(spacing: 10) {
-                        if tool.lastRegion != nil { Button("重复上次选区", action: tool.repeatArea).disabled(tool.busy) }
-                        if tool.recent != nil { Button("上次截图", action: tool.showRecentResult).disabled(tool.busy) }
-                        if tool.recent?.availableFile != nil { Button("在 Finder 中显示", action: tool.showSavedCapture).disabled(tool.busy) }
-                        if tool.pinnedCount > 0 { Button("关闭全部钉图", action: tool.closePins) }
-                    }
-                    .controlSize(.small)
+                .buttonStyle(.borderedProminent).tint(FeatureTint.capture).controlSize(.large)
+                .disabled(tool.busy)
+                Button(action: tool.captureScrollingArea) {
+                    Label("滚动长截图", systemImage: "rectangle.expand.vertical")
                 }
-
-                if !tool.status.isEmpty {
-                    Text(tool.status).font(.callout).foregroundStyle(.secondary)
-                }
-                if tool.needsPermission {
-                    HStack(spacing: 10) {
-                        Button("申请屏幕录制权限", action: tool.requestScreenPermission)
-                        Button("系统设置", action: tool.openScreenSettings)
-                    }
-                }
+                .controlSize(.large).disabled(tool.busy)
+                if tool.busy { Button("取消", action: tool.cancel).controlSize(.large) }
+            } footer: {
+                quickLinks
             }
 
-            // Card 2: Global Hotkeys
-            sectionCard(title: "全局快捷键", subtitle: "在任意应用内一键触发截图或开始/停止区域录制视频") {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 10) {
-                        Label("全局截图快捷键", systemImage: "camera")
-                            .font(.body.weight(.medium))
-                        Spacer()
+            if tool.needsPermission {
+                VStack(alignment: .leading, spacing: 8) {
+                    SettingsNotice(text: "截图需要「屏幕录制」权限。", tone: .orange, symbol: "lock.shield")
+                    HStack(spacing: 8) {
+                        Button("申请屏幕录制权限", action: tool.requestScreenPermission)
+                        Button("打开系统设置", action: tool.openScreenSettings)
+                    }.controlSize(.small)
+                }
+            } else if !tool.status.isEmpty {
+                SettingsNotice(text: tool.status)
+            }
+
+            SettingsCard(title: "快捷键", caption: "在任意应用中直接触发，无需切回 XTools。") {
+                SettingsRow(title: "开始截图", symbol: "camera.viewfinder") {
+                    HStack(spacing: 6) {
                         ShortcutRecorder(chord: Binding(get: { tool.hotKey }, set: { tool.setHotKey($0) }))
                             .frame(width: 170)
-                        if let chord = tool.hotKey, !tool.hotKeyIsActive { Button("重试") { tool.setHotKey(chord) }.controlSize(.small) }
-                        if tool.hotKey != nil { Button("清除") { tool.setHotKey(nil) }.controlSize(.small) }
-                    }
-                    if !tool.hotKeyError.isEmpty {
-                        HStack {
-                            Text(tool.hotKeyError).font(.callout).foregroundStyle(.orange)
-                            if let rejected = tool.rejectedShortcut, let inspect {
-                                Button("查询 " + rejected.displayName) { inspect(rejected) }.controlSize(.small)
-                            }
+                        if let chord = tool.hotKey, !tool.hotKeyIsActive {
+                            Button("重试") { tool.setHotKey(chord) }.controlSize(.small)
                         }
-                    }
-
-                    Divider()
-
-                    HStack(spacing: 10) {
-                        Label("全局录制视频快捷键", systemImage: "record.circle")
-                            .font(.body.weight(.medium))
-                        Spacer()
-                        ShortcutRecorder(chord: Binding(get: { tool.recordingHotKey }, set: { tool.setRecordingHotKey($0) }))
-                            .frame(width: 170)
-                        if let chord = tool.recordingHotKey, !tool.recordingHotKeyIsActive { Button("重试") { tool.setRecordingHotKey(chord) }.controlSize(.small) }
-                        if tool.recordingHotKey != nil { Button("清除") { tool.setRecordingHotKey(nil) }.controlSize(.small) }
-                    }
-                    if !tool.recordingHotKeyError.isEmpty {
-                        HStack {
-                            Text(tool.recordingHotKeyError).font(.callout).foregroundStyle(.orange)
-                            if let rejected = tool.rejectedRecordingShortcut, let inspect {
-                                Button("查询 " + rejected.displayName) { inspect(rejected) }.controlSize(.small)
-                            }
+                        if tool.hotKey != nil {
+                            Button("清除") { tool.setHotKey(nil) }.controlSize(.small)
                         }
                     }
                 }
-            }
-
-            // Card 3: Capture & Output Preferences
-            sectionCard(title: "截图与输出偏好", subtitle: "自定义截取模式、默认目录、格式及结果卡") {
-                VStack(alignment: .leading, spacing: 14) {
-                    Picker("截取范围", selection: $tool.mode) {
-                        ForEach(CaptureMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }.pickerStyle(.segmented)
-
-                    Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 12) {
-                        GridRow {
-                            Text("输出").foregroundStyle(.secondary)
-                            if tool.mode.usesSelection {
-                                Text(tool.mode == .scroll ? "框选后手动滚动并拼接，再复制或保存。" : "框选后标注，再复制、保存或放入临时架。")
-                                    .font(.callout)
-                            } else {
-                                Picker("输出", selection: $tool.clipboard) {
-                                    Text("保存文件").tag(false); Text("复制到剪贴板").tag(true)
-                                }.labelsHidden().pickerStyle(.segmented)
-                            }
-                        }
-                        GridRow {
-                            Text("保存位置").foregroundStyle(.secondary)
-                            HStack {
-                                Image(systemName: "folder"); Text(tool.directory.path).lineLimit(1).truncationMode(.middle)
-                                Spacer()
-                                Button("打开目录") { tool.openDirectory() }.controlSize(.small)
-                                Button("选择…", action: tool.chooseFolder).controlSize(.small)
-                            }
-                        }
-                        if tool.mode.usesSelection || !tool.clipboard {
-                            GridRow {
-                                Text("文件格式").foregroundStyle(.secondary)
-                                Picker("文件格式", selection: $tool.format) {
-                                    ForEach(["png", "jpg", "tiff"], id: \.self) { Text($0.uppercased()).tag($0) }
-                                }.labelsHidden().fixedSize()
-                            }
-                        }
-                        GridRow {
-                            Text("延时").foregroundStyle(.secondary)
-                            Picker("延时", selection: $tool.delay) {
-                                ForEach([0, 3, 5, 10], id: \.self) { Text($0 == 0 ? "立即" : "\($0) 秒").tag($0) }
-                            }.labelsHidden().fixedSize()
+                if !tool.hotKeyError.isEmpty {
+                    HStack(spacing: 8) {
+                        Text(tool.hotKeyError).font(.caption).foregroundStyle(.orange)
+                        if let rejected = tool.rejectedShortcut, let inspect {
+                            Button("查看占用 " + rejected.displayName) { inspect(rejected) }
+                                .buttonStyle(.link).font(.caption)
                         }
                     }
+                    .padding(.horizontal, 16).padding(.bottom, 6)
+                }
+                if let extraShortcuts {
+                    SettingsDivider()
+                    extraShortcuts
+                }
+            }
 
-                    Divider()
+            SettingsCard(title: "截取方式") {
+                SettingsRow(title: "默认范围") {
+                    Picker("默认范围", selection: $tool.mode) {
+                        ForEach(CaptureMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    .labelsHidden().pickerStyle(.segmented).fixedSize()
+                }
+                SettingsDivider()
+                if tool.mode.usesSelection {
+                    SettingsRow(title: "完成后",
+                                caption: tool.mode == .scroll ? "手动滚动并自动拼接，再复制或保存。" : "进入标注，再选择复制、保存或钉图。") {
+                        EmptyView()
+                    }
+                } else {
+                    SettingsRow(title: "完成后") {
+                        Picker("完成后", selection: $tool.clipboard) {
+                            Text("保存文件").tag(false)
+                            Text("复制到剪贴板").tag(true)
+                        }
+                        .labelsHidden().pickerStyle(.segmented).fixedSize()
+                    }
+                }
+                SettingsDivider()
+                SettingsRow(title: "保存位置", caption: tool.directory.path) {
+                    HStack(spacing: 6) {
+                        Button("打开") { tool.openDirectory() }
+                        Button("更改…", action: tool.chooseFolder)
+                    }.controlSize(.small)
+                }
+                if tool.mode.usesSelection || !tool.clipboard {
+                    SettingsDivider()
+                    SettingsRow(title: "文件格式") {
+                        Picker("文件格式", selection: $tool.format) {
+                            ForEach(["png", "jpg", "tiff"], id: \.self) { Text($0.uppercased()).tag($0) }
+                        }
+                        .labelsHidden().pickerStyle(.segmented).fixedSize()
+                    }
+                }
+                SettingsDivider()
+                SettingsRow(title: "延时") {
+                    Picker("延时", selection: $tool.delay) {
+                        ForEach([0, 3, 5, 10], id: \.self) { Text($0 == 0 ? "立即" : "\($0) 秒").tag($0) }
+                    }
+                    .labelsHidden().fixedSize()
+                }
+            }
 
-                    HStack(spacing: 20) {
-                        Toggle("播放截图声音", isOn: $tool.sound)
-                        Toggle("截图后显示结果卡", isOn: $tool.showsResultCard)
-                        if tool.mode == .window { Toggle("保留窗口阴影", isOn: $tool.shadow) }
-                        if tool.mode == .display { Toggle("包含鼠标指针", isOn: $tool.cursor) }
+            SettingsCard(title: "反馈") {
+                SettingsRow(title: "截图后显示结果卡", caption: "可拖动缩略图到其他应用，或继续钉图、放入临时架。") {
+                    Toggle("", isOn: $tool.showsResultCard).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                }
+                SettingsDivider()
+                SettingsRow(title: "播放快门声") {
+                    Toggle("", isOn: $tool.sound).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                }
+                if tool.mode == .window {
+                    SettingsDivider()
+                    SettingsRow(title: "保留窗口阴影") {
+                        Toggle("", isOn: $tool.shadow).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    }
+                }
+                if tool.mode == .display {
+                    SettingsDivider()
+                    SettingsRow(title: "包含鼠标指针") {
+                        Toggle("", isOn: $tool.cursor).labelsHidden().toggleStyle(.switch).controlSize(.small)
                     }
                 }
             }
         }
     }
 
-    @ViewBuilder
-    private func sectionCard<Content: View>(title: String, subtitle: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.headline)
-                Text(subtitle).font(.caption).foregroundStyle(.secondary)
+    @ViewBuilder private var quickLinks: some View {
+        let hasHistory = tool.lastRegion != nil || tool.recent != nil || tool.pinnedCount > 0
+        if hasHistory || openShelf != nil {
+            HStack(spacing: 14) {
+                if tool.lastRegion != nil {
+                    Button(action: tool.repeatArea) { Label("重复上次选区", systemImage: "arrow.counterclockwise") }
+                        .disabled(tool.busy)
+                }
+                if tool.recent != nil {
+                    Button(action: tool.showRecentResult) { Label("上次截图", systemImage: "photo") }
+                        .disabled(tool.busy)
+                }
+                if tool.recent?.availableFile != nil {
+                    Button(action: tool.showSavedCapture) { Label("在 Finder 中显示", systemImage: "folder") }
+                        .disabled(tool.busy)
+                }
+                if tool.pinnedCount > 0 {
+                    Button(action: tool.closePins) { Label("关闭 \(tool.pinnedCount) 张钉图", systemImage: "pin.slash") }
+                }
+                if let openShelf {
+                    Button(action: openShelf) { Label("临时架", systemImage: "tray.full") }
+                }
             }
-            content()
+            .buttonStyle(.borderless)
+            .font(.callout)
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
     }
 }

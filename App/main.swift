@@ -125,7 +125,7 @@ import SwiftUI
         commands.addItem(withTitle: "菜单栏设置…", action: #selector(showMenuBarSettings), keyEquivalent: "").target = self
         commands.addItem(withTitle: "当前应用快捷键…", action: #selector(showFrontAppShortcuts), keyEquivalent: "").target = self
         commands.addItem(withTitle: "临时架…", action: #selector(showShelf), keyEquivalent: "").target = self
-        commands.addItem(withTitle: "屏幕 OCR 取字…", action: #selector(captureTextArea), keyEquivalent: "").target = self
+        commands.addItem(withTitle: "屏幕 OCR…", action: #selector(captureTextArea), keyEquivalent: "").target = self
         commands.addItem(withTitle: "录制视频…", action: #selector(startShortRecording), keyEquivalent: "").target = self
         commands.addItem(withTitle: "测试手势…", action: #selector(showTest), keyEquivalent: "").target = self
         commands.addItem(.separator())
@@ -153,50 +153,75 @@ import SwiftUI
     func menuNeedsUpdate(_ menu: NSMenu) {
         model.refresh()
         menu.removeAllItems()
-        func add(_ title: String, _ selector: Selector, _ key: String = "") -> NSMenuItem {
-            let item = menu.addItem(withTitle: title, action: selector, keyEquivalent: key)
+        @discardableResult
+        func add(_ title: String, _ selector: Selector, symbol: String? = nil, key: String = "",
+                 into target: NSMenu? = nil) -> NSMenuItem {
+            let item = (target ?? menu).addItem(withTitle: title, action: selector, keyEquivalent: key)
             item.target = self
+            if let symbol { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
             return item
         }
-        _ = add("打开 XTools 工具面板", #selector(showPanelFromMenu))
-        _ = add("窗口汇聚…", #selector(showWindowGather))
+        func section(_ title: String) {
+            menu.addItem(.separator())
+            menu.addItem(NSMenuItem.sectionHeader(title: title))
+        }
+        let shots = model.screenshots
+
+        add("打开 XTools 工作台", #selector(showPanelFromMenu), symbol: "square.grid.2x2")
+
+        section("屏幕截图")
+        add(shots.busy ? "取消截图" : "开始截图", #selector(capture), symbol: "camera.viewfinder")
+        if !shots.busy {
+            add("滚动长截图", #selector(captureScrollingArea), symbol: "rectangle.expand.vertical")
+            if shots.lastRegion != nil { add("重复上次选区", #selector(repeatCapture), symbol: "arrow.counterclockwise") }
+            if shots.recent != nil { add("上次截图", #selector(showRecentCapture), symbol: "photo") }
+        }
+        if shots.pinnedCount > 0 { add("关闭全部钉图", #selector(closeCapturePins), symbol: "pin.slash") }
+        let shelfCount = shelfPanel.store.items.count
+        add(shelfCount > 0 ? "临时架（\(shelfCount)）" : "临时架", #selector(showShelf), symbol: "tray.full")
+
+        section("录制视频")
+        if shots.isRecordingOrReviewing {
+            add("查看 / 停止录制", #selector(startShortRecording), symbol: "stop.circle")
+        } else if !shots.busy {
+            add("录制视频", #selector(startShortRecording), symbol: "record.circle")
+        }
+
+        section("屏幕 OCR")
+        if !shots.busy { add("框选识别文字", #selector(captureTextArea), symbol: "text.viewfinder") }
+
+        section("窗口与桌面")
+        add("窗口汇聚…", #selector(showWindowGather), symbol: "macwindow.on.rectangle")
         if !model.windowGather.workspaceTemplates.isEmpty {
             let wsMenu = NSMenu(title: "恢复工作区")
             for template in model.windowGather.workspaceTemplates {
-                let item = wsMenu.addItem(withTitle: template.name, action: #selector(previewWorkspaceFromMenu(_:)), keyEquivalent: "")
-                item.target = self
-                item.representedObject = template.id
+                add(template.name, #selector(previewWorkspaceFromMenu(_:)), into: wsMenu).representedObject = template.id
             }
             let wsRoot = NSMenuItem(title: "恢复工作区", action: nil, keyEquivalent: "")
+            wsRoot.image = NSImage(systemSymbolName: "rectangle.3.group", accessibilityDescription: nil)
             wsRoot.submenu = wsMenu
             menu.addItem(wsRoot)
         }
-        _ = add("展开菜单栏图标", #selector(toggleMenuBar))
-        _ = add("菜单栏设置…", #selector(showMenuBarSettings))
+        add("展开菜单栏图标", #selector(toggleMenuBar), symbol: "menubar.rectangle")
+
+        section("输入")
+        add(model.wantsGestures && !model.trusted ? "触控板手势（等待授权）" : "触控板手势", #selector(toggleGestures),
+            symbol: "hand.tap").state = model.wantsGestures ? .on : .off
+        add(model.wantsSelection && !model.trusted ? "划词复制（等待授权）" : "划词复制", #selector(toggleSelection),
+            symbol: "text.cursor").state = model.wantsSelection ? .on : .off
+        add("快捷键查询…", #selector(showShortcuts), symbol: "keyboard")
+        add("当前应用速查", #selector(showFrontAppShortcuts), symbol: "command.square")
+
+        section("文件与设备")
+        add("Finder 扩展…", #selector(showFinder), symbol: "folder")
+        add("风扇控制…", #selector(showFans), symbol: "fanblades")
+
         menu.addItem(.separator())
-        add(model.wantsGestures && !model.trusted ? "触控板手势（等待授权）" : "触控板手势", #selector(toggleGestures)).state = model.wantsGestures ? .on : .off
-        _ = add("测试手势…", #selector(showTest))
-        add(model.wantsSelection && !model.trusted ? "划词复制（等待授权）" : "划词复制", #selector(toggleSelection)).state = model.wantsSelection ? .on : .off
-        _ = add("快捷键查询…", #selector(showShortcuts))
-        _ = add("当前应用快捷键…", #selector(showFrontAppShortcuts))
-        _ = add("Finder 扩展…", #selector(showFinder))
-        _ = add("临时架（\(shelfPanel.store.items.count)）…", #selector(showShelf))
-        _ = add(model.screenshots.busy ? "取消截图" : "开始截图", #selector(capture))
-        if !model.screenshots.busy {
-            _ = add("屏幕 OCR 取字…", #selector(captureTextArea))
-            _ = add(model.screenshots.isRecordingOrReviewing ? "查看/停止录制视频…" : "录制视频…", #selector(startShortRecording))
-            _ = add("滚动长截图…", #selector(captureScrollingArea))
-            if model.screenshots.lastRegion != nil { _ = add("重复上次选区", #selector(repeatCapture)) }
-            if model.screenshots.recent != nil { _ = add("上次截图", #selector(showRecentCapture)) }
-        }
-        if model.screenshots.pinnedCount > 0 { _ = add("关闭全部钉图", #selector(closeCapturePins)) }
-        _ = add("风扇控制…", #selector(showFans))
-        _ = add("权限与签名…", #selector(showPermissions))
+        add("权限与签名…", #selector(showPermissions), symbol: "lock.shield")
         if !model.trusted && (model.wantsGestures || model.wantsSelection) {
-            _ = add("打开辅助功能设置…", #selector(openPermissions))
+            add("打开辅助功能设置…", #selector(openPermissions))
         }
-        menu.addItem(.separator())
-        _ = add("退出 XTools", #selector(quit), "q")
+        add("退出 XTools", #selector(quit), key: "q")
     }
 
     private func screenAtPoint(_ point: CGPoint) -> NSScreen? {
