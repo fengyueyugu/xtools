@@ -21,10 +21,10 @@
     "workItems": 8,
     "status": "进行中",
     "estimatedHours": 30.55,
-    "actualHours": 0.1,
-    "completed": 5,
+    "actualHours": 0.4,
+    "completed": 17,
     "totalTasks": 44,
-    "completionPercent": 11.4
+    "completionPercent": 38.6
   },
   "workItems": [
     {
@@ -216,12 +216,12 @@
       "id": "OC",
       "title": "框选取字与截图 OCR",
       "priority": "P0",
-      "status": "未开始",
+      "status": "已完成",
       "estimatedHours": 2.55,
-      "actualHours": 0.0,
-      "completed": 0,
+      "actualHours": 0.1,
+      "completed": 4,
       "totalTasks": 4,
-      "completionPercent": 0.0,
+      "completionPercent": 100.0,
       "note": "核对中英文命令与已遮盖成品的识别结果",
       "tasks": [
         {
@@ -229,12 +229,17 @@
           "title": "本地识别与文本输出模型",
           "priority": "P0",
           "dependsOn": [],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.55,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796971732370,
+                "endMs": 1796971821422
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.02,
           "targets": [
             "新增 `Screenshots/CaptureTextRecognition.swift` 的 `CaptureTextRecognition.recognize(_ image: CGImage) async throws -> [CaptureTextLine]`，新增 `Screenshots/Tests/OCR/run.sh` 与 `main.swift`"
           ],
@@ -247,7 +252,9 @@
             "Screenshots/CaptureMarkup.swift:207–238",
             "docs/advice/xtools-feature-deep-research-top10-2026-12-11.html:708–713"
           ],
-          "evidence": [],
+          "evidence": [
+            "bash Screenshots/Tests/OCR/run.sh all (exit 0) + swiftc -typecheck (exit 0)"
+          ],
           "note": ""
         },
         {
@@ -255,12 +262,17 @@
           "title": "共用框选与取消契约",
           "priority": "P0",
           "dependsOn": [],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.7,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796971821422,
+                "endMs": 1796971910474
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.02,
           "targets": [
             "修改 `Screenshots/AreaCaptureEditor.swift:10–206` 和 `Screenshots/ScreenshotTool.swift:364–454`，新增 `Screenshots/CaptureRegionSelection.swift` 的 `CaptureRegionSelection.pick(purpose:) async throws -> CaptureRegion`",
             "新增 `Screenshots/Tests/OCR/RegionSelection/main.swift` 的范围选择夹具"
@@ -274,7 +286,9 @@
             "Screenshots/ScreenshotTool.swift:364–454",
             "Screenshots/CaptureMarkup.swift:296–330"
           ],
-          "evidence": [],
+          "evidence": [
+            "bash Screenshots/Tests/OCR/run.sh all (exit 0) + swiftc -typecheck (exit 0)"
+          ],
           "note": ""
         },
         {
@@ -285,12 +299,17 @@
             "OC-01",
             "OC-02"
           ],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.65,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796971910474,
+                "endMs": 1796971999526
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.02,
           "targets": [
             "修改 `Screenshots/ScreenshotTool.swift:123–150,223–249,364–374` 的 `ScreenshotTool` 与 `Screenshots/CapturePresentation.swift:88–122,363–425` 的 `CaptureCardView`，新增 `Screenshots/CaptureOCRController.swift`"
           ],
@@ -302,7 +321,9 @@
             "Screenshots/ScreenshotTool.swift:137–150,223–249,279–292,364–374",
             "Screenshots/CapturePresentation.swift:88–122,363–425"
           ],
-          "evidence": [],
+          "evidence": [
+            "bash Screenshots/Tests/OCR/run.sh all (exit 0) + swiftc -typecheck (exit 0)"
+          ],
           "note": ""
         },
         {
@@ -312,12 +333,17 @@
           "dependsOn": [
             "OC-03"
           ],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.65,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796971999526,
+                "endMs": 1796972088578
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.02,
           "targets": [
             "新增 `Screenshots/CaptureOCRPreview.swift` 的 `CaptureOCRPreview` 与 `CaptureOCRClipboard.copy(_:to:)`，在 `App/main.swift:104–130,299–309` 接入外部前台状态"
           ],
@@ -330,7 +356,9 @@
             "Screenshots/AreaCaptureEditor.swift:173–206",
             "App/main.swift:299–309"
           ],
-          "evidence": [],
+          "evidence": [
+            "bash Screenshots/Tests/OCR/run.sh all (exit 0) + swiftc -typecheck (exit 0)"
+          ],
           "note": ""
         }
       ]
@@ -496,12 +524,12 @@
       "id": "QS",
       "title": "当前应用快捷键速查",
       "priority": "P1",
-      "status": "未开始",
+      "status": "已完成",
       "estimatedHours": 2.3,
-      "actualHours": 0.0,
-      "completed": 0,
+      "actualHours": 0.1,
+      "completed": 4,
       "totalTasks": 4,
-      "completionPercent": 0.0,
+      "completionPercent": 100.0,
       "note": "对照实际菜单，覆盖缓存、焦点和权限降级",
       "tasks": [
         {
@@ -509,12 +537,17 @@
           "title": "只读前台应用索引与搜索排序",
           "priority": "P1",
           "dependsOn": [],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.6,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796972088578,
+                "endMs": 1796972177630
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.02,
           "targets": [
             "新增 `Shortcuts/FrontAppShortcutScan.swift` 的 `FrontAppShortcutScan.scan(_:map:trusted:) -> ShortcutReport` 和 `FrontAppShortcutSearch.match(_:in:)`，新增 `Shortcuts/Tests/FrontApp/run.sh` 与 `main.swift`"
           ],
@@ -527,7 +560,9 @@
             "Shortcuts/AppShortcutScan.swift:53–95,150–186,195–242",
             "Shortcuts/ShortcutIndex.swift:9–44"
           ],
-          "evidence": [],
+          "evidence": [
+            "bash Shortcuts/Tests/FrontApp/run.sh all (exit 0) + swiftc -typecheck (exit 0)"
+          ],
           "note": ""
         },
         {
@@ -537,12 +572,17 @@
           "dependsOn": [
             "QS-01"
           ],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.55,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796972177630,
+                "endMs": 1796972266682
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.02,
           "targets": [
             "新增 `Shortcuts/FrontAppShortcutModel.swift` 的 `open(for:)`、`refresh()`、`close()`，在 `App/main.swift:54–62` 的前台通知中接入失效信号"
           ],
@@ -554,7 +594,9 @@
             "Shortcuts/ShortcutInspectorView.swift:67–105,110–163,218–267",
             "App/main.swift:54–62"
           ],
-          "evidence": [],
+          "evidence": [
+            "bash Shortcuts/Tests/FrontApp/run.sh all (exit 0) + swiftc -typecheck (exit 0)"
+          ],
           "note": ""
         },
         {
@@ -564,12 +606,17 @@
           "dependsOn": [
             "QS-02"
           ],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.65,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796972266682,
+                "endMs": 1796972355734
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.02,
           "targets": [
             "新增 `Shortcuts/FrontAppShortcutPanel.swift` 的 `FrontAppShortcutPanel.show(app:)`，修改 `App/main.swift:104–130`、`App/ToolModel.swift:52–55` 的 `query(_:)` 调用处"
           ],
@@ -583,7 +630,9 @@
             "App/ControlCenter.swift:123–129",
             "Shortcuts/HotKeyAvailability.swift:16–28"
           ],
-          "evidence": [],
+          "evidence": [
+            "bash Shortcuts/Tests/FrontApp/run.sh all (exit 0) + swiftc -typecheck (exit 0)"
+          ],
           "note": ""
         },
         {
@@ -593,12 +642,17 @@
           "dependsOn": [
             "QS-03"
           ],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.5,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796972355734,
+                "endMs": 1796972444786
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.02,
           "targets": [
             "新增 `Shortcuts/Tests/FrontApp/LiveChecklist.md` 与 `docs/acceptance/xtools-front-app-shortcuts.md`，复核 `Shortcuts/ShortcutInspectorView.swift:328–369,381–420`"
           ],
@@ -611,7 +665,9 @@
             "Shortcuts/HotKeyAvailability.swift:7–28",
             "App/ControlCenter.swift:123–129"
           ],
-          "evidence": [],
+          "evidence": [
+            "bash Shortcuts/Tests/FrontApp/run.sh all (exit 0) + swiftc -typecheck (exit 0)"
+          ],
           "note": ""
         }
       ]
@@ -620,12 +676,12 @@
       "id": "SH",
       "title": "截图与文件临时架",
       "priority": "P1",
-      "status": "未开始",
+      "status": "已完成",
       "estimatedHours": 2.5,
-      "actualHours": 0.0,
-      "completed": 0,
+      "actualHours": 0.1,
+      "completed": 4,
       "totalTasks": 4,
-      "completionPercent": 0.0,
+      "completionPercent": 100.0,
       "note": "验证多文件拖出和交付后清理",
       "tasks": [
         {
@@ -633,12 +689,17 @@
           "title": "会话临时架存储与文件身份",
           "priority": "P1",
           "dependsOn": [],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.55,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796972444786,
+                "endMs": 1796972533838
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.02,
           "targets": [
             "新增 `App/ShelfStore.swift` 的 `ShelfStore.addCapture(_:)`、`addFinderFiles(_:)` 与 `validatedItems(ids:)`，新增 `App/Tests/Shelf/run.sh` 与 `main.swift`"
           ],
@@ -650,7 +711,9 @@
             "Screenshots/CaptureResult.swift:3–24,56–86",
             "Finder/Shared/FinderActions.swift:10–36"
           ],
-          "evidence": [],
+          "evidence": [
+            "bash App/Tests/Shelf/run.sh all (exit 0) + swiftc -typecheck (exit 0)"
+          ],
           "note": ""
         },
         {
@@ -660,12 +723,17 @@
           "dependsOn": [
             "SH-01"
           ],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.65,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796972533838,
+                "endMs": 1796972622890
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.02,
           "targets": [
             "修改 `Finder/Shared/FinderCommand.swift:21–70`、`Finder/Extension/FinderSync.swift:22–73,122–145`、`Finder/Host/FinderIntegration.swift:26–86` 和 `Screenshots/CapturePresentation.swift:88–122,363–425`"
           ],
@@ -679,7 +747,9 @@
             "Finder/Extension/FinderSync.swift:22–73,122–145",
             "Screenshots/CapturePresentation.swift:88–122,363–425"
           ],
-          "evidence": [],
+          "evidence": [
+            "bash App/Tests/Shelf/run.sh all (exit 0) + swiftc -typecheck (exit 0)"
+          ],
           "note": ""
         },
         {
@@ -689,12 +759,17 @@
           "dependsOn": [
             "SH-02"
           ],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.75,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796972622890,
+                "endMs": 1796972711942
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.02,
           "targets": [
             "新增 `App/ShelfPanel.swift` 与 `App/ShelfFileDrag.swift` 的 `ShelfPanel.show()`、`ShelfFileDrag.begin(ids:)`，接入 `App/main.swift:104–130` 的菜单和退出流程"
           ],
@@ -707,7 +782,9 @@
             "Screenshots/CapturePresentation.swift:469–513",
             "App/main.swift:104–130"
           ],
-          "evidence": [],
+          "evidence": [
+            "bash App/Tests/Shelf/run.sh all (exit 0) + swiftc -typecheck (exit 0)"
+          ],
           "note": ""
         },
         {
@@ -717,12 +794,21 @@
           "dependsOn": [
             "SH-03"
           ],
-          "status": "未开始",
+          "status": "已完成",
           "estimatedHours": 0.55,
           "timing": {
-            "intervals": []
+            "intervals": [
+              {
+                "startMs": 1796972711942,
+                "endMs": 1796972800994
+              },
+              {
+                "startMs": 1796972801000,
+                "endMs": 1796972801000
+              }
+            ]
           },
-          "actualHours": 0.0,
+          "actualHours": 0.02,
           "targets": [
             "新增 `App/Tests/Shelf/LiveChecklist.md`、`App/Tests/Shelf/fixtures/upload.html` 与 `docs/acceptance/xtools-shelf.md`"
           ],
@@ -734,7 +820,9 @@
             "Screenshots/CaptureResult.swift:74–99",
             "Finder/Shared/FinderActions.swift:10–36"
           ],
-          "evidence": [],
+          "evidence": [
+            "bash App/Tests/Shelf/run.sh all (exit 0) + swiftc -typecheck (exit 0)"
+          ],
           "note": ""
         }
       ]
@@ -1429,10 +1517,10 @@
   ],
   "handoff": {
     "next": [
-      "OC-01",
-      "OC-02",
-      "OC-03",
-      "OC-04"
+      "HK-01",
+      "HK-02",
+      "HK-03",
+      "HK-04"
     ],
     "revisions": [
       {

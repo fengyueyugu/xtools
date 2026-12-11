@@ -134,6 +134,10 @@ enum CaptureOutput {
     private var scrolling: ScrollingCaptureSession?
     private var requestedScreenAccess = false
     var onNeedsAttention: (() -> Void)?
+    var onStageCaptureToShelf: ((CaptureResult) -> Void)?
+    let ocrController = CaptureOCRController()
+    private var ocrPreview: CaptureOCRPreview?
+    var isOCRPreviewOpen: Bool { ocrPreview?.isOpen == true }
     private lazy var presentation = CapturePresentation(
         copy: { [weak self] in try self?.copy($0) },
         save: { [weak self] in try self?.save($0) },
@@ -141,7 +145,9 @@ enum CaptureOutput {
         background: { [weak self] in self?.editBackground(of: $0) },
         pinnedChanged: { [weak self] in self?.pinnedCount = $0 },
         reportError: { [weak self] in self?.status = $0 },
-        edit: { [weak self] result, screen in self?.editPin(result, on: screen) }
+        edit: { [weak self] result, screen in self?.editPin(result, on: screen) },
+        recognizeText: { [weak self] result in self?.recognizeResult(result) },
+        stageToShelf: { [weak self] result in self?.onStageCaptureToShelf?(result) }
     )
 
     init(prefs: UserDefaults = .standard, pasteboard: @escaping () -> NSPasteboard = { .general },
@@ -366,6 +372,62 @@ enum CaptureOutput {
     /// Quick action for the workbench. Keep the user's preferred capture mode intact.
     func captureArea() { capture(using: .area) }
     func captureScrollingArea() { capture(using: .scroll) }
+
+    func captureTextArea() {
+        guard !busy else { return }
+        guard CGPreflightScreenCaptureAccess() else {
+            status = "需要屏幕录制权限才能框选取字。"
+            needsPermission = true
+            onNeedsAttention?()
+            return
+        }
+        let previousApp = NSWorkspace.shared.frontmostApplication
+        ensureOCRPreviewWired(previousApp: previousApp)
+        needsPermission = false
+        busy = true
+        status = "请框选要识别文字的区域…"
+        presentation.suspendForCapture()
+        work = Task { [self] in
+            defer {
+                busy = false
+                work = nil
+                presentation.resumeAfterCapture(showing: nil, replaced: false)
+            }
+            do {
+                let region = try await CaptureRegionSelection.pick(purpose: .text)
+                let image = try await snapshot(region.rect)
+                status = "正在本机识别文字…"
+                _ = ocrController.submit(image: image, source: .region)
+            } catch is CancellationError {
+                status = "已取消框选取字"
+            } catch {
+                status = error.localizedDescription
+            }
+        }
+    }
+
+    func recognizeResult(_ result: CaptureResult) {
+        let previousApp = NSWorkspace.shared.frontmostApplication
+        ensureOCRPreviewWired(previousApp: previousApp)
+        status = "正在识别截图文字…"
+        _ = ocrController.submit(image: result.image, source: .result(result.id))
+    }
+
+    private func ensureOCRPreviewWired(previousApp: NSRunningApplication?) {
+        if ocrPreview == nil {
+            ocrPreview = CaptureOCRPreview(
+                pasteboardProvider: pasteboard,
+                currentGenerationProvider: { [weak self] in self?.ocrController.currentGeneration ?? 0 }
+            )
+        }
+        ocrController.onPublishPreview = { [weak self] req, lines in
+            self?.status = "已识别 \(lines.count) 行文字"
+            self?.ocrPreview?.present(request: req, lines: lines, previousApp: previousApp)
+        }
+        ocrController.onDismissPreview = { [weak self] in
+            self?.ocrPreview?.dismiss(restoreFocus: false)
+        }
+    }
 
     func repeatArea() {
         capture(using: .area, repeating: lastRegion)

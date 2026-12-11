@@ -20,7 +20,7 @@ struct FinderDocumentTemplate {
 
 enum FinderCommand: String, Codable, CaseIterable, Identifiable {
     case newText, newMarkdown, newRTF, newWord, newExcel, newSlides, newCSV, newJSON, newHTML, newXML, newYAML, newPython, newJavaScript, newSwift
-    case copyPaths, copyNames, copyURLs, cut, paste, copyTo, moveTo, terminal, appleTerminal, openInCode
+    case copyPaths, copyNames, copyURLs, cut, paste, copyTo, moveTo, terminal, appleTerminal, openInCode, stageForShelf
 
     var id: String { rawValue }
 
@@ -64,6 +64,7 @@ enum FinderCommand: String, Codable, CaseIterable, Identifiable {
         case .openInCode: return "用 VS Code 打开"
         case .copyTo: return "复制到…"
         case .moveTo: return "移动到…"
+        case .stageForShelf: return "放到临时架"
         default:
             guard let template else { return rawValue }
             return "\(template.name) (.\(template.ext))"

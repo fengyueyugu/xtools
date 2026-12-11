@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>XTools Shelf Multi-File Drop Fixture</title>
+<style>
+  body { font-family: -apple-system, sans-serif; padding: 24px; }
+  input[type=file] { padding: 16px; border: 2px dashed #64748b; border-radius: 8px; }
+  pre { background: #f8fafc; padding: 12px; border-radius: 8px; }
+</style>
+</head>
+<body>
+  <h2>XTools 临时架多文件拖放上传夹具</h2>
+  <input id="picker" type="file" multiple>
+  <pre id="out">尚未拖入文件</pre>
+  <script>
+    const out = document.getElementById('out');
+    document.getElementById('picker').addEventListener('change', async (e) => {
+      const rows = [];
+      for (const f of e.target.files) {
+        const buf = await f.arrayBuffer();
+        const digest = await crypto.subtle.digest('SHA-256', buf);
+        const hex = [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+        rows.push(`${f.name} | ${f.size} B | sha256=${hex}`);
+      }
+      out.textContent = rows.join('\n') || '空选择';
+    });
+  </script>
+</body>
+</html>

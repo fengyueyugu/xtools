@@ -68,6 +68,7 @@ final class XToolsFinderSync: FIFinderSync {
             add(.cut, #selector(cutItems(_:)))
             add(.copyTo, #selector(copyToFolder(_:)))
             add(.moveTo, #selector(moveToFolder(_:)))
+            add(.stageForShelf, #selector(stageForShelfItems(_:)))
         }
         add(.paste, background ? #selector(pasteInContainer(_:)) : #selector(pasteInItem(_:)))
         if startOfActions > 0 && submenu.numberOfItems > startOfActions { submenu.insertItem(.separator(), at: startOfActions) }
@@ -123,6 +124,11 @@ final class XToolsFinderSync: FIFinderSync {
     @objc private func copyItems(_ sender: Any?) { run(.copyPaths) }
     @objc private func copyContainer(_ sender: Any?) { run(.copyPaths, container: true) }
     @objc private func cutItems(_ sender: Any?) { run(.cut) }
+    @objc private func stageForShelfItems(_ sender: Any?) {
+        let selected = finder.selectedItemURLs() ?? []
+        guard !selected.isEmpty else { return }
+        run(.stageForShelf)
+    }
     @objc private func pasteInItem(_ sender: Any?) { run(.paste) }
     @objc private func pasteInContainer(_ sender: Any?) { run(.paste, container: true) }
     @objc private func terminalInItem(_ sender: Any?) { run(.terminal) }

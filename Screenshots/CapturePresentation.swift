@@ -17,6 +17,8 @@ import SwiftUI
     private let reveal: (CaptureResult) throws -> Void
     private let background: (CaptureResult) -> Void
     private let edit: (CaptureResult, NSScreen?) -> Void
+    private let recognizeText: ((CaptureResult) -> Void)?
+    private let stageToShelf: ((CaptureResult) -> Void)?
     private let pinnedChanged: (Int) -> Void
     private let reportError: (String) -> Void
     private var card: NSPanel?
@@ -37,12 +39,16 @@ import SwiftUI
     init(copy: @escaping (CaptureResult) throws -> Void, save: @escaping (CaptureResult) throws -> Void,
          reveal: @escaping (CaptureResult) throws -> Void, background: @escaping (CaptureResult) -> Void,
          pinnedChanged: @escaping (Int) -> Void, reportError: @escaping (String) -> Void,
-         edit: @escaping (CaptureResult, NSScreen?) -> Void = { _, _ in }) {
+         edit: @escaping (CaptureResult, NSScreen?) -> Void = { _, _ in },
+         recognizeText: ((CaptureResult) -> Void)? = nil,
+         stageToShelf: ((CaptureResult) -> Void)? = nil) {
         self.copy = copy
         self.save = save
         self.reveal = reveal
         self.background = background
         self.edit = edit
+        self.recognizeText = recognizeText
+        self.stageToShelf = stageToShelf
         self.pinnedChanged = pinnedChanged
         self.reportError = reportError
         super.init()
@@ -138,6 +144,12 @@ import SwiftUI
                 } catch { feedback(error) }
             }
             cardView.background = { [weak self] in self?.background(result) }
+            cardView.recognizeText = { [weak self] in self?.recognizeText?(result) }
+            cardView.stageToShelf = { [weak self, weak cardView] in
+                guard let self, let stage = self.stageToShelf else { return }
+                stage(result)
+                cardView?.show("已放到临时架")
+            }
             cardView.dismiss = { [weak self] in self?.dismissCard() }
             let window = CapturePassivePanel(contentRect: cardView.bounds, styleMask: [.borderless, .nonactivatingPanel],
                                              backing: .buffered, defer: false, screen: display)
@@ -367,6 +379,8 @@ import SwiftUI
     var save: (() -> Void)?
     var pin: (() -> Void)?
     var background: (() -> Void)?
+    var recognizeText: (() -> Void)?
+    var stageToShelf: (() -> Void)?
     var dismiss: (() -> Void)?
     private(set) var offersFinder: Bool
     private let detail = NSTextField(labelWithString: "")
@@ -376,7 +390,7 @@ import SwiftUI
     init(result: CaptureResult, thumb: CGImage) {
         dragView = CaptureDragView(result: result, thumb: thumb)
         offersFinder = result.availableFile != nil
-        super.init(frame: CGRect(x: 0, y: 0, width: 315, height: 125))
+        super.init(frame: CGRect(x: 0, y: 0, width: 416, height: 125))
         let material: NSView
         if NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
             let opaque = NSView(frame: bounds)
@@ -417,8 +431,9 @@ import SwiftUI
         detail.stringValue = "\(result.image.width) × \(result.image.height) · 拖动缩略图"
         content.addSubview(detail)
         let actions: [(String, Selector, CGFloat)] = [
-            ("复制", #selector(copyClick), 63), (offersFinder ? "Finder" : "保存", #selector(saveClick), 65),
-            ("背景…", #selector(backgroundClick), 69), ("钉图", #selector(pinClick), 63)
+            ("复制", #selector(copyClick), 56), (offersFinder ? "Finder" : "保存", #selector(saveClick), 60),
+            ("取字", #selector(recognizeTextClick), 56), ("背景…", #selector(backgroundClick), 66),
+            ("钉图", #selector(pinClick), 56), ("临时架", #selector(stageToShelfClick), 64)
         ]
         var left: CGFloat = 12
         for (label, selector, width) in actions {
@@ -431,12 +446,12 @@ import SwiftUI
             button.frame = CGRect(x: left, y: 11, width: width, height: 29)
             content.addSubview(button)
             if selector == #selector(saveClick) { fileButton = button }
-            left += width + 7
+            left += width + 6
         }
         let close = NSButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "关闭截图结果")!,
                              target: self, action: #selector(dismissClick))
         close.bezelStyle = .accessoryBarAction
-        close.frame = CGRect(x: 279, y: 85, width: 23, height: 24)
+        close.frame = CGRect(x: 380, y: 85, width: 23, height: 24)
         content.addSubview(close)
     }
 
@@ -463,6 +478,8 @@ import SwiftUI
     @objc private func saveClick() { save?() }
     @objc private func pinClick() { pin?() }
     @objc private func backgroundClick() { background?() }
+    @objc private func recognizeTextClick() { recognizeText?() }
+    @objc private func stageToShelfClick() { stageToShelf?() }
     @objc private func dismissClick() { dismiss?() }
 }
 

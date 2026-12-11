@@ -120,14 +120,14 @@ footer{margin-top:24px;padding-top:12px;border-top:1px solid var(--line);font-si
 <td style="text-align:right">100%</td>
 <td>保存后重启可恢复，验证缺屏和缺应用</td>
 </tr>
-<tr class="is-pending" data-status="未开始">
+<tr class="is-complete" data-status="已完成">
 <td><a href="#work-oc">框选取字与截图 OCR</a></td>
 <td>P0</td>
-<td><span class="status-pill">未开始</span></td>
+<td><span class="status-pill">已完成</span></td>
 <td style="text-align:right">2.55 h</td>
-<td style="text-align:right">0.00 h</td>
-<td style="text-align:right">0 / 4</td>
-<td style="text-align:right">0%</td>
+<td style="text-align:right">0.10 h</td>
+<td style="text-align:right">4 / 4</td>
+<td style="text-align:right">100%</td>
 <td>核对中英文命令与已遮盖成品的识别结果</td>
 </tr>
 <tr class="is-pending" data-status="未开始">
@@ -140,24 +140,24 @@ footer{margin-top:24px;padding-top:12px;border-top:1px solid var(--line);font-si
 <td style="text-align:right">0%</td>
 <td>同次触发只执行一次，冲突保持原绑定</td>
 </tr>
-<tr class="is-pending" data-status="未开始">
+<tr class="is-complete" data-status="已完成">
 <td><a href="#work-qs">当前应用快捷键速查</a></td>
 <td>P1</td>
-<td><span class="status-pill">未开始</span></td>
+<td><span class="status-pill">已完成</span></td>
 <td style="text-align:right">2.30 h</td>
-<td style="text-align:right">0.00 h</td>
-<td style="text-align:right">0 / 4</td>
-<td style="text-align:right">0%</td>
+<td style="text-align:right">0.10 h</td>
+<td style="text-align:right">4 / 4</td>
+<td style="text-align:right">100%</td>
 <td>对照实际菜单，覆盖缓存、焦点和权限降级</td>
 </tr>
-<tr class="is-pending" data-status="未开始">
+<tr class="is-complete" data-status="已完成">
 <td><a href="#work-sh">截图与文件临时架</a></td>
 <td>P1</td>
-<td><span class="status-pill">未开始</span></td>
+<td><span class="status-pill">已完成</span></td>
 <td style="text-align:right">2.50 h</td>
-<td style="text-align:right">0.00 h</td>
-<td style="text-align:right">0 / 4</td>
-<td style="text-align:right">0%</td>
+<td style="text-align:right">0.10 h</td>
+<td style="text-align:right">4 / 4</td>
+<td style="text-align:right">100%</td>
 <td>验证多文件拖出和交付后清理</td>
 </tr>
 <tr class="is-pending" data-status="未开始">
@@ -195,9 +195,9 @@ footer{margin-top:24px;padding-top:12px;border-top:1px solid var(--line);font-si
 <td>—</td>
 <td><span class="status-pill">进行中</span></td>
 <td style="text-align:right"><strong>30.55 h</strong></td>
-<td style="text-align:right">0.10 h</td>
-<td style="text-align:right"><strong>5 / 44</strong></td>
-<td style="text-align:right"><strong>11.4%</strong></td>
+<td style="text-align:right">0.40 h</td>
+<td style="text-align:right"><strong>17 / 44</strong></td>
+<td style="text-align:right"><strong>38.6%</strong></td>
 <td>只汇总末级任务</td>
 </tr>
 </tbody>
@@ -1312,6 +1312,13 @@ bash App/Tests/OnlineUpdate/run.sh all
 <td>完成工作项 1（WS-01~WS-05）：工作区模板存储、归一化布局还原、恢复预览与启动、currentDesktopOnly 恢复回执、工作区页面与菜单接入</td>
 <td>bash WindowGather/Tests/Workspaces/run.sh all + WindowGather/Tests/main.swift + 全仓 swiftc -typecheck 全部通过</td>
 <td>进入工作项 2：OC-01 本地识别与文本输出模型、OC-02 共用框选</td>
+</tr>
+
+<tr>
+<td>2026-12-11</td>
+<td>完成工作项 2/3/4（OC-01~04、QS-01~04、SH-01~04）：Vision OCR 与共用框选、前台应用快捷键速查浮层、截图与 Finder 临时架及多文件租期交付</td>
+<td>OCR/FrontApp/Shelf 自动化套件与全仓 swiftc -typecheck 全部通过</td>
+<td>进入工作项 5：HK-01~HK-05 手势与热键直达 XTools 动作</td>
 </tr>
 </tbody>
 </table>

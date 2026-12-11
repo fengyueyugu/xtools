@@ -62,6 +62,7 @@ enum CaptureDestination { case clipboard, file }
     private var completion: CheckedContinuation<Void, Error>?
     private let surfaces: () -> [(NSScreen, CGRect)]
     private let snapshot: (CGRect) async throws -> CGImage
+    private let onSelectRegion: ((CGRect) -> Void)?
     private let deliver: (CGImage, CaptureEditDocument, CaptureDestination) throws -> Void
     private let initialSelection: CGRect?
     private let initialDocument: CaptureEditDocument?
@@ -124,11 +125,13 @@ enum CaptureDestination { case clipboard, file }
          initialDocument: CaptureEditDocument? = nil,
          choosesScrollRegion: Bool = false,
          fileFormat: String = "png",
+         onSelectRegion: ((CGRect) -> Void)? = nil,
          snapshot: @escaping (CGRect) async throws -> CGImage = {
         try await CaptureRaster.capture($0, excludingApp: ProcessInfo.processInfo.processIdentifier)
     }, deliver: @escaping (CGImage, CaptureEditDocument, CaptureDestination) throws -> Void) {
         self.surfaces = surfaces
         self.snapshot = snapshot
+        self.onSelectRegion = onSelectRegion
         self.deliver = deliver
         self.initialSelection = initialSelection
         self.initialDocument = initialDocument
@@ -360,6 +363,12 @@ enum CaptureDestination { case clipboard, file }
             anchor = nil
             guard selection.width >= 3 && selection.height >= 3 else {
                 selection = .zero; refresh(); return
+            }
+            if let onSelectRegion {
+                let confirmed = selection
+                finish(.success(()))
+                onSelectRegion(confirmed)
+                return
             }
             fetch(near: p)
         } else if phase == .editing, draft != nil {

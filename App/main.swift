@@ -10,6 +10,13 @@ import SwiftUI
     private var launched = false
     private var activationObserver: NSObjectProtocol?
     private var activeStatusMenuScreen: NSScreen?
+    private var lastExternalApp: (running: ShortcutRunningApp, nsApp: NSRunningApplication)?
+    private lazy var shelfPanel = ShelfPanel()
+    private lazy var frontAppShortcutPanel = FrontAppShortcutPanel { [weak self] chord in
+        guard let self else { return }
+        self.model.query(chord)
+        self.showPanel()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installApplicationMenu()
@@ -51,13 +58,46 @@ import SwiftUI
             self.model.page = .screenshots
             self.showPanel()
         }
+        model.screenshots.onStageCaptureToShelf = { [weak self] result in
+            guard let self else { return }
+            do {
+                _ = try self.shelfPanel.store.addCapture(result)
+                self.shelfPanel.show(on: self.currentInteractionScreen())
+            } catch {
+                self.model.feedback = error.localizedDescription
+            }
+        }
+        FinderIntegration.shared.onStageFiles = { [weak self] urls in
+            guard let self else { return }
+            do {
+                _ = try self.shelfPanel.store.addFinderFiles(urls)
+                self.shelfPanel.show(on: self.currentInteractionScreen())
+            } catch {
+                self.model.feedback = error.localizedDescription
+            }
+        }
         FinderIntegration.shared.start()
         activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
-        ) { [weak self] _ in
+        ) { [weak self] notification in
+            let activated = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             Task { @MainActor in
-                guard let model = self?.model, model.wantsGestures || model.wantsSelection else { return }
-                model.refreshAccess()
+                guard let self else { return }
+                if let app = activated,
+                   app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+                   let bundleID = app.bundleIdentifier,
+                   let url = app.bundleURL {
+                    let item = ShortcutRunningApp(
+                        id: bundleID,
+                        pid: app.processIdentifier,
+                        url: url,
+                        name: app.localizedName ?? bundleID,
+                        policy: app.activationPolicy
+                    )
+                    self.lastExternalApp = (item, app)
+                }
+                guard self.model.wantsGestures || self.model.wantsSelection else { return }
+                self.model.refreshAccess()
             }
         }
         model.refresh()
@@ -129,9 +169,12 @@ import SwiftUI
         _ = add("测试手势…", #selector(showTest))
         add(model.wantsSelection && !model.trusted ? "划词复制（等待授权）" : "划词复制", #selector(toggleSelection)).state = model.wantsSelection ? .on : .off
         _ = add("快捷键查询…", #selector(showShortcuts))
+        _ = add("当前应用快捷键…", #selector(showFrontAppShortcuts))
         _ = add("Finder 扩展…", #selector(showFinder))
+        _ = add("临时架（\(shelfPanel.store.items.count)）…", #selector(showShelf))
         _ = add(model.screenshots.busy ? "取消截图" : "开始截图", #selector(capture))
         if !model.screenshots.busy {
+            _ = add("框选取字…", #selector(captureTextArea))
             _ = add("滚动长截图…", #selector(captureScrollingArea))
             if model.screenshots.lastRegion != nil { _ = add("重复上次选区", #selector(repeatCapture)) }
             if model.screenshots.recent != nil { _ = add("上次截图", #selector(showRecentCapture)) }
@@ -260,11 +303,13 @@ import SwiftUI
     func applicationWillTerminate(_ notification: Notification) {
         if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
         menuBarExpansion.stop()
+        shelfPanel.shutdown()
         model.stop()
     }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
         menuBarExpansion.close()
+        shelfPanel.repositionIfNeeded()
         model.menuBarPreferences.refreshDisplays()
         model.windowGather.refreshDiscovery()
         if model.windowGather.isActive {
@@ -312,16 +357,40 @@ import SwiftUI
     @objc private func openPermissions() { model.openAccessibilitySettings() }
     @objc private func showPermissions() { showPanel(); model.showingPermissions = true }
     @objc private func showShortcuts() { model.query(nil); showPanel() }
+    @objc private func showFrontAppShortcuts() {
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        if let front = NSWorkspace.shared.frontmostApplication,
+           front.processIdentifier != ownPID,
+           let bundleID = front.bundleIdentifier,
+           let url = front.bundleURL {
+            let item = ShortcutRunningApp(
+                id: bundleID,
+                pid: front.processIdentifier,
+                url: url,
+                name: front.localizedName ?? bundleID,
+                policy: front.activationPolicy
+            )
+            frontAppShortcutPanel.show(app: item, previousApp: front)
+            return
+        }
+        if let saved = lastExternalApp, !saved.nsApp.isTerminated {
+            frontAppShortcutPanel.show(app: saved.running, previousApp: saved.nsApp)
+            return
+        }
+        model.feedback = "当前没有可速查的外部前台应用，请先切换到目标应用后再试。"
+    }
     @objc private func showFans() { model.page = .fans; showPanel() }
     @objc private func capture() {
         if model.screenshots.busy { model.screenshots.cancel() }
         else { model.screenshots.capture() }
     }
     @objc private func repeatCapture() { model.screenshots.repeatArea() }
+    @objc private func captureTextArea() { model.screenshots.captureTextArea() }
     @objc private func captureScrollingArea() { model.screenshots.captureScrollingArea() }
     @objc private func showRecentCapture() { model.screenshots.showRecentResult() }
     @objc private func closeCapturePins() { model.screenshots.closePins() }
     @objc private func showFinder() { model.page = .finder; showPanel() }
+    @objc private func showShelf() { shelfPanel.show(on: currentInteractionScreen()) }
     @objc private func quit() { NSApp.terminate(nil) }
 }
 
