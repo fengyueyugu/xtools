@@ -2,6 +2,7 @@ import AppKit
 import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
+import QuickLook
 
 private final class ShelfFloatingPanel: NSPanel {
     override func sendEvent(_ event: NSEvent) {
@@ -10,7 +11,7 @@ private final class ShelfFloatingPanel: NSPanel {
            !closeButton.isHidden {
             let pointInButton = closeButton.convert(event.locationInWindow, from: nil)
             if closeButton.bounds.contains(pointInButton) {
-                orderOut(nil)
+                performClose(nil)
                 return
             }
         }
@@ -50,6 +51,7 @@ final class ShelfPanel: NSObject, NSWindowDelegate {
             p.contentView = NSHostingView(rootView: ShelfPanelView(store: store, drag: drag))
             panel = p
         }
+        _ = store.validatedItems()
         repositionIfNeeded(preferredScreen: screen)
         if NSApp.activationPolicy() != .prohibited {
             panel?.orderFrontRegardless()
@@ -71,10 +73,14 @@ final class ShelfPanel: NSObject, NSWindowDelegate {
 
     func close() {
         panel?.orderOut(nil)
+        panel?.delegate = nil
+        panel?.contentView = nil
+        panel = nil
+        ShelfThumbnailCache.clear()
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        sender.orderOut(nil)
+        close()
         return false
     }
 
@@ -88,51 +94,94 @@ final class ShelfPanel: NSObject, NSWindowDelegate {
     }
 }
 
-private enum ShelfThumbnailCache {
+@MainActor enum ShelfThumbnailCache {
+    static let budget = 4 * 1024 * 1024
+    private static let cache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.totalCostLimit = budget
+        cache.countLimit = 40
+        return cache
+    }()
+    private static let workers: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "xtools.shelf.thumbnails"
+        queue.maxConcurrentOperationCount = 2
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
     private static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "heic", "tiff", "tif", "bmp"]
+    private static var generation = 0
 
-    static func thumbnail(for item: ShelfItem, maxPixelSize: CGFloat = 96) -> NSImage {
+    static func clear() {
+        generation &+= 1
+        cache.removeAllObjects()
+    }
+
+    static func evict(_ item: ShelfItem) { cache.removeObject(forKey: key(item)) }
+
+    static func isImageItem(_ item: ShelfItem) -> Bool {
+        imageExtensions.contains(item.fileURL.pathExtension.lowercased())
+    }
+
+    private static func key(_ item: ShelfItem) -> NSString {
+        "\(item.id)-\(item.revision?.uuidString ?? "file")-\(item.fileModification)-120" as NSString
+    }
+
+    static func cached(_ item: ShelfItem) -> NSImage? {
+        item.isInvalid || item.superseded ? nil : cache.object(forKey: key(item))
+    }
+
+    static func thumbnail(for item: ShelfItem) async -> NSImage? {
+        guard !item.isInvalid, !item.superseded, isImageItem(item) else { return nil }
+        if let cached = cached(item) { return cached }
+        let version = generation
         let url = item.fileURL
-        let isImage: Bool
-        switch item.source {
-        case .capture:
-            isImage = !item.isNote
-        case .finder:
-            isImage = imageExtensions.contains(url.pathExtension.lowercased())
-        }
-        if isImage,
-           let source = CGImageSourceCreateWithURL(url as CFURL, nil) {
-            let options: [CFString: Any] = [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceShouldCacheImmediately: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: Int(maxPixelSize),
-            ]
-            if let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
-                return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+        let image: CGImage? = await withCheckedContinuation { continuation in
+            workers.addOperation {
+                autoreleasepool {
+                    let options: [CFString: Any] = [
+                        kCGImageSourceCreateThumbnailFromImageAlways: true,
+                        kCGImageSourceShouldCacheImmediately: true,
+                        kCGImageSourceCreateThumbnailWithTransform: true,
+                        kCGImageSourceThumbnailMaxPixelSize: 120
+                    ]
+                    let source = CGImageSourceCreateWithURL(url as CFURL, nil)
+                    let thumb = source.flatMap { CGImageSourceCreateThumbnailAtIndex($0, 0, options as CFDictionary) }
+                    continuation.resume(returning: thumb)
+                }
             }
         }
-        let icon = NSWorkspace.shared.icon(forFile: url.path)
-        icon.size = NSSize(width: 44, height: 44)
-        return icon
+        guard !Task.isCancelled, generation == version, let image else { return nil }
+        let thumbnail = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+        cache.setObject(thumbnail, forKey: key(item), cost: image.bytesPerRow * image.height)
+        return thumbnail
     }
 
     static func dragImage(for item: ShelfItem) -> NSImage {
-        let img = thumbnail(for: item, maxPixelSize: 120)
-        let target: CGFloat = 56
-        let aspect = img.size.height > 0 ? img.size.width / img.size.height : 1
-        let size = aspect >= 1
-            ? NSSize(width: target, height: max(28, target / aspect))
-            : NSSize(width: max(28, target * aspect), height: target)
-        let copy = img.copy() as? NSImage ?? img
-        copy.size = size
+        let source = cached(item) ?? NSImage(systemSymbolName: "doc.fill", accessibilityDescription: "文件")!
+        let copy = source.copy() as? NSImage ?? NSImage(size: NSSize(width: 56, height: 56))
+        let scale = 56 / max(1, source.size.width, source.size.height)
+        copy.size = NSSize(width: max(24, source.size.width * scale), height: max(24, source.size.height * scale))
         return copy
     }
+}
 
-    static func isImageItem(_ item: ShelfItem) -> Bool {
-        switch item.source {
-        case .capture: return !item.isNote
-        case .finder: return imageExtensions.contains(item.fileURL.pathExtension.lowercased())
+private struct ShelfThumbnail: View {
+    let item: ShelfItem
+    @State private var thumbnail: NSImage?
+    var body: some View {
+        Group {
+            if let thumbnail, !item.isInvalid, !item.superseded {
+                Image(nsImage: thumbnail).resizable().scaledToFit()
+            } else {
+                Image(systemName: item.superseded ? "lock.shield" : item.isNote ? "doc.text" : "doc")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .task(id: item) {
+            thumbnail = nil
+            let next = await ShelfThumbnailCache.thumbnail(for: item)
+            if !Task.isCancelled { thumbnail = next }
         }
     }
 }
@@ -173,17 +222,10 @@ private final class ShelfRowDragNSView: NSView, NSDraggingSource {
             // Always provide file URL for Finder, browsers, chat apps, mail attachments.
             pbItem.setString(url.absoluteString, forType: .fileURL)
 
-            // For single-item image drags, also include PNG/TIFF so rich-text editors
-            // (Notes, Pages, Notion, Word, Feishu, WeChat) accept drops reliably.
-            if payload.lease.urls.count == 1,
-               let shelfItem,
-               ShelfThumbnailCache.isImageItem(shelfItem),
-               let data = try? Data(contentsOf: url) {
-                if url.pathExtension.lowercased() == "png" {
-                    pbItem.setData(data, forType: .png)
-                }
-                if let image = NSImage(data: data), let tiff = image.tiffRepresentation {
-                    pbItem.setData(tiff, forType: .tiff)
+            if payload.lease.urls.count == 1, let shelfItem, ShelfThumbnailCache.isImageItem(shelfItem) {
+                CaptureTransfer.offer(url, on: pbItem) {
+                    if case .finder(let identity) = shelfItem.source { return identity.isStillValid() }
+                    return true
                 }
             }
 
@@ -258,6 +300,8 @@ private struct ShelfPanelView: View {
     let drag: ShelfFileDrag
     @State private var selectedIDs: Set<UUID> = []
     @State private var notice: String?
+    @State private var preview: URL?
+    @FocusState private var focused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -266,6 +310,11 @@ private struct ShelfPanelView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
+                if selectedIDs.count == 1, let id = selectedIDs.first {
+                    Button { previewSelected(id) } label: { Image(systemName: "eye") }
+                        .help("快速查看（空格）")
+                        .controlSize(.small)
+                }
                 if !selectedIDs.isEmpty {
                     Button("移除所选(\(selectedIDs.count))") {
                         store.remove(ids: selectedIDs)
@@ -304,7 +353,7 @@ private struct ShelfPanelView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.horizontal, 12)
             } else {
-                Text("按住条目直接拖向目标文档；⌘ 点击可多选一起拖出")
+                Text("拖到目标应用 · ⌘ 点击多选 · 空格预览")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
 
@@ -321,23 +370,39 @@ private struct ShelfPanelView: View {
         .padding(12)
         .frame(minWidth: 340, minHeight: 340)
         .onReceive(store.$selection) { selectedIDs = $0 }
+        .focusable()
+        .focused($focused)
+        .focusEffectDisabled()
+        .onKeyPress(.space) {
+            guard let id = selectedIDs.first, selectedIDs.count == 1 else { return .ignored }
+            previewSelected(id)
+            return .handled
+        }
+        .quickLookPreview($preview)
+        .onChange(of: store.items) { before, current in
+            selectedIDs.formIntersection(Set(current.map(\.id)))
+            if let preview, !current.contains(where: { !$0.isInvalid && $0.fileURL == preview }) { self.preview = nil }
+            for old in before where !current.contains(old) { ShelfThumbnailCache.evict(old) }
+        }
+    }
+
+    private func previewSelected(_ id: UUID) {
+        guard let item = store.validatedItems(ids: [id]).first else {
+            notice = "此项已失效或有新版，请更新后再预览。"
+            return
+        }
+        preview = item.fileURL
     }
 
     private func shelfRow(for item: ShelfItem) -> some View {
         let selected = selectedIDs.contains(item.id)
-        let thumb = ShelfThumbnailCache.thumbnail(for: item)
         return HStack(spacing: 10) {
             ZStack {
                 RoundedRectangle(cornerRadius: 6)
                     .fill(Color.primary.opacity(0.06))
-                if item.superseded {
-                    Image(systemName: "lock.shield").foregroundStyle(.secondary)
-                } else {
-                    Image(nsImage: thumb)
-                        .resizable()
-                        .scaledToFit()
-                        .padding(ShelfThumbnailCache.isImageItem(item) ? 1 : 4)
-                }
+                ShelfThumbnail(item: item)
+                    .id(item.fileURL)
+                    .padding(2)
             }
             .frame(width: 44, height: 44)
             .clipShape(RoundedRectangle(cornerRadius: 6))
@@ -386,6 +451,7 @@ private struct ShelfPanelView: View {
                     } else {
                         selectedIDs = [item.id]
                     }
+                    focused = true
                     notice = nil
                 },
                 onBeginDrag: {
@@ -414,6 +480,7 @@ private struct ShelfPanelView: View {
             )
         )
         .contextMenu {
+            Button("快速查看") { previewSelected(item.id) }.disabled(item.isInvalid)
             Button("在 Finder 中显示") {
                 NSWorkspace.shared.activateFileViewerSelecting([item.fileURL])
             }.disabled(item.isInvalid || item.superseded)

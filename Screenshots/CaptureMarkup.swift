@@ -441,6 +441,17 @@ enum AreaCaptureError: LocalizedError {
     }
 }
 
+/// Serial execution bounds simultaneous full-resolution backing stores.
+/// Actor isolation preserves task cancellation across the handoff.
+actor CaptureWorker {
+    static let shared = CaptureWorker()
+
+    func run<Value>(_ action: @Sendable () throws -> Value) throws -> Value {
+        try Task.checkCancellation()
+        return try autoreleasepool(invoking: action)
+    }
+}
+
 enum CaptureRaster {
     static let maxPixels = 64_000_000
 
@@ -565,6 +576,6 @@ enum CaptureRaster {
             let filter = SCContentFilter(display: display, excludingApplications: excluded, exceptingWindows: [])
             tiles.append(try await captureTile(rect, on: screen, filter: filter))
         }
-        return try compose(tiles: tiles, in: selection)
+        return try await CaptureWorker.shared.run { [tiles] in try compose(tiles: tiles, in: selection) }
     }
 }

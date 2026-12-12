@@ -111,10 +111,19 @@ import Foundation
 
     static func main() async throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
+        for mode in CaptureMode.allCases {
+            let options = CaptureOptions(mode: mode, format: "png", delay: 0, sound: false, shadow: false, cursor: false)
+            check(options.waitNanoseconds == (mode.usesSelection ? 0 : 220_000_000), "仅系统截图保留隐藏缓冲")
+            var timer = options
+            timer.delay = 3
+            check(timer.waitNanoseconds - options.waitNanoseconds == 3_000_000_000, "保留用户倒计时")
+        }
         try shelf()
         try await pairAndFeed()
         try await cancellation()
         try await update()
+        try await presentationAndPair()
+        try scrollingUndo()
         if !failures.isEmpty { exit(1) }
         print("XTools experience regression checks passed")
     }

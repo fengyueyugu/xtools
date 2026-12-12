@@ -103,7 +103,9 @@ struct CaptureBackgroundLayout {
 
 struct CaptureBackgroundView: View {
     @ObservedObject var source: CaptureBackgroundSource
-    let deliver: (CGImage, CaptureDestination) throws -> Void
+    let deliver: (CGImage, CaptureDestination) async throws -> Void
+    @State private var rendering: Task<Void, Never>?
+    @State private var exporting: Task<Void, Never>?
     @State private var documentStyle = true
     @State private var style = CaptureBackgroundStyle()
     @State private var preview: (source: CGImage, output: CGImage)?
@@ -136,7 +138,7 @@ struct CaptureBackgroundView: View {
                     RoundedRectangle(cornerRadius: 10).fill(.quaternary)
                     if let preview = currentPreview {
                         Image(decorative: preview, scale: 1).resizable().scaledToFit().padding(12)
-                    } else { Text("无法生成此尺寸的预览").foregroundStyle(.secondary) }
+                    } else if rendering != nil { ProgressView().controlSize(.small) } else { Text("无法生成此尺寸的预览").foregroundStyle(.secondary) }
                 }.frame(width: geometry.size.width, height: geometry.size.height)
             }.frame(minHeight: 110).accessibilityLabel("截图背景预览")
             if documentStyle {
@@ -164,8 +166,10 @@ struct CaptureBackgroundView: View {
             }
         }
         .padding(18)
+        .disabled(exporting != nil)
         .onAppear { refreshPreview() }
-        .onChange(of: ObjectIdentifier(image)) { _, _ in refreshPreview() }
+        .onDisappear { rendering?.cancel(); exporting?.cancel() }
+        .onChange(of: ObjectIdentifier(image)) { _, _ in exporting?.cancel(); exporting = nil; refreshPreview() }
         .onChange(of: style) { _, _ in refreshPreview() }
         .onChange(of: style.shadow) { _, enabled in
             if enabled { style.padding = max(24, style.padding) }
@@ -213,22 +217,38 @@ struct CaptureBackgroundView: View {
     }
 
     private func refreshPreview() {
-        let image = source.image
-        let output = documentStyle ? try? layout?.compose(image, style: style, maxSide: 900)
-            : try? CaptureRaster.preview(image, maxSide: 900)
-        preview = output.map { (image, $0) }
+        rendering?.cancel()
         status = ""
+        rendering = Task { [image, style, layout, documentStyle] in
+            let output = try? await CaptureWorker.shared.run {
+                if documentStyle {
+                    guard let layout else { throw AreaCaptureError.largeImage }
+                    return try layout.compose(image, style: style, maxSide: 900)
+                }
+                return try CaptureRaster.preview(image, maxSide: 900)
+            }
+            guard !Task.isCancelled else { return }
+            preview = output.map { (image, $0) }
+            rendering = nil
+        }
     }
 
     private func output(_ destination: CaptureDestination) {
-        do {
-            let result: CGImage
-            if documentStyle {
-                guard let layout else { throw AreaCaptureError.largeImage }
-                result = try layout.compose(image, style: style)
-            } else { result = image }
-            try deliver(result, destination)
-            status = destination == .file ? "已存入截图目录" : "已复制到剪贴板"
-        } catch { status = error.localizedDescription }
+        guard exporting == nil else { return }
+        status = "正在生成…"
+        exporting = Task { [image, style, layout, documentStyle] in
+            defer { if !Task.isCancelled { exporting = nil } }
+            do {
+                let result = try await CaptureWorker.shared.run {
+                    guard documentStyle else { return image }
+                    guard let layout else { throw AreaCaptureError.largeImage }
+                    return try layout.compose(image, style: style)
+                }
+                try Task.checkCancellation()
+                guard source.image === image else { throw CancellationError() }
+                try await deliver(result, destination)
+                status = destination == .file ? "已存入截图目录" : "已复制到剪贴板"
+            } catch { if !Task.isCancelled { status = error.localizedDescription } }
+        }
     }
 }

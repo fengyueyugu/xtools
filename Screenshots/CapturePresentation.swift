@@ -13,7 +13,7 @@ import SwiftUI
     }
 
     private let copy: (CaptureResult) throws -> Void
-    private let save: (CaptureResult) throws -> Void
+    private let save: (CaptureResult) async throws -> Void
     private let reveal: (CaptureResult) throws -> Void
     private let background: (CaptureResult) -> Void
     private let edit: (CaptureResult, NSScreen?) -> Void
@@ -33,10 +33,12 @@ import SwiftUI
     private var hovering = false
     private var remaining: TimeInterval = 8
     private var timerStarted: TimeInterval?
+    private var cardAction: Task<Void, Never>?
+    private var actionID: UUID?
     private var timer: Task<Void, Never>?
     var ownsBackgroundFocus: Bool { backgroundWindow != nil || returningFromBackground }
 
-    init(copy: @escaping (CaptureResult) throws -> Void, save: @escaping (CaptureResult) throws -> Void,
+    init(copy: @escaping (CaptureResult) throws -> Void, save: @escaping (CaptureResult) async throws -> Void,
          reveal: @escaping (CaptureResult) throws -> Void, background: @escaping (CaptureResult) -> Void,
          pinnedChanged: @escaping (Int) -> Void, reportError: @escaping (String) -> Void,
          edit: @escaping (CaptureResult, NSScreen?) -> Void = { _, _ in },
@@ -57,6 +59,7 @@ import SwiftUI
     }
 
     func suspendForCapture() {
+        cardAction?.cancel()
         suspended = true
         hovering = false
         pauseTimer()
@@ -80,6 +83,9 @@ import SwiftUI
     }
 
     func dismissCard() {
+        cardAction?.cancel()
+        cardAction = nil
+        actionID = nil
         pauseTimer()
         card?.close()
         card = nil
@@ -119,45 +125,48 @@ import SwiftUI
                 self?.reportError(error.localizedDescription)
             }
             cardView.copy = { [weak self, weak cardView] in
-                guard let self else { return }
-                do {
-                    try self.copy(result)
-                    cardView?.show("已复制截图")
-                } catch { feedback(error) }
+                guard let self, let cardView else { return }
+                self.perform(result, view: cardView, progress: "正在复制…") {
+                    let prepared = try await result.preparingTransfer()
+                    try Task.checkCancellation()
+                    try self.copy(prepared)
+                    return "已复制截图"
+                }
             }
             cardView.save = { [weak self, weak cardView] in
                 guard let self, let cardView else { return }
-                let opensFinder = cardView.offersFinder
-                do {
-                    if opensFinder { try self.reveal(result) }
-                    else { try self.save(result) }
-                } catch {
-                    if opensFinder { cardView.offerSaveInstead() }
-                    feedback(error)
+                if cardView.offersFinder {
+                    do { try self.reveal(result) }
+                    catch { cardView.offerSaveInstead(); feedback(error) }
+                } else {
+                    self.perform(result, view: cardView, progress: "正在保存…") {
+                        try await self.save(result)
+                        return "已保存"
+                    }
                 }
             }
             cardView.pin = { [weak self, weak cardView] in
-                guard let self else { return }
-                do {
-                    try self.pin(result)
-                    cardView?.show("已钉图")
-                } catch { feedback(error) }
+                guard let self, let cardView else { return }
+                if max(result.image.width, result.image.height) <= 480 {
+                    do { try self.pin(result); cardView.show("已钉图") }
+                    catch { feedback(error) }
+                    return
+                }
+                self.perform(result, view: cardView, progress: "正在准备钉图…") {
+                    let prepared = try await result.preparingTransfer()
+                    let image = try await CaptureWorker.shared.run { try CaptureRaster.preview(result.image, maxSide: 1920) }
+                    try Task.checkCancellation()
+                    try self.pin(prepared, preview: image)
+                    return "已钉图"
+                }
             }
             cardView.background = { [weak self] in self?.background(result) }
             cardView.recognizeText = { [weak self] in self?.recognizeText?(result) }
             cardView.stageToShelf = { [weak self, weak cardView] in
-                guard let self, let stage = self.stageToShelf else { return }
-                self.pauseTimer()
-                cardView?.show("正在放入临时架…")
-                Task { @MainActor [weak self, weak cardView] in
-                    defer { if let self, self.cardResult?.revision == result.revision, !self.hovering { self.scheduleTimer() } }
-                    do {
-                        try await stage(result)
-                        cardView?.show("已放到临时架")
-                    } catch {
-                        cardView?.show(error.localizedDescription)
-                        self?.reportError(error.localizedDescription)
-                    }
+                guard let self, let cardView, let stage = self.stageToShelf else { return }
+                self.perform(result, view: cardView, progress: "正在放入临时架…") {
+                    try await stage(result)
+                    return "已放到临时架"
                 }
             }
             cardView.dismiss = { [weak self] in self?.dismissCard() }
@@ -182,6 +191,34 @@ import SwiftUI
         } catch { reportError(error.localizedDescription) }
     }
 
+    private func perform(_ result: CaptureResult, view: CaptureCardView, progress: String,
+                         operation: @escaping @MainActor () async throws -> String) {
+        guard cardAction == nil, cardResult?.revision == result.revision else { return }
+        let token = UUID()
+        actionID = token
+        pauseTimer()
+        view.show(progress)
+        cardAction = Task { [weak self, weak view] in
+            guard let self else { return }
+            defer {
+                if self.actionID == token {
+                    self.cardAction = nil
+                    self.actionID = nil
+                    self.scheduleTimer()
+                }
+            }
+            do {
+                try Task.checkCancellation()
+                let message = try await operation()
+                if self.actionID == token { view?.show(message) }
+            } catch {
+                guard !Task.isCancelled, self.actionID == token else { return }
+                view?.show(error.localizedDescription)
+                self.reportError(error.localizedDescription)
+            }
+        }
+    }
+
     private func configure(_ window: NSPanel) {
         window.level = .floating
         window.hidesOnDeactivate = false
@@ -204,7 +241,7 @@ import SwiftUI
     }
 
     private func scheduleTimer() {
-        guard card != nil, timer == nil, !suspended, !ownsBackgroundFocus, !hovering, activeDrags.isEmpty else { return }
+        guard card != nil, cardAction == nil, timer == nil, !suspended, !ownsBackgroundFocus, !hovering, activeDrags.isEmpty else { return }
         timerStarted = ProcessInfo.processInfo.systemUptime
         let seconds = remaining
         timer = Task { [weak self] in
@@ -215,7 +252,7 @@ import SwiftUI
         }
     }
 
-    func pin(_ result: CaptureResult) throws {
+    func pin(_ result: CaptureResult, preview: CGImage? = nil) throws {
         if let pin = pins.first(where: { $0.result.id == result.id }) {
             pin.window.orderFrontRegardless()
             return
@@ -223,7 +260,7 @@ import SwiftUI
         guard pins.count < 3 else { throw PinError.limit }
         try checkPinBudget(result)
         guard let display = screen(for: result) else { throw AreaCaptureError.displayChanged }
-        let image = try CaptureRaster.preview(result.image, maxSide: 1920)
+        let image = try preview ?? CaptureRaster.preview(result.image, maxSide: 1920)
         let visible = display.visibleFrame
         let width = Double(image.width), height = Double(image.height)
         let scale = min(1, 460 / width, 350 / height, 0.7 * visible.width / width, 0.7 * visible.height / height)
@@ -269,11 +306,12 @@ import SwiftUI
         guard pixels <= 36_000_000 else { throw PinError.size }
     }
 
-    func updatePin(_ result: CaptureResult) throws {
+    func updatePin(_ result: CaptureResult) async throws {
+        let image = try await CaptureWorker.shared.run { try CaptureRaster.preview(result.image, maxSide: 1920) }
+        try Task.checkCancellation()
         guard let index = pins.firstIndex(where: { $0.result.id == result.id }),
               let view = pins[index].window.contentView as? CapturePinView else { throw PinError.closed }
         try checkPinBudget(result)
-        let image = try CaptureRaster.preview(result.image, maxSide: 1920)
         pins[index].result = result
         view.updateImage(image)
         if backgroundSource?.id == result.id { backgroundSource?.image = result.image }
@@ -330,7 +368,7 @@ import SwiftUI
         }
     }
 
-    func showBackground(of result: CaptureResult, deliver: @escaping (CGImage, CaptureDestination) throws -> Void) {
+    func showBackground(of result: CaptureResult, deliver: @escaping (CGImage, CaptureDestination) async throws -> Void) {
         if let backgroundWindow {
             backgroundWindow.makeKeyAndOrderFront(nil)
             return

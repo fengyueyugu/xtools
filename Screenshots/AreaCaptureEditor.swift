@@ -58,12 +58,14 @@ enum CaptureDestination { case clipboard, file }
     private var textPoint: CGPoint?
     private(set) var editingMark: Int?
     private var snapshotTask: Task<Void, Never>?
+    private var exportTask: Task<Void, Never>?
+    var exporting: Bool { exportTask != nil }
     private var observations: [(NotificationCenter, NSObjectProtocol)] = []
     private var completion: CheckedContinuation<Void, Error>?
     private let surfaces: () -> [(NSScreen, CGRect)]
     private let snapshot: (CGRect) async throws -> CGImage
     private let onSelectRegion: ((CGRect) -> Void)?
-    private let deliver: (CGImage, CaptureEditDocument, CaptureDestination) throws -> Void
+    private let deliver: (CGImage, CaptureEditDocument, CaptureDestination) async throws -> Void
     private let initialSelection: CGRect?
     private let initialDocument: CaptureEditDocument?
     private let choosesScrollRegion: Bool
@@ -128,7 +130,7 @@ enum CaptureDestination { case clipboard, file }
          onSelectRegion: ((CGRect) -> Void)? = nil,
          snapshot: @escaping (CGRect) async throws -> CGImage = {
         try await CaptureRaster.capture($0, excludingApp: ProcessInfo.processInfo.processIdentifier)
-    }, deliver: @escaping (CGImage, CaptureEditDocument, CaptureDestination) throws -> Void) {
+    }, deliver: @escaping (CGImage, CaptureEditDocument, CaptureDestination) async throws -> Void) {
         self.surfaces = surfaces
         self.snapshot = snapshot
         self.onSelectRegion = onSelectRegion
@@ -201,6 +203,8 @@ enum CaptureDestination { case clipboard, file }
     private func finish(_ result: Result<Void, Error>) {
         guard let completion else { return }
         self.completion = nil
+        exportTask?.cancel()
+        exportTask = nil
         snapshotTask?.cancel()
         snapshotTask = nil
         for (center, token) in observations { center.removeObserver(token) }
@@ -397,7 +401,9 @@ enum CaptureDestination { case clipboard, file }
                 if preservingImage, let previous {
                     let fresh = original.contains(rect) ? nil : try await snapshot(rect)
                     try Task.checkCancellation()
-                    bitmap = try CaptureRaster.reframe(previous, from: original, to: rect, adding: fresh)
+                    bitmap = try await CaptureWorker.shared.run {
+                        try CaptureRaster.reframe(previous, from: original, to: rect, adding: fresh)
+                    }
                 } else { bitmap = try await snapshot(rect) }
                 guard let self, !Task.isCancelled, self.completion != nil else { return }
                 if previous != nil || !original.isEmpty {
@@ -426,7 +432,7 @@ enum CaptureDestination { case clipboard, file }
     }
 
     func adjust(by delta: CGVector, resizing: Bool) {
-        guard !editsPin, phase != .selecting, resizeDrag == nil, !draggingMark, draft == nil, !editingText,
+        guard !exporting, !editsPin, phase != .selecting, resizeDrag == nil, !draggingMark, draft == nil, !editingText,
               resizing || (marks.isEmpty && undone.isEmpty) else { return }
         guard let rect = CaptureGeometry.nudge(selection, by: delta, resizing: resizing, within: panels.map(\.frame)) else { return }
         selection = rect
@@ -653,6 +659,7 @@ enum CaptureDestination { case clipboard, file }
     @objc private func saveButton() { complete(.file) }
 
     func escape() {
+        if exporting { cancel(); return }
         if closePicker() { return }
         if let markDrag {
             marks[markDrag.index] = markDrag.original
@@ -674,15 +681,29 @@ enum CaptureDestination { case clipboard, file }
         guard phase == .editing, resizeDrag == nil, !draggingMark, draft == nil, let image else { return }
         guard finishText(commit: true) else { return }
         closePicker()
-        do {
-            let document = try CaptureEditDocument(image: image, size: markupSize, marks: marks, shadow: imageShadow)
-            try deliver(document.rendered(), document, destination)
-            finish(.success(()))
-        } catch {
-            // Retain the frozen region and marks so the user can choose another destination.
-            message = destination == .file && !editsPin ? "保存失败，可改用复制。 " + error.localizedDescription : error.localizedDescription
-            refresh()
+        let size = markupSize, annotations = marks, shadow = imageShadow
+        phase = .fetching
+        toolbar?.isHidden = true
+        message = "正在生成成品，Esc 取消"
+        exportTask = Task { [weak self] in
+            do {
+                let (document, output) = try await CaptureWorker.shared.run {
+                    let document = try CaptureEditDocument(image: image, size: size, marks: annotations, shadow: shadow)
+                    return (document, try document.rendered())
+                }
+                guard let self, self.completion != nil, !Task.isCancelled else { return }
+                try await self.deliver(output, document, destination)
+                self.finish(.success(()))
+            } catch {
+                guard let self, self.completion != nil, !Task.isCancelled else { return }
+                self.exportTask = nil
+                self.phase = .editing
+                self.toolbar?.isHidden = false
+                self.message = destination == .file && !self.editsPin ? "保存失败，可改用复制。 " + error.localizedDescription : error.localizedDescription
+                self.refresh()
+            }
         }
+        refresh()
     }
 
     private func clearToolbar() {
@@ -1024,6 +1045,7 @@ extension AreaCaptureEditor: NSTextFieldDelegate {
 
     override func keyDown(with event: NSEvent) {
         guard let editor, !editor.editingText else { super.keyDown(with: event); return }
+        if editor.exporting { if event.keyCode == 53 { editor.cancel() }; return }
         if editor.handlePickerKey(event.keyCode) { return }
         let modifiers = event.modifierFlags.intersection([.control, .command, .option, .shift])
         if modifiers.subtracting([.option, .shift]).isEmpty, let delta = arrowDelta(for: event.keyCode, largeStep: modifiers.contains(.shift)) {

@@ -3,6 +3,7 @@ import AppKit
 struct CaptureResult: Identifiable {
     let id: UUID
     let revision: UUID
+    let encodedPNG: Data?
     let image: CGImage
     let mode: CaptureMode
     let format: String
@@ -12,10 +13,11 @@ struct CaptureResult: Identifiable {
     let isEdited: Bool
     private let fileIdentity: FileIdentity?
 
-    init(id: UUID = UUID(), revision: UUID = UUID(), image: CGImage, mode: CaptureMode, format: String, file: URL?, displayID: CGDirectDisplayID?,
+    init(id: UUID = UUID(), revision: UUID = UUID(), encodedPNG: Data? = nil, image: CGImage, mode: CaptureMode, format: String, file: URL?, displayID: CGDirectDisplayID?,
          editDocument: CaptureEditDocument? = nil, isEdited: Bool = false) {
         self.id = id
         self.revision = revision
+        self.encodedPNG = encodedPNG.flatMap { $0.count <= 8 * 1024 * 1024 ? $0 : nil }
         self.image = image
         self.mode = mode
         self.format = format
@@ -26,13 +28,21 @@ struct CaptureResult: Identifiable {
         fileIdentity = file.flatMap(FileIdentity.init)
     }
 
+    func preparingTransfer() async throws -> Self {
+        guard encodedPNG == nil else { return self }
+        let bytes = try await CaptureWorker.shared.run { try CaptureRaster.encode(image, format: "png") }
+        try Task.checkCancellation()
+        return Self(id: id, revision: revision, encodedPNG: bytes, image: image, mode: mode, format: format,
+                    file: file, displayID: displayID, editDocument: editDocument, isEdited: isEdited)
+    }
+
     var availableFile: URL? {
         guard let file, let fileIdentity, FileIdentity(file) == fileIdentity else { return nil }
         return file
     }
 
     func saving(to file: URL) -> Self {
-        Self(id: id, revision: revision, image: image, mode: mode, format: format, file: file, displayID: displayID,
+        Self(id: id, revision: revision, encodedPNG: encodedPNG, image: image, mode: mode, format: format, file: file, displayID: displayID,
              editDocument: editDocument, isEdited: isEdited)
     }
 
@@ -77,7 +87,9 @@ struct CaptureDragFile {
             let format = result.file == nil ? "png" : result.format
             let name = result.file?.lastPathComponent ?? "XTools " + String(result.id.uuidString.prefix(8)) + "." + format
             let file = dir.appendingPathComponent(name)
-            try CaptureRaster.encode(result.image, format: format).write(to: file, options: .withoutOverwriting)
+            let cached = format == "png" ? result.encodedPNG : nil
+            let bytes = try cached ?? CaptureRaster.encode(result.image, format: format)
+            try bytes.write(to: file, options: .withoutOverwriting)
             try fs.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
             url = file
             directory = dir

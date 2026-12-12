@@ -16,6 +16,12 @@ struct CaptureOptions {
     var shadow: Bool
     var cursor: Bool
 
+    var waitNanoseconds: UInt64 {
+        let delay = UInt64(max(0, min(60, self.delay))) * 1_000_000_000
+        // Region captures exclude our process. System screenshots need the menu to disappear.
+        return delay + (mode.usesSelection ? 0 : 220_000_000)
+    }
+
     func arguments(to output: URL) -> [String] {
         var args = ["-T", "0", "-t", format]
         switch mode {
@@ -30,15 +36,7 @@ struct CaptureOptions {
 
 enum CaptureOutput {
     static func copy(_ image: CGImage, to board: NSPasteboard) throws {
-        let png = try CaptureRaster.encode(image, format: "png")
-        let item = NSPasteboardItem()
-        guard item.setData(png, forType: .png) else { throw CocoaError(.fileWriteUnknown) }
-        // TIFF and PNG cover native rich-text editors, browsers and messaging clients.
-        if let tiff = NSBitmapImageRep(cgImage: image).tiffRepresentation {
-            item.setData(tiff, forType: .tiff)
-        }
-        board.clearContents()
-        guard board.writeObjects([item]) else { throw CocoaError(.fileWriteUnknown) }
+        try CaptureTransfer.writePNG(CaptureRaster.encode(image, format: "png"), to: board)
     }
 
     static func deliverEdited(_ image: CGImage, format: String, folder: URL, board: NSPasteboard?) throws -> URL? {
@@ -51,6 +49,31 @@ enum CaptureOutput {
 
     static func save(_ image: CGImage, format: String, folder: URL) throws -> URL {
         let bytes = try CaptureRaster.encode(image, format: format)
+        return try write(bytes, format: format, folder: folder)
+    }
+
+    @MainActor static func deliverAsync(_ image: CGImage, format: String, folder: URL, board: NSPasteboard?,
+                                        cachedPNG: Data? = nil) async throws -> (URL?, Data?) {
+        let count = board?.changeCount
+        let type = board == nil ? format : "png"
+        let encoded = try await CaptureWorker.shared.run {
+            if type == "png", let cachedPNG { return cachedPNG }
+            return try CaptureRaster.encode(image, format: type)
+        }
+        try Task.checkCancellation()
+        if let board {
+            guard count == board.changeCount else {
+                throw NSError(domain: "XTools.Capture", code: 4,
+                    userInfo: [NSLocalizedDescriptionKey: "剪贴板已更改，未覆盖新内容。请重试。"])
+            }
+            try CaptureTransfer.writePNG(encoded, to: board)
+            return (nil, encoded)
+        }
+        let file = try await CaptureWorker.shared.run { try write(encoded, format: format, folder: folder) }
+        return (file, type == "png" ? encoded : nil)
+    }
+
+    private static func write(_ bytes: Data, format: String, folder: URL) throws -> URL {
         let fm = FileManager.default
         let staging = folder.appendingPathComponent(".xtools-capture-" + UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
@@ -58,6 +81,7 @@ enum CaptureOutput {
         let payload = staging.appendingPathComponent("image")
         try bytes.write(to: payload, options: .withoutOverwriting)
         let destination = outputURL(folder: folder, ext: format)
+        try Task.checkCancellation()
         try fm.moveItem(at: payload, to: destination)
         return destination
     }
@@ -103,7 +127,7 @@ enum CaptureOutput {
     @Published private(set) var recent: CaptureResult?
     @Published private(set) var lastRegion: CaptureRegion?
     @Published private(set) var pinnedCount = 0
-    var ownsBackgroundFocus: Bool { presentation.ownsBackgroundFocus }
+    var ownsBackgroundFocus: Bool { presentation.ownsBackgroundFocus || isOCRPreviewOpen || isRecordingOrReviewing }
     @Published private(set) var needsPermission = false
     @Published var mode: CaptureMode { didSet { prefs.set(mode.rawValue, forKey: "capture.mode") } }
     @Published var format: String { didSet { prefs.set(format, forKey: "capture.format") } }
@@ -151,7 +175,7 @@ enum CaptureOutput {
     var isRecordingOrReviewing: Bool { shortRecording.state.isBusyOrReview }
     private lazy var presentation = CapturePresentation(
         copy: { [weak self] in try self?.copy($0) },
-        save: { [weak self] in try self?.save($0) },
+        save: { [weak self] in try await self?.save($0) },
         reveal: { [weak self] in try self?.reveal($0) },
         background: { [weak self] in self?.editBackground(of: $0) },
         pinnedChanged: { [weak self] in self?.pinnedCount = $0 },
@@ -325,6 +349,15 @@ enum CaptureOutput {
 
     func closePins() { presentation.closePins() }
 
+    func clearRecent() {
+        guard !busy else { return }
+        if let recent, ocrController.activeRequest?.source == .result(recent.id) { ocrController.cancel() }
+        presentation.dismissCard()
+        recent = nil
+        lastRegion = nil
+        status = "上次截图和选区已清除。钉图、临时架与已保存文件不会删除。"
+    }
+
     func showSavedCapture() {
         if let recent {
             do { try reveal(recent) }
@@ -341,14 +374,17 @@ enum CaptureOutput {
     }
 
     private func copy(_ result: CaptureResult) throws {
-        try CaptureOutput.copy(result.image, to: pasteboard())
+        if let png = result.encodedPNG { try CaptureTransfer.writePNG(png, to: pasteboard()) }
+        else { try CaptureOutput.copy(result.image, to: pasteboard()) }
         status = "已复制截图"
     }
 
-    private func save(_ result: CaptureResult) throws {
-        let file = try CaptureOutput.save(result.image, format: result.format, folder: verifiedDirectory())
+    private func save(_ result: CaptureResult) async throws {
+        let output = try await CaptureOutput.deliverAsync(result.image, format: result.format,
+            folder: verifiedDirectory(), board: nil, cachedPNG: result.encodedPNG)
+        guard let file = output.0 else { throw CocoaError(.fileWriteUnknown) }
         status = "已保存 " + file.lastPathComponent
-        if recent?.id == result.id {
+        if recent?.revision == result.revision {
             let updated = result.saving(to: file)
             recent = updated
             presentation.updateCard(for: updated)
@@ -358,14 +394,10 @@ enum CaptureOutput {
     private func editBackground(of result: CaptureResult) {
         presentation.showBackground(of: result) { [weak self] image, destination in
             guard let self else { return }
-            switch destination {
-            case .clipboard:
-                try CaptureOutput.copy(image, to: self.pasteboard())
-                self.status = "已复制排版截图"
-            case .file:
-                let file = try CaptureOutput.save(image, format: result.format, folder: self.verifiedDirectory())
-                self.status = "已保存 " + file.lastPathComponent
-            }
+            let folder = try destination == .file ? self.verifiedDirectory() : self.directory
+            let (file, _) = try await CaptureOutput.deliverAsync(image, format: result.format,
+                folder: folder, board: destination == .clipboard ? self.pasteboard() : nil)
+            self.status = file.map { "已保存 " + $0.lastPathComponent } ?? "已复制排版截图"
         }
     }
 
@@ -397,9 +429,11 @@ enum CaptureOutput {
         let editor = AreaCaptureEditor(surfaces: { [(screen, frame)] }, initialSelection: selection,
                                        initialDocument: document, fileFormat: result.format) { [weak self] image, draft, _ in
             guard let self, self.work?.isCancelled == false else { throw CancellationError() }
-            let next = CaptureResult(id: result.id, image: image, mode: result.mode, format: result.format,
+            let png = try await CaptureWorker.shared.run { try CaptureRaster.encode(image, format: "png") }
+            try Task.checkCancellation()
+            let next = CaptureResult(id: result.id, encodedPNG: png, image: image, mode: result.mode, format: result.format,
                                      file: nil, displayID: result.displayID, editDocument: draft, isEdited: true)
-            try self.presentation.updatePin(next)
+            try await self.presentation.updatePin(next)
             if self.ocrController.activeRequest?.source == .result(next.id) { self.ocrController.cancel() }
             self.onRevision?(next)
             if self.recent?.id == result.id { self.recent = next }
@@ -495,6 +529,9 @@ enum CaptureOutput {
                 let image = try await snapshot(region.rect)
                 status = "正在本机识别文字…"
                 _ = ocrController.submit(image: image, source: .region)
+                let screen = CaptureDisplay.containingMost(of: region.rect, in: region.displays)
+                let capture = CaptureResult(image: image, mode: .area, format: "png", file: nil, displayID: screen)
+                ocrPreview?.attach(capture, near: NSScreen.screens.first { CaptureDisplay.id(of: $0) == screen })
             } catch is CancellationError {
                 status = "已取消框选取字"
             } catch {
@@ -508,6 +545,7 @@ enum CaptureOutput {
         ensureOCRPreviewWired(previousApp: previousApp)
         status = "正在识别截图文字…"
         _ = ocrController.submit(image: result.image, source: .result(result.id))
+        ocrPreview?.attach(result, near: NSScreen.screens.first { CaptureDisplay.id(of: $0) == result.displayID })
     }
 
     private func ensureOCRPreviewWired(previousApp: NSRunningApplication?) {
@@ -520,6 +558,11 @@ enum CaptureOutput {
         ocrPreview?.onUserCancel = { [weak self] in
             self?.ocrController.cancel()
             self?.status = "已关闭取字"
+        }
+        ocrPreview?.onStage = onStageCaptureToShelf
+        ocrPreview?.onFinished = { [weak self] in
+            self?.ocrController.cancel()
+            self?.status = "取字操作已完成"
         }
         ocrPreview?.onRetry = { [weak self] in self?.captureTextArea() }
         ocrController.onBeginRecognizing = { [weak self] req in
@@ -584,20 +627,21 @@ enum CaptureOutput {
                 presentation.resumeAfterCapture(showing: showsResultCard ? delivered : nil, replaced: delivered != nil)
             }
             do {
-                try await Task.sleep(nanoseconds: UInt64(options.delay) * 1_000_000_000 + 220_000_000)
+                if options.waitNanoseconds > 0 { try await Task.sleep(nanoseconds: options.waitNanoseconds) }
+                try Task.checkCancellation()
                 if options.mode.usesSelection {
                     let displays = CaptureDisplay.current
                     let initial = region?.rect(for: displays)
                     let guidance = region != nil && initial == nil ? "显示器布局已变化，请重新框选。" : nil
                     var seed: (CGImage, CaptureRegion)?
-                    let deliver: (CGImage, CaptureRegion, CaptureDestination, String, CaptureEditDocument?) throws -> Void = {
+                    let deliver: (CGImage, CaptureRegion, CaptureDestination, String, CaptureEditDocument?) async throws -> Void = {
                         [weak self] image, region, destination, format, document in
                         guard let self, self.work?.isCancelled == false else { throw CancellationError() }
                         let board = destination == .clipboard ? self.pasteboard() : nil
-                        let file = try CaptureOutput.deliverEdited(image, format: format, folder: folder, board: board)
+                        let (file, png) = try await CaptureOutput.deliverAsync(image, format: format, folder: folder, board: board)
                         let screen = CaptureDisplay.containingMost(of: region.rect, in: region.displays)
                         self.lastRegion = region
-                        delivered = CaptureResult(image: image, mode: captureMode, format: format, file: file, displayID: screen,
+                        delivered = CaptureResult(encodedPNG: png, image: image, mode: captureMode, format: format, file: file, displayID: screen,
                                                   editDocument: document)
                         if options.sound {
                             let url = URL(fileURLWithPath: "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system/Screen Capture.aif")
@@ -615,7 +659,7 @@ enum CaptureOutput {
                             guard image.width >= 32, image.height >= 32 else { throw ScrollAreaError.small }
                             guard image.width <= VerticalCapture.maxPixels / image.height else { throw AreaCaptureError.largeImage }
                             seed = (image, selection)
-                        } else { try deliver(image, selection, destination, editor.fileFormat, document) }
+                        } else { try await deliver(image, selection, destination, editor.fileFormat, document) }
                     }
                     areaEditor = editor
                     try await editor.run()
@@ -625,7 +669,7 @@ enum CaptureOutput {
                             previousApp?.activate()
                         }
                         let session = try ScrollingCaptureSession(first: first, region: region, snapshot: snapshot) { image, destination in
-                            try deliver(image, region, destination, options.format, nil)
+                            try await deliver(image, region, destination, options.format, nil)
                         }
                         seed = nil
                         scrolling = session
@@ -659,12 +703,19 @@ enum CaptureOutput {
                     return
                 }
                 guard exitCode == 0 else { status = "系统未能完成截图"; return }
-                let image = try CaptureOutput.readImage(file)
-                let saved = try CaptureOutput.deliver(file, folder: folder, board: toBoard ? pasteboard() : nil, decoded: image)
+                let image = try await CaptureWorker.shared.run { try CaptureOutput.readImage(file) }
+                try Task.checkCancellation()
+                let saved: URL?
+                var encoded: Data?
+                if toBoard {
+                    (saved, encoded) = try await CaptureOutput.deliverAsync(image, format: options.format, folder: folder, board: pasteboard())
+                } else {
+                    saved = try await CaptureWorker.shared.run { try CaptureOutput.saveCapturedFile(file, folder: folder) }
+                }
                 let mouse = NSEvent.mouseLocation
                 let screen = captureMode == .display ? CGMainDisplayID()
                     : NSScreen.screens.first { $0.frame.contains(mouse) }.flatMap(CaptureDisplay.id(of:))
-                let result = CaptureResult(image: image, mode: captureMode, format: options.format, file: saved, displayID: screen)
+                let result = CaptureResult(encodedPNG: encoded, image: image, mode: captureMode, format: options.format, file: saved, displayID: screen)
                 delivered = result
                 accept(result)
             } catch is CancellationError { status = "已取消截图" }
@@ -799,6 +850,13 @@ struct ScreenshotSettingsView: View {
                 }
             }
 
+            if tool.recent != nil || tool.lastRegion != nil {
+                SettingsCard(title: "当前会话") {
+                    SettingsRow(title: "上次截图与选区", caption: "清除后不影响钉图、临时架或已保存文件。", symbol: "photo") {
+                        Button("清除", action: tool.clearRecent).disabled(tool.busy)
+                    }
+                }
+            }
             SettingsCard(title: "反馈") {
                 SettingsRow(title: "截图后显示结果卡", caption: "可拖动缩略图到其他应用，或继续钉图、放入临时架。") {
                     Toggle("", isOn: $tool.showsResultCard).labelsHidden().toggleStyle(.switch).controlSize(.small)

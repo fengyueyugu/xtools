@@ -82,6 +82,7 @@ struct ShelfItem: Identifiable, Equatable, Sendable {
     var isInvalid: Bool
     var revision: UUID?
     var superseded = false
+    var fileModification: TimeInterval = 0
     var isNote: Bool { captureID != nil && fileURL.pathExtension == "txt" }
     var captureID: UUID? {
         if case .capture(let result, _, _) = source { return result }
@@ -170,7 +171,7 @@ final class ShelfStore: ObservableObject {
         }
         let job = try prepare(result, text: text)
         defer { finish(job) }
-        let created = try await Task.detached(priority: .userInitiated) { try job.write() }.value
+        let created = try await CaptureWorker.shared.run { try job.write() }
         return try publish(created, job: job)
     }
 
@@ -223,7 +224,7 @@ final class ShelfStore: ObservableObject {
         let old: [ShelfItem]
 
         func write() throws -> [ShelfItem] {
-            let png = try CaptureRaster.encode(result.image, format: "png")
+            let png = try result.encodedPNG ?? CaptureRaster.encode(result.image, format: "png")
             let note = text.map { Data($0.utf8) }
             guard png.count + (note?.count ?? 0) <= limit else { throw ShelfError.imageBudgetExceeded(maxBytes: limit) }
             let fm = FileManager.default
@@ -304,6 +305,10 @@ final class ShelfStore: ObservableObject {
                 ok = !items[idx].superseded && FileManager.default.fileExists(atPath: url.path)
             case .finder(let identity):
                 ok = identity.isStillValid()
+                if ok {
+                    let modification = (try? identity.url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate?.timeIntervalSince1970 ?? 0
+                    if items[idx].fileModification != modification { items[idx].fileModification = modification }
+                }
             }
             if items[idx].isInvalid == ok { items[idx].isInvalid = !ok }
             if ok {

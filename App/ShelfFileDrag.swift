@@ -36,6 +36,7 @@ final class ShelfFileDrag {
     let maxLeaseBytes: Int
     let leaseTTL: TimeInterval
     private let now: () -> TimeInterval
+    private var expiry: Task<Void, Never>?
     private(set) var activeLeases: [UUID: ShelfDeliveryLease] = [:]
 
     var totalLeasedBytes: Int {
@@ -55,6 +56,17 @@ final class ShelfFileDrag {
         self.now = now
     }
 
+    private func scheduleExpiry() {
+        expiry?.cancel()
+        expiry = nil
+        guard let nearest = activeLeases.values.map(\.expiresAt).min() else { return }
+        let delay = max(0.2, nearest - now())
+        expiry = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            self?.pruneExpired()
+        }
+    }
+
     func pruneExpired() {
         let current = now()
         let expired = activeLeases.values.filter { $0.expiresAt <= current }
@@ -62,6 +74,7 @@ final class ShelfFileDrag {
             activeLeases.removeValue(forKey: lease.id)
             try? FileManager.default.removeItem(at: lease.directory)
         }
+        scheduleExpiry()
     }
 
     func begin(items: [ShelfItem]) throws -> ShelfDeliveryLease {
@@ -110,6 +123,7 @@ final class ShelfFileDrag {
             expiresAt: ts + leaseTTL
         )
         activeLeases[leaseID] = lease
+        scheduleExpiry()
         return lease
     }
 
@@ -123,6 +137,8 @@ final class ShelfFileDrag {
     }
 
     func cleanupAllLeases() {
+        expiry?.cancel()
+        expiry = nil
         for lease in activeLeases.values {
             try? FileManager.default.removeItem(at: lease.directory)
         }

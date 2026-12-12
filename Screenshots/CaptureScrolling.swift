@@ -5,6 +5,17 @@ struct VerticalCapture {
     static let maxPixels = 32_000_000
     private var sections: [CGImage]
     private var previous: Fingerprint
+    private var history: [Fingerprint] = []
+    var lastStripHeight: Int { sections.last?.height ?? 0 }
+    var remainingRows: Int { Self.maxPixels / width - height }
+    var remainingSegments: Int { 24 - count }
+    var overlap: Int? { count > 1 ? previous.height - (sections.last?.height ?? 0) : nil }
+
+    mutating func undoLast() {
+        guard let snapshot = history.popLast() else { return }
+        height -= sections.removeLast().height
+        previous = snapshot
+    }
     let width: Int
     private(set) var height: Int
     var count: Int { sections.count }
@@ -31,6 +42,7 @@ struct VerticalCapture {
         let strip = try CaptureRaster.context(width: width, height: offset)
         strip.draw(bottom, in: CGRect(x: 0, y: 0, width: width, height: offset))
         guard let section = strip.makeImage() else { throw AreaCaptureError.image }
+        history.append(previous)
         sections.append(section)
         previous = next
         height += offset
@@ -119,7 +131,7 @@ enum ScrollAreaError: LocalizedError {
 @MainActor final class ScrollingCaptureSession: NSObject {
     private let region: CaptureRegion
     private let snapshot: (CGRect) async throws -> CGImage
-    private let deliver: (CGImage, CaptureDestination) throws -> Void
+    private let deliver: (CGImage, CaptureDestination) async throws -> Void
     private var capture: VerticalCapture
     private var panel: NSPanel?
     private var completion: CheckedContinuation<Void, Error>?
@@ -127,10 +139,13 @@ enum ScrollAreaError: LocalizedError {
     private let state = NSTextField(wrappingLabelWithString: "")
     private let preview = NSImageView()
     private var nextButton: NSButton?
+    private var undoButton: NSButton?
+    private let seam = NSBox()
+    private var previewTask: Task<Void, Never>?
     private var outputButtons: [NSButton] = []
 
     init(first: CGImage, region: CaptureRegion, snapshot: @escaping (CGRect) async throws -> CGImage,
-         deliver: @escaping (CGImage, CaptureDestination) throws -> Void) throws {
+         deliver: @escaping (CGImage, CaptureDestination) async throws -> Void) throws {
         capture = try VerticalCapture(first)
         self.region = region
         self.snapshot = snapshot
@@ -156,6 +171,7 @@ enum ScrollAreaError: LocalizedError {
     private func finish(_ result: Result<Void, Error>) {
         guard let completion else { return }
         self.completion = nil
+        previewTask?.cancel()
         work?.cancel()
         work = nil
         NotificationCenter.default.removeObserver(self)
@@ -174,7 +190,13 @@ enum ScrollAreaError: LocalizedError {
             do {
                 let image = try await snapshot(rect)
                 guard let self, !Task.isCancelled, self.completion != nil else { return }
-                let match = try self.capture.append(image)
+                let (nextCapture, match) = try await CaptureWorker.shared.run { [base = self.capture] in
+                    var next = base
+                    let status = try next.append(image)
+                    return (next, status)
+                }
+                guard !Task.isCancelled, self.completion != nil else { return }
+                self.capture = nextCapture
                 switch match {
                 case .added: self.refresh()
                 case .unchanged: self.state.stringValue = "画面没变，请向下滚动一小段。"
@@ -184,7 +206,8 @@ enum ScrollAreaError: LocalizedError {
                 self.setWorking(false)
             } catch {
                 guard let self, !Task.isCancelled else { return }
-                self.state.stringValue = error.localizedDescription
+                if case AreaCaptureError.largeImage = error { self.state.stringValue = "已达上限，请先保存当前分段，再继续截取。" }
+                else { self.state.stringValue = error.localizedDescription }
                 self.work = nil
                 self.setWorking(false)
             }
@@ -196,20 +219,56 @@ enum ScrollAreaError: LocalizedError {
 
     private func output(_ destination: CaptureDestination) {
         guard work == nil else { return }
-        do {
-            try deliver(capture.image(), destination)
-            finish(.success(()))
+        setWorking(true)
+        state.stringValue = "正在合成长图，可取消…"
+        work = Task { [weak self, capture] in
+            do {
+                let output = try await CaptureWorker.shared.run { try capture.image() }
+                guard let self, !Task.isCancelled, self.completion != nil else { return }
+                try await self.deliver(output, destination)
+                self.finish(.success(()))
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                self.state.stringValue = error.localizedDescription
+                self.work = nil
+                self.setWorking(false)
+            }
         }
-        catch { state.stringValue = error.localizedDescription }
+    }
+
+    @objc private func undo() {
+        guard work == nil else { return }
+        capture.undoLast()
+        setWorking(false)
+        refresh()
     }
 
     private func refresh() {
-        state.stringValue = "\(capture.count) 段 · \(capture.width) × \(capture.height) px"
-        if let image = try? capture.image(maxSide: 420) { preview.image = NSImage(cgImage: image, size: .zero) }
+        let hint = capture.overlap.map { " · 重叠 \($0) px" } ?? ""
+        let space = capture.remainingSegments == 0 || capture.remainingRows == 0
+            ? "请保存当前分段" : "余 \(capture.remainingSegments) 段，最多再拼 \(capture.remainingRows) px"
+        state.stringValue = "\(capture.count) 段 · \(capture.width) × \(capture.height)\(hint)\n\(space)"
+        undoButton?.isEnabled = capture.count > 1
+        previewTask?.cancel()
+        seam.isHidden = true
+        previewTask = Task { [weak self, capture] in
+            guard let bitmap = try? await CaptureWorker.shared.run({ try capture.image(maxSide: 420) }),
+                  !Task.isCancelled, let self else { return }
+            preview.image = NSImage(cgImage: bitmap, size: .zero)
+            if let overlap = capture.overlap {
+                let scale = min(preview.bounds.width / CGFloat(capture.width), preview.bounds.height / CGFloat(capture.height))
+                let size = CGSize(width: scale * CGFloat(capture.width), height: scale * CGFloat(capture.height))
+                let y = preview.frame.midY - size.height / 2 + scale * CGFloat(capture.lastStripHeight)
+                seam.frame = NSRect(x: preview.frame.midX - size.width / 2, y: y,
+                                    width: size.width, height: max(1, scale * CGFloat(overlap)))
+                seam.isHidden = false
+            }
+        }
     }
 
     private func setWorking(_ busy: Bool) {
-        nextButton?.isEnabled = !busy
+        undoButton?.isEnabled = !busy && capture.count > 1
+        nextButton?.isEnabled = !busy && capture.remainingSegments > 0 && capture.remainingRows > 0
         outputButtons.forEach { $0.isEnabled = !busy }
     }
 
@@ -232,7 +291,18 @@ enum ScrollAreaError: LocalizedError {
         preview.imageScaling = .scaleProportionallyUpOrDown
         preview.setAccessibilityLabel("长截图拼接预览")
         view.addSubview(preview)
-        state.frame = CGRect(x: 14, y: 59, width: 250, height: 40)
+        seam.boxType = .custom
+        seam.borderWidth = 0
+        seam.fillColor = NSColor.systemTeal.withAlphaComponent(0.33)
+        view.addSubview(seam)
+        let undo = NSButton(title: "撤回", target: self, action: #selector(undo))
+        undo.bezelStyle = .rounded
+        undo.controlSize = .small
+        undo.frame = NSRect(x: 208, y: 65, width: 62, height: 26)
+        undo.toolTip = "撤回最后一段"
+        undoButton = undo
+        view.addSubview(undo)
+        state.frame = CGRect(x: 14, y: 51, width: 191, height: 49)
         state.font = .systemFont(ofSize: 12, weight: .medium)
         view.addSubview(state)
         let actions: [(String, Selector, CGFloat, CGFloat)] = [
