@@ -162,7 +162,10 @@ final class GestureActions {
         if let issue = currentIssue(pid: pid, stamp: stamp, token: token) { report(issue); return }
         events.down.postToPid(pid)
         events.up.postToPid(pid)
-        report("\(destination) · \(binding.scope.label)规则 · 已发送 \(shortcut.displayName)")
+        let scopeLabel = binding.scope.label
+        DispatchQueue.main.async { [weak self] in
+            self?.onOutcome?("\(destination) · \(scopeLabel)规则 · 已发送 \(shortcut.displayName)")
+        }
     }
 
     private func reserve() -> Int? {

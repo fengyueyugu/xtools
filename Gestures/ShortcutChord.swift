@@ -73,6 +73,42 @@ struct ShortcutChord: Hashable, Codable {
         return nil
     }
 
+    private static let layoutCacheLock = NSLock()
+    private static var cachedLayoutData: Data?
+    private static var cachedKeyboardType: UInt32 = 0
+    private static let ansiFallbackNames: [UInt16: String] = [
+        0:"A", 1:"S", 2:"D", 3:"F", 4:"H", 5:"G", 6:"Z", 7:"X", 8:"C", 9:"V",
+        11:"B", 12:"Q", 13:"W", 14:"E", 15:"R", 16:"Y", 17:"T", 18:"1", 19:"2",
+        20:"3", 21:"4", 22:"6", 23:"5", 24:"=", 25:"9", 26:"7", 27:"-", 28:"8",
+        29:"0", 30:"]", 31:"O", 32:"U", 33:"[", 34:"I", 35:"P", 37:"L", 38:"J",
+        39:"'", 40:"K", 41:";", 42:"\\", 43:",", 44:"/", 45:"N", 46:"M", 47:".", 50:"`"
+    ]
+
+    private static func currentKeyboardLayout() -> (data: Data, kbdType: UInt32)? {
+        if Thread.isMainThread {
+            if let source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
+               let property = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) {
+                let cfData = Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue()
+                let data = cfData as Data
+                let kbdType = UInt32(LMGetKbdType())
+                layoutCacheLock.withLock {
+                    cachedLayoutData = data
+                    cachedKeyboardType = kbdType
+                }
+                return (data, kbdType)
+            }
+            return nil
+        }
+        let cached = layoutCacheLock.withLock { () -> (Data, UInt32)? in
+            guard let data = cachedLayoutData else { return nil }
+            return (data, cachedKeyboardType)
+        }
+        if cached == nil {
+            DispatchQueue.main.async { _ = currentKeyboardLayout() }
+        }
+        return cached
+    }
+
     fileprivate var keyName: String {
         let named: [UInt16: String] = [
             36:"↩", 48:"⇥", 49:"空格", 51:"⌫", 53:"Esc", 64:"F17", 65:"数字键盘 .", 67:"数字键盘 *",
@@ -85,17 +121,23 @@ struct ShortcutChord: Hashable, Codable {
         if let name = named[keyCode] { return name }
         let keypad: [UInt16: Int] = [82:0, 83:1, 84:2, 85:3, 86:4, 87:5, 88:6, 89:7, 91:8, 92:9]
         if let digit = keypad[keyCode] { return "数字键盘 \(digit)" }
-        guard let source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue() else { return "键 \(keyCode)" }
-        guard let property = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return "键 \(keyCode)" }
-        let data = Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue()
-        guard let bytes = CFDataGetBytePtr(data) else { return "键 \(keyCode)" }
-        let layout = UnsafeRawPointer(bytes).assumingMemoryBound(to: UCKeyboardLayout.self)
-        var deadKey: UInt32 = 0, length = 0
-        var chars = [UniChar](repeating: 0, count: 8)
-        let rc = UCKeyTranslate(layout, keyCode, UInt16(kUCKeyActionDisplay), 0, UInt32(LMGetKbdType()),
-                                OptionBits(kUCKeyTranslateNoDeadKeysMask), &deadKey, chars.count, &length, &chars)
-        guard rc == noErr, length > 0 else { return "键 \(keyCode)" }
-        return String(utf16CodeUnits: chars, count: length).uppercased()
+        guard let (data, kbdType) = Self.currentKeyboardLayout() else {
+            return Self.ansiFallbackNames[keyCode] ?? "键 \(keyCode)"
+        }
+        return data.withUnsafeBytes { rawBuffer -> String in
+            guard let base = rawBuffer.baseAddress else {
+                return Self.ansiFallbackNames[keyCode] ?? "键 \(keyCode)"
+            }
+            let layout = base.assumingMemoryBound(to: UCKeyboardLayout.self)
+            var deadKey: UInt32 = 0, length = 0
+            var chars = [UniChar](repeating: 0, count: 8)
+            let rc = UCKeyTranslate(layout, keyCode, UInt16(kUCKeyActionDisplay), 0, kbdType,
+                                    OptionBits(kUCKeyTranslateNoDeadKeysMask), &deadKey, chars.count, &length, &chars)
+            guard rc == noErr, length > 0 else {
+                return Self.ansiFallbackNames[keyCode] ?? "键 \(keyCode)"
+            }
+            return String(utf16CodeUnits: chars, count: length).uppercased()
+        }
     }
 }
 
