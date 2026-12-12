@@ -5,7 +5,7 @@ import Combine
 @MainActor private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
     private let model = ToolModel()
     private lazy var menuBarExpansion = MenuBarExpansion(preferences: model.menuBarPreferences)
-    private var statusItem: NSStatusItem?
+    private lazy var statusItem = XToolsStatusItem(model.menuBarPreferences)
     private var statusMenu: NSMenu?
     private var window: NSWindow?
     private var launched = false
@@ -26,17 +26,11 @@ import Combine
         AppearanceMode.stored.apply()
         DispatchQueue.global(qos: .background).async { TemporaryMedia.afterLaunch() }
         installApplicationMenu()
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = Brand.mark(size: 17, template: true)
-        item.button?.toolTip = "XTools · 点击展开菜单栏图标 · 右键打开工具菜单"
-        item.button?.setAccessibilityLabel("XTools · 展开菜单栏图标")
-        item.button?.target = self
-        item.button?.action = #selector(statusItemClicked(_:))
-        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        statusItem.clicked = { [weak self] in self?.statusItemClicked($0) }
         let menu = NSMenu(title: "XTools")
         menu.delegate = self
         statusMenu = menu
-        statusItem = item
+        statusItem.start()
 
         model.toggleMenuBar = { [weak self] in self?.toggleMenuBar() }
         model.previewMenuBar = { [weak self] in self?.menuBarExpansion.preview($0) }
@@ -146,17 +140,7 @@ import Combine
         recordingItem?.title = state.actionTitle
         recordingItem?.isEnabled = state != .finalizing
         let active = state == .recording
-        statusItem?.button?.toolTip = active ? "XTools · 正在录制，右键停止" : "XTools · 点击展开菜单栏图标 · 右键打开工具菜单"
-        statusItem?.button?.setAccessibilityLabel(active ? "XTools 正在录制视频" : "XTools · 展开菜单栏图标")
-        if active && UserDefaults.standard.object(forKey: "recording.menuIndicator") as? Bool != false {
-            statusItem?.length = NSStatusItem.variableLength
-            statusItem?.button?.imagePosition = .imageLeading
-            statusItem?.button?.attributedTitle = NSAttributedString(string: "●", attributes: [.foregroundColor: NSColor.systemRed])
-        } else {
-            statusItem?.button?.title = ""
-            statusItem?.button?.imagePosition = .imageOnly
-            statusItem?.length = NSStatusItem.squareLength
-        }
+        statusItem.setRecording(active, showIndicator: UserDefaults.standard.object(forKey: "recording.menuIndicator") as? Bool != false)
     }
 
     private func installApplicationMenu() {
@@ -339,6 +323,7 @@ import Combine
             guard let self, self.launched, NSApp.isActive else { return }
             // System Settings may return to an already-key sheet; update both independent grants.
             self.model.refreshOnActivation()
+            self.statusItem.refresh()
             self.menuBarExpansion.preferencesChanged()
             if !wasUsingTool && !self.actions.visible && !self.frontAppShortcutPanel.isOpen && NSApp.modalWindow == nil && !self.model.showingPermissions { self.restoreWindow() }
         }
@@ -386,6 +371,7 @@ import Combine
         if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
         actions.close()
         notices.close()
+        statusItem.stop()
         menuBarExpansion.stop()
         shelfPanel.shutdown()
         model.toolCommandHotKeys.shutdown()
@@ -397,6 +383,7 @@ import Combine
         menuBarExpansion.close()
         shelfPanel.repositionIfNeeded()
         model.menuBarPreferences.refreshDisplays()
+        statusItem.refresh(afterHostChange: true)
         model.windowGather.refreshDiscovery()
         if model.windowGather.isActive {
             model.windowGather.layoutSwitcherWindow()

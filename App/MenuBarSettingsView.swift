@@ -9,6 +9,31 @@ struct MenuBarSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label("XTools 菜单栏入口", systemImage: "menubar.rectangle").font(.headline)
+                    Spacer()
+                    Button("恢复图标") { preferences.restoreEntry?() }
+                    Button("打开系统设置") {
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.ControlCenter-Settings.extension") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                }
+                Toggle("在 XTools 图标内显示双箭头", isOn: Binding(
+                    get: { preferences.showChevrons }, set: preferences.setChevrons))
+                    .toggleStyle(.switch).controlSize(.small)
+                Text(preferences.presence.text).font(.callout).fixedSize(horizontal: false, vertical: true)
+                if #available(macOS 26.0, *) {
+                    Text("系统设置 → 菜单栏 → 允许在菜单栏中显示，确认已开启 XTools。")
+                        .font(.caption).workbenchSecondaryText()
+                }
+                Text("图标不依赖应用数量。左键展开，右键打开工具菜单。看不到时，从 Dock 打开工作台 → 展开菜单栏。")
+                    .font(.caption).workbenchSecondaryText().fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(15)
+            .background(.background, in: RoundedRectangle(cornerRadius: 14))
+            .onAppear { preferences.refreshEntry?() }
             Text("显示器").font(.headline)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 155), spacing: 9)], alignment: .leading, spacing: 9) {
                 ForEach(preferences.displays) { display in
@@ -84,7 +109,7 @@ struct MenuBarSettingsView: View {
                         }))
                         .toggleStyle(.switch).labelsHidden().accessibilityLabel(title)
                 }
-                Text("单击打开或收起 XTools 面板。按住 ⌥ 点击可使用 macOS 展开。")
+                Text("系统双箭头仅在菜单栏空间不足时出现，与 XTools 图标内的双箭头独立。按住 ⌥ 点击使用系统展开。")
                     .font(.caption).workbenchSecondaryText()
                 if trusted && preferences.settings(for: display.id).replacesSystemOverflow && !preferences.systemOverflowInputActive {
                     Text("当前双箭头使用 macOS 展开。可用「在此屏幕预览」打开 XTools 面板。")

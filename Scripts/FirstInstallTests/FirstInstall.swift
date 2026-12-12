@@ -39,5 +39,6 @@ import AppKit
     static func main() async throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
         try await permissions()
+        status()
     }
 }

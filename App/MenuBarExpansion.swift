@@ -53,6 +53,14 @@ struct MenuBarExpansionLayout {
         overflowMonitor.onClick = { [weak self] display, button in self?.toggleFromSystemOverflow(on: display, button: button) }
         overflowMonitor.update()
         guard let placement else { return }
+        if case .permission = state.phase, AXIsProcessTrusted() {
+            show(at: placement)
+            return
+        }
+        if !AXIsProcessTrusted() {
+            reader?.cancel()
+            state.phase = .permission
+        }
         state.scope = preferences.settings(for: placement.display.id).scope
         layoutPanel()
     }

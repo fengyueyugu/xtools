@@ -62,6 +62,19 @@ struct MenuBarDisplaySettings: Codable, Equatable {
     }
 }
 
+enum StatusItemPresence: Equatable {
+    case registered, hidden, unconfirmed, obscured
+
+    var text: String {
+        switch self {
+        case .registered: "XTools 已注册菜单栏图标。若仍看不到，请检查系统显示设置与刘海右侧空间。"
+        case .hidden: "XTools 图标当前隐藏。请点「恢复图标」，并检查系统设置是否允许显示。"
+        case .unconfirmed: "尚未确认图标位置。可尝试恢复图标，或直接使用下方预览。"
+        case .obscured: "图标可能被刘海遮挡或挤出屏幕。可在系统设置中减少其他常驻图标。"
+        }
+    }
+}
+
 @MainActor final class MenuBarPreferences: ObservableObject {
     private static let key = "menuBar.displaySettings"
     private let defaults: UserDefaults
@@ -70,9 +83,28 @@ struct MenuBarDisplaySettings: Codable, Equatable {
     @Published private(set) var systemOverflowInputActive = false
     @Published var selectedDisplay: String?
     var onChange: (() -> Void)?
+    var restoreEntry: (() -> Void)?
+    var refreshEntry: (() -> Void)?
+    var onGlyphChange: (() -> Void)?
+    @Published private(set) var presence: StatusItemPresence = .unconfirmed
+    @Published private(set) var showChevrons: Bool
+
+    static func defaultChevrons(systemMajor: Int) -> Bool { systemMajor < 27 }
+
+    func setChevrons(_ enabled: Bool) {
+        showChevrons = enabled
+        defaults.set(enabled, forKey: "menuBar.showChevrons")
+        onGlyphChange?()
+    }
+
+    func updatePresence(_ next: StatusItemPresence) {
+        if presence != next { presence = next }
+    }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        showChevrons = defaults.object(forKey: "menuBar.showChevrons") as? Bool
+            ?? Self.defaultChevrons(systemMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion)
         settings = defaults.data(forKey: Self.key).flatMap {
             try? JSONDecoder().decode([String: MenuBarDisplaySettings].self, from: $0)
         } ?? [:]
