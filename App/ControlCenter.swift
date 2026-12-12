@@ -16,6 +16,7 @@ private extension ToolPage {
         case .recording: "区域录制视频，结束后拖拽剪辑。"
         case .ocr: "框选屏幕区域，离线识别文字。"
         case .fans: "查看芯片温度、风扇转速与散热记录。"
+        case .power: "在出行休眠与服务器常驻间一键切换，体检阻止休眠应用并支持远程防偷窥黑屏与合盖常驻。"
         }
     }
 }
@@ -32,7 +33,7 @@ struct ControlCenter: View {
         ("捕获与识别", [.screenshots, .recording, .ocr]),
         ("输入", [.gestures, .shortcuts, .selection]),
         ("窗口与桌面", [.windowGather, .menuBar]),
-        ("文件与设备", [.finder, .fans])
+        ("文件与设备", [.finder, .fans, .power])
     ]
     private var accent: Color { WorkbenchColors.accent(for: scheme) }
 
@@ -265,6 +266,7 @@ struct ControlCenter: View {
         case .ocr:
             OCRSettingsView(tool: model.screenshots, hotKeys: model.toolCommandHotKeys, inspect: model.query)
         case .fans: FanControlView()
+        case .power: PowerSleepView(controller: model.powerSleep)
         case .shortcuts: EmptyView()
         }
     }

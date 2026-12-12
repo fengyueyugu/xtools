@@ -1,0 +1,407 @@
+import AppKit
+import SwiftUI
+
+struct PowerSleepView: View {
+    @ObservedObject var controller: PowerSleepController
+    @ObservedObject private var blackout: DisplayBlackoutController
+    @ObservedObject private var clamshell: ClamshellLeaseController
+    @State private var showSystemBlockers = false
+
+    init(controller: PowerSleepController) {
+        self.controller = controller
+        _blackout = ObservedObject(wrappedValue: controller.blackout)
+        _clamshell = ObservedObject(wrappedValue: controller.clamshell)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            // 1. Mode Switcher (Travel Sleep vs Server Keep-Awake)
+            HStack(spacing: 12) {
+                modeCard(
+                    mode: .travelSleep,
+                    symbol: "moon.stars.fill",
+                    tint: FeatureTint.window,
+                    title: "出行休眠模式",
+                    detail: "带回家或出差时使用。自动体检并一键退出阻止休眠的应用，防止合盖装包发热。"
+                )
+                modeCard(
+                    mode: .serverAwake,
+                    symbol: "server.rack",
+                    tint: FeatureTint.input,
+                    title: "服务器常驻模式",
+                    detail: "在公司长时间跑任务与远程连接时使用。保持在线，可选自动息屏、防偷窥黑屏与合盖常驻。"
+                )
+            }
+
+            if let banner = controller.statusBanner, !banner.isEmpty {
+                SettingsNotice(
+                    text: banner,
+                    tone: controller.statusIsWarning ? .orange : FeatureTint.window,
+                    symbol: controller.statusIsWarning ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"
+                )
+            }
+
+            // 2. Active Mode Content
+            if controller.mode == .travelSleep {
+                travelBlockerCard
+            } else {
+                serverPolicyCard
+                safetyPolicyCard
+            }
+
+            // 3. Hardware & Power Telemetry Card
+            SettingsCard(title: "当前供电与系统状态") {
+                SettingsRow(title: "供电来源", symbol: controller.powerSnapshot.isOnACPower ? "powerplug.fill" : "battery.75percent") {
+                    Text(controller.powerSnapshot.powerDescription)
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                SettingsDivider()
+                SettingsRow(title: "系统休眠开关（SleepDisabled）", symbol: "bed.double") {
+                    Text(controller.powerSnapshot.sleepDisabled ? "已禁用休眠 (1)" : "允许正常休眠 (0)")
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(controller.powerSnapshot.sleepDisabled ? Color.orange : Color.secondary)
+                }
+            }
+        }
+        .onAppear {
+            controller.refreshStatus()
+        }
+    }
+
+    // MARK: - Mode Selector Card
+
+    private func modeCard(
+        mode: PowerMode,
+        symbol: String,
+        tint: Color,
+        title: String,
+        detail: String
+    ) -> some View {
+        let active = controller.mode == mode
+        return Button {
+            controller.setMode(mode)
+        } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    SymbolTile(symbol: symbol, tint: tint, size: 38)
+                    Spacer()
+                    Text(active ? "当前模式" : "点击切换")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(active ? tint.opacity(0.18) : Color.primary.opacity(0.06), in: Capsule())
+                        .foregroundStyle(active ? tint : .secondary)
+                }
+                Text(title)
+                    .font(.system(size: 15, weight: .semibold))
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .lineSpacing(2)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, minHeight: 136, alignment: .topLeading)
+            .background {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(Color(nsColor: .controlBackgroundColor).opacity(0.84))
+                    if active {
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(LinearGradient(colors: [tint.opacity(0.16), tint.opacity(0.03)],
+                                                 startPoint: .topLeading, endPoint: .bottomTrailing))
+                    }
+                }
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(active ? tint.opacity(0.65) : Color.primary.opacity(0.09), lineWidth: active ? 1.5 : 1)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Travel Mode: Sleep Blocker Inspector
+
+    private var travelBlockerCard: some View {
+        let ready = controller.userBlockers.isEmpty
+        return SettingsCard(
+            title: ready ? "休眠阻碍体检 · 已就绪" : "休眠阻碍体检 · 发现 \(controller.userBlockers.count) 个阻止休眠的应用",
+            caption: "实时读取 IOKit 电源断言（pmset assertions），仅允许退出用户应用，避免误杀系统守护进程。"
+        ) {
+            HStack(spacing: 8) {
+                Button {
+                    controller.scanBlockers()
+                } label: {
+                    Label("重新扫描", systemImage: "arrow.clockwise")
+                }
+                .controlSize(.small)
+                .disabled(controller.isScanning)
+
+                if !ready {
+                    Button(role: .destructive) {
+                        controller.quitAllUserBlockers()
+                    } label: {
+                        Label("一键全部退出 (\(controller.userBlockers.count))", systemImage: "xmark.circle.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                    .controlSize(.small)
+                } else {
+                    Button {
+                        controller.sleepSystemNow()
+                    } label: {
+                        Label("立即休眠", systemImage: "moon.zzz.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(FeatureTint.window)
+                    .controlSize(.small)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+
+            SettingsDivider()
+
+            if ready {
+                SettingsRow(
+                    title: "当前没有阻止休眠的用户应用",
+                    caption: "可以放心合盖装包，不会在包里异常发热或掉电。",
+                    symbol: "checkmark.seal.fill"
+                ) {
+                    Text("休眠就绪")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(FeatureTint.window)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(FeatureTint.window.opacity(0.14), in: Capsule())
+                }
+            } else {
+                ForEach(Array(controller.userBlockers.enumerated()), id: \.element.id) { idx, item in
+                    if idx > 0 { SettingsDivider() }
+                    blockerRow(item)
+                }
+            }
+
+            if !controller.systemBlockers.isEmpty {
+                SettingsDivider()
+                Button {
+                    showSystemBlockers.toggle()
+                } label: {
+                    HStack {
+                        Text("系统守护进程（\(controller.systemBlockers.count) 项，仅只读展示，不可误杀）")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Image(systemName: showSystemBlockers ? "chevron.up" : "chevron.down")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 9)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if showSystemBlockers {
+                    ForEach(controller.systemBlockers) { sys in
+                        HStack(spacing: 8) {
+                            Text("• \(sys.displayName) (PID \(sys.pid))")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            Text("— \(sys.friendlyReason)")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 3)
+                    }
+                    Spacer().frame(height: 6)
+                }
+            }
+        }
+    }
+
+    private func blockerRow(_ item: SleepBlockerItem) -> some View {
+        let icon = appIcon(for: item)
+        return HStack(spacing: 12) {
+            if let icon {
+                Image(nsImage: icon)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 28, height: 28)
+            } else {
+                Image(systemName: "app.dashed")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, height: 28)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(item.displayName).font(.system(size: 13, weight: .medium))
+                    Text("PID \(item.pid)")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                }
+                Text(item.assertionName.isEmpty ? item.friendlyReason : "\(item.friendlyReason) · \(item.assertionName)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            Spacer(minLength: 8)
+            if item.needsForceQuit {
+                Button("强制退出", role: .destructive) {
+                    controller.quitBlocker(item, force: true)
+                }
+                .controlSize(.small)
+                .buttonStyle(.borderedProminent)
+                .tint(.red)
+            } else {
+                Button("退出") {
+                    controller.quitBlocker(item, force: false)
+                }
+                .controlSize(.small)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 9)
+    }
+
+    private func appIcon(for item: SleepBlockerItem) -> NSImage? {
+        NSRunningApplication(processIdentifier: item.pid)?.icon
+    }
+
+    // MARK: - Server Mode: Keep-Awake & Privacy Policy
+
+    private var serverPolicyCard: some View {
+        SettingsCard(
+            title: "常驻运行与屏幕隐私",
+            caption: "基础防休眠采用零权限 IOKit 断言，退出 XTools 自动释放。"
+        ) {
+            SettingsRow(
+                title: "允许显示器自动熄灭",
+                caption: "保持 CPU 与网络在线，不阻止屏幕按系统节能设置自动关闭。",
+                symbol: "display"
+            ) {
+                HStack(spacing: 10) {
+                    Button("立即息屏") { controller.sleepDisplayNow() }
+                        .controlSize(.small)
+                    Toggle("", isOn: $controller.allowDisplayAutoSleep)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+            }
+
+            SettingsDivider()
+
+            SettingsRow(
+                title: "远程连接防偷窥黑屏（内建屏背光归零）",
+                caption: "ToDesk / OPPO 互联远程操作时物理屏仍保持纯黑，仅本机物理键盘可亮屏。",
+                symbol: "eye.slash"
+            ) {
+                HStack(spacing: 10) {
+                    Button(blackout.isBlackedOut ? "恢复亮屏" : "立即黑屏") {
+                        controller.togglePrivacyBlackoutNow()
+                    }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+                    .tint(blackout.isBlackedOut ? FeatureTint.window : FeatureTint.input)
+                    .disabled(!blackout.isSupported)
+
+                    Toggle("", isOn: $controller.privacyBlackoutEnabled)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .disabled(!blackout.isSupported)
+                }
+            }
+
+            if controller.privacyBlackoutEnabled || blackout.isBlackedOut {
+                SettingsDivider()
+                SettingsRow(
+                    title: "本地物理键盘亮屏方式",
+                    caption: "远程软件注入的虚拟按键将被忽略，防止旁人看到画面。",
+                    symbol: "keyboard"
+                ) {
+                    Picker("", selection: $controller.wakeMode) {
+                        ForEach(PowerWakeMode.allCases) { m in
+                            Text(m.label).tag(m)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .fixedSize()
+                }
+                if blackout.hasExternalDisplay {
+                    Text("提示：检测到外接显示器。背光归零仅作用于 MacBook 内建屏，外接显示器请手动关屏。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 8)
+                }
+            }
+
+            SettingsDivider()
+
+            SettingsRow(
+                title: "笔记本合盖不休眠",
+                caption: "无外接显示器时也可合盖运行（需管理员授权，退出或崩溃由看门狗自动还原）。",
+                symbol: "laptopcomputer"
+            ) {
+                HStack(spacing: 8) {
+                    if clamshell.isBusy {
+                        ProgressView().controlSize(.small)
+                    }
+                    Toggle("", isOn: Binding(
+                        get: { clamshell.isActive },
+                        set: { controller.setClamshellKeepAwake($0) }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .disabled(clamshell.isBusy)
+                }
+            }
+        }
+    }
+
+    private var safetyPolicyCard: some View {
+        SettingsCard(
+            title: "防过热安全熔断",
+            caption: "避免忘记关闭常驻模式时把笔记本装进背包导致电池发热。"
+        ) {
+            SettingsRow(
+                title: "拔掉电源自动恢复休眠",
+                caption: "检测到拔除电源适配器后，自动撤销合盖不休眠并切回出行休眠。",
+                symbol: "bolt.slash.fill"
+            ) {
+                Toggle("", isOn: $controller.unplugSafetyFallback)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+            }
+
+            SettingsDivider()
+
+            SettingsRow(
+                title: "低电量自动切回休眠",
+                caption: "电池供电且电量低于阈值时，自动停止常驻运行。",
+                symbol: "battery.25percent"
+            ) {
+                Picker("", selection: $controller.lowBatteryThreshold) {
+                    ForEach([15, 20, 25, 30, 40], id: \.self) { pct in
+                        Text("\(pct)%").tag(pct)
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
+        }
+    }
+}

@@ -8,7 +8,7 @@ mkdir -p build
 "${CARGO:-cargo}" test --locked --manifest-path Gestures/Core/Cargo.toml
 "${CARGO:-cargo}" clippy --all-targets --locked --manifest-path Gestures/Core/Cargo.toml -- -D warnings
 xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macos14.0" -warnings-as-errors -typecheck \
-    App/*.swift Gestures/*.swift Finder/Shared/*.swift Finder/Host/*.swift Selection/*.swift Shortcuts/*.swift Fans/*.swift Screenshots/*.swift WindowGather/*.swift
+    App/*.swift Gestures/*.swift Finder/Shared/*.swift Finder/Host/*.swift Selection/*.swift Shortcuts/*.swift Fans/*.swift Power/*.swift Screenshots/*.swift WindowGather/*.swift
 xcrun swiftc -swift-version 5 -warnings-as-errors App/GlassAppearance.swift App/MenuBar*.swift App/SystemMenuBarOverflow.swift \
     App/Tests/MenuBarExpansion/main.swift -o build/check-menu-bar-expansion
 build/check-menu-bar-expansion
@@ -28,6 +28,7 @@ build/check-capture
 bash Scripts/test-version.sh
 bash Shortcuts/Tests/run.sh
 bash Fans/Tests/run.sh
+bash Power/Tests/run.sh
 
 bash Selection/Tests/WebFixtures/run.sh
 python3 Scripts/ResourceScenarios/test-thresholds.py

@@ -29,7 +29,7 @@ bash Scripts/sign-code.sh "$app/Contents/Helpers/XToolsTouch"
 bash Finder/build.sh "$app"
 bash Fans/build.sh "$app"
 xcrun swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos14.0" \
-    App/*.swift Gestures/*.swift Finder/Shared/*.swift Finder/Host/*.swift Selection/*.swift Shortcuts/*.swift Fans/*.swift Screenshots/*.swift WindowGather/*.swift \
+    App/*.swift Gestures/*.swift Finder/Shared/*.swift Finder/Host/*.swift Selection/*.swift Shortcuts/*.swift Fans/*.swift Power/*.swift Screenshots/*.swift WindowGather/*.swift \
     -o "$app/Contents/MacOS/XTools"
 bash Scripts/sign-code.sh "$app"
 codesign --verify --deep --strict "$app"

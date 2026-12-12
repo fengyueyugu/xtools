@@ -5,7 +5,7 @@ import FinderSync
 import ServiceManagement
 
 enum ToolPage: String, CaseIterable, Identifiable {
-    case overview, settings, windowGather, menuBar, gestures, shortcuts, finder, selection, screenshots, recording, ocr, fans
+    case overview, settings, windowGather, menuBar, gestures, shortcuts, finder, selection, screenshots, recording, ocr, fans, power
     var id: Self { self }
 
     var title: String {
@@ -19,6 +19,7 @@ enum ToolPage: String, CaseIterable, Identifiable {
         case .recording: "录制视频"
         case .ocr: "屏幕 OCR"
         case .fans: "风扇控制"
+        case .power: "电源与休眠"
         case .gestures: "触控板手势"
         case .finder: "Finder 扩展"
         case .selection: "划词复制"
@@ -36,6 +37,7 @@ enum ToolPage: String, CaseIterable, Identifiable {
         case .recording: "record.circle"
         case .ocr: "text.viewfinder"
         case .fans: "fanblades"
+        case .power: "bolt.shield"
         case .gestures: "hand.tap"
         case .finder: "folder"
         case .selection: "text.cursor"
@@ -125,6 +127,7 @@ struct PermissionStatus {
     let screenshots = ScreenshotTool()
     let menuBarPreferences = MenuBarPreferences()
     let windowGather = WindowGatherController()
+    let powerSleep = PowerSleepController()
     let toolCommandDispatcher = ToolCommandDispatcher()
     var shelfItemCountProvider: (() -> Int)?
     @Published var isMigratingConfiguration = false
@@ -362,6 +365,7 @@ struct PermissionStatus {
     func status(for tool: ToolPage) -> String {
         switch tool {
         case .overview, .settings, .menuBar, .shortcuts, .screenshots, .recording, .ocr, .fans: return ""
+        case .power: return powerSleep.summaryStatus
         case .windowGather:
             return windowGather.isActive ? "\(windowGather.groups.count) 个分组 · \(windowGather.assignedAppCount) 个应用" : "桌面分组与平铺"
         case .finder: return finderEnabled ? "已启用扩展" : "Finder 服务可用"
@@ -407,6 +411,7 @@ struct PermissionStatus {
     func stop() {
         permissionRefresh?.cancel()
         windowGather.stop()
+        powerSleep.shutdown()
         screenshots.cancel()
         gestureController.stop()
         selectionController.setEnabled(false)

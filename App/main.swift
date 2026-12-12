@@ -285,6 +285,7 @@ import Combine
         section("文件与设备")
         add("Finder 扩展…", #selector(showFinder), symbol: "folder")
         add("风扇控制…", #selector(showFans), symbol: "fanblades")
+        add("电源与休眠（\(model.powerSleep.mode.title)）…", #selector(showPower), symbol: "bolt.shield")
 
         menu.addItem(.separator())
         add("权限与签名…", #selector(showPermissions), symbol: "lock.shield")
@@ -525,6 +526,7 @@ import Combine
         model.feedback = "当前没有可速查的外部前台应用，请先切换到目标应用后再试。"
     }
     @objc private func showFans() { model.page = .fans; showPanel() }
+    @objc private func showPower() { model.page = .power; showPanel() }
     @objc private func capture() {
         if model.screenshots.busy { model.screenshots.cancel() }
         else { model.screenshots.capture() }
