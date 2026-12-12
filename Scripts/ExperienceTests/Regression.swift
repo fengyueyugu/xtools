@@ -110,6 +110,7 @@ import Foundation
     }
 
     static func main() async throws {
+        if CommandLine.arguments.contains("--gallery") { try await workbench(); return }
         NSApplication.shared.setActivationPolicy(.prohibited)
         for mode in CaptureMode.allCases {
             let options = CaptureOptions(mode: mode, format: "png", delay: 0, sound: false, shadow: false, cursor: false)
@@ -128,6 +129,7 @@ import Foundation
         scrubAndRecord()
         try await freshShortcuts()
         targets()
+        quietApps()
         if !failures.isEmpty { exit(1) }
         print("XTools experience regression checks passed")
     }

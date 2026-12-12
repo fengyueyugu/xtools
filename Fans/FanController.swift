@@ -65,6 +65,17 @@ struct FanSnapshot: Decodable {
         if let data = try? JSONEncoder().encode(update) { prefs.set(data, forKey: Self.receiptKey) }
     }
 
+    private var pageVisible = false
+
+    static func needsSamples(visible: Bool, controlling: Bool) -> Bool { visible || controlling }
+
+    func setPageVisible(_ visible: Bool) {
+        pageVisible = visible
+        if Self.needsSamples(visible: visible, controlling: busy || mayStop) {
+            observe()
+        } else if observation != nil { stopObserving() }
+    }
+
     func observe() {
         guard observation == nil else { return }
         observerVersion &+= 1
@@ -269,6 +280,7 @@ struct FanSnapshot: Decodable {
         stopLease()
         busy = false
         authorization = nil
+        setPageVisible(pageVisible)
         let receiptMessage = update?.detail ?? ""
         message = receiptMessage.isEmpty ? "操作已结束，请核对当前模式。" : receiptMessage
     }

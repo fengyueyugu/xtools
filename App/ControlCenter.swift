@@ -63,17 +63,17 @@ struct ControlCenter: View {
                     Text("XTools").font(.system(size: 22, weight: .semibold, design: .rounded))
                     Text("v" + model.version).font(.system(size: 11, weight: .medium, design: .monospaced)).workbenchSecondaryText()
                 }
-            }.padding(.leading, 6).padding(.bottom, 15)
+            }.padding(.leading, 6).padding(.bottom, 10)
             ScrollView {
                 nav(.overview)
                 ForEach(groups, id: \.0) { group in
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(group.0).font(.system(size: 11.5, weight: .semibold)).workbenchSecondaryText()
                             .padding(.leading, 12)
                         ForEach(group.1) { nav($0) }
-                    }.padding(.top, 8)
+                    }.padding(.top, 6)
                 }
-            }.scrollIndicators(.hidden)
+            }.scrollIndicators(.automatic)
             Divider().padding(.vertical, 8)
             nav(.settings)
             Button {
@@ -88,11 +88,7 @@ struct ControlCenter: View {
                 AppearancePicker().frame(width: 104)
             }
             .padding(.horizontal, 7).padding(.top, 10)
-            Toggle("登录时启动", isOn: Binding(
-                get: { [.enabled, .requiresApproval].contains(model.loginStatus) },
-                set: model.changeLogin))
-                .toggleStyle(.switch).controlSize(.mini).font(.callout).padding(.horizontal, 7).padding(.top, 9)
-            if model.loginStatus == .requiresApproval { Text("等待系统批准").font(.caption) }
+
         }
         .padding(12).frame(width: 190)
         .modifier(WorkbenchSurface(radius: 24, tint: accent.opacity(0.06)))
@@ -102,7 +98,7 @@ struct ControlCenter: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 5) {
                 Text(model.page == .overview ? "工作台" : model.page.title)
-                    .font(.system(size: 28, weight: .semibold, design: .rounded)).accessibilityAddTraits(.isHeader)
+                    .font(.system(size: 23, weight: .semibold, design: .rounded)).accessibilityAddTraits(.isHeader)
                 if model.page != .overview { Text(model.page.summary).font(.callout).workbenchSecondaryText() }
             }
             Spacer()
@@ -211,6 +207,15 @@ struct ControlCenter: View {
                     }
                 }.shortcutDestination("actions.shortcut")
                 if let issue = model.actionKeyError { SettingsNotice(text: issue, tone: .orange) }
+            }
+            SettingsCard {
+                SettingsRow(title: "登录时启动", caption: model.loginStatus == .requiresApproval ? "等待系统批准" : nil,
+                            symbol: "power") {
+                    Toggle("登录时启动", isOn: Binding(
+                        get: { [.enabled, .requiresApproval].contains(model.loginStatus) },
+                        set: model.changeLogin))
+                        .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                }
             }
             WorkbenchPreferences()
             ConfigurationMigrationView(model: model)

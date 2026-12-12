@@ -44,6 +44,7 @@ final class SelectionCopyController: NSObject {
     private var enabled = false
     private var pid: pid_t = 0
     private var workspaceTokens: [NSObjectProtocol] = []
+    private var ruleToken: NSObjectProtocol?
     private var monitor: Any?
     private var observer: AXObserver?
     private var mouseDown: NSPoint?
@@ -82,10 +83,16 @@ final class SelectionCopyController: NSObject {
             let center = NSWorkspace.shared.notificationCenter
             workspaceTokens.forEach(center.removeObserver)
             workspaceTokens.removeAll()
+            if let ruleToken { NotificationCenter.default.removeObserver(ruleToken) }
+            ruleToken = nil
             detach()
             return
         }
         if workspaceTokens.isEmpty {
+            ruleToken = NotificationCenter.default.addObserver(forName: SelectionRules.changed, object: nil, queue: .main) { [weak self] notice in
+                guard let rules = notice.object as? SelectionRules, rules === SelectionRules.shared else { return }
+                self?.attach(force: true)
+            }
             let center = NSWorkspace.shared.notificationCenter
             workspaceTokens.append(center.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
                 object: nil, queue: .main) { [weak self] _ in self?.attach(force: false, preservingCopy: true) })
@@ -108,6 +115,10 @@ final class SelectionCopyController: NSObject {
         guard enabled, AXIsProcessTrusted(),
               let front = NSWorkspace.shared.frontmostApplication,
               front.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
+            detach(preservingCopy: preservingCopy)
+            return
+        }
+        if let id = front.bundleIdentifier, SelectionRules.shared.paused(id), SelectionCompatibility.shared.active == nil {
             detach(preservingCopy: preservingCopy)
             return
         }
@@ -204,7 +215,7 @@ final class SelectionCopyController: NSObject {
             }
             if dragged || event.clickCount >= 2 || event.modifierFlags.contains(.shift) {
                 lastPointerRelease = ProcessInfo.processInfo.systemUptime
-                schedule(hint: nil, mouse: end)
+                schedule(hint: nil, mouse: end, modifiers: event.modifierFlags)
             }
         case .rightMouseDown, .scrollWheel:
             if displayed != nil || nativeSelection != nil || pending != nil || busy || delay != nil { invalidate() }
@@ -229,7 +240,13 @@ final class SelectionCopyController: NSObject {
         if hidePanel { panel?.orderOut(nil) }
     }
 
-    private func schedule(hint: AXUIElement?, mouse: CGPoint?, copy: SelectionSnapshot? = nil, action: SelectionAction = .copy) {
+    private func schedule(hint: AXUIElement?, mouse: CGPoint?, copy: SelectionSnapshot? = nil, action: SelectionAction = .copy,
+                          modifiers: NSEvent.ModifierFlags = NSEvent.modifierFlags) {
+        if copy == nil, SelectionCompatibility.shared.active == nil,
+           !SelectionRules.shared.allows(runtime.frontBundle(), modifiers: modifiers) {
+            invalidate()
+            return
+        }
         let preflight = copy == nil ? nil : pressCheck.flatMap { ProcessInfo.processInfo.systemUptime - $0.started < 0.5 ? $0 : nil }
         invalidate(hidePanel: copy == nil)
         let verification = SelectionCompatibility.shared.active
@@ -376,6 +393,9 @@ final class SelectionCopyController: NSObject {
         if panelStyle != style { panel?.orderOut(nil); panel = nil; panelStyle = style }
         let panel = self.panel ?? SelectionPanel(target: self, action: #selector(copySelection(_:)), style: style)
         self.panel = panel
+        if !style.verification, let bundle = runtime.frontBundle() {
+            panel.configureRules(bundle: bundle, name: NSRunningApplication(processIdentifier: pid)?.localizedName ?? bundle)
+        }
         panel.onPress = { [weak self] tracking, tag in
             guard let self else { return }
             if tracking, let nativeSelection, tag == SelectionAction.copy.rawValue { nativePress = nativeSelection.prepare() }
@@ -847,6 +867,9 @@ private final class SelectionPanel: NSPanel {
 
     private let toolbarWidth: CGFloat
     private var buttons: [SelectionButton] = []
+    private var ruleButton: NSButton?
+    private var ruleBundle: String?
+    private var appName = ""
     private let feedback = NSStackView()
     private let feedbackLabel = NSTextField(labelWithString: "")
     private let feedbackIcon = NSImageView()
@@ -857,7 +880,8 @@ private final class SelectionPanel: NSPanel {
             if style.compact { return 36 }
             return CGFloat((style.verification ? "验证复制" : item.title).count * 14 + 38)
         }
-        toolbarWidth = widths.reduce(8, +)
+        let offersRules = !style.verification && target is SelectionCopyController
+        toolbarWidth = widths.reduce(8, +) + (offersRules ? 28 : 0)
         let size = NSSize(width: toolbarWidth, height: 36)
         super.init(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel],
                    backing: .buffered, defer: false)
@@ -916,6 +940,15 @@ private final class SelectionPanel: NSPanel {
             buttons.append(button)
             left += width
         }
+        if offersRules {
+            let more = NSButton(image: NSImage(systemSymbolName: "ellipsis", accessibilityDescription: "按应用控制")!,
+                                target: self, action: #selector(showRules(_:)))
+            more.frame = NSRect(x: left, y: 3, width: 28, height: 30)
+            more.isBordered = false
+            more.refusesFirstResponder = true
+            controls.addSubview(more)
+            ruleButton = more
+        }
         feedback.orientation = .horizontal
         feedback.spacing = 6
         feedback.alignment = .centerY
@@ -934,12 +967,40 @@ private final class SelectionPanel: NSPanel {
         feedback.isHidden = true
     }
 
+    func configureRules(bundle: String, name: String) {
+        ruleBundle = bundle
+        appName = name
+        ruleButton?.toolTip = "调整 " + name + " 的划词显示"
+    }
+
+    @objc private func showRules(_ button: NSButton) {
+        guard let ruleBundle else { return }
+        let menu = NSMenu()
+        let pause = menu.addItem(withTitle: "在 " + appName + " 暂停 1 小时", action: #selector(pauseHere), keyEquivalent: "")
+        pause.target = self
+        let option = menu.addItem(withTitle: "在此应用仅按住 ⌥ 时显示", action: #selector(toggleOption), keyEquivalent: "")
+        option.target = self
+        option.state = SelectionRules.shared.optionApps.contains(ruleBundle) ? .on : .off
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: button)
+    }
+
+    @objc private func pauseHere() {
+        if let ruleBundle { SelectionRules.shared.pause(ruleBundle) }
+    }
+
+    @objc private func toggleOption() {
+        guard let ruleBundle else { return }
+        let rules = SelectionRules.shared
+        rules.update(ruleBundle, option: !rules.optionApps.contains(ruleBundle))
+    }
+
     func showFeedback(for result: SelectionResult) {
         showFeedback(result.message, symbol: result.success ? "checkmark" : "exclamationmark.circle",
                      color: result.success ? .systemGreen : .systemOrange)
     }
 
     func showFeedback(_ message: String, symbol: String, color: NSColor) {
+        ruleButton?.isHidden = true
         buttons.forEach { $0.isHidden = true }
         feedbackLabel.stringValue = message
         feedbackIcon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
@@ -963,6 +1024,7 @@ private final class SelectionPanel: NSPanel {
 
     func present(near point: NSPoint, within screen: NSRect) {
         feedback.isHidden = true
+        ruleButton?.isHidden = ruleBundle == nil
         buttons.forEach { $0.isHidden = false }
         setContentSize(NSSize(width: toolbarWidth, height: 36))
         let size = frame.size

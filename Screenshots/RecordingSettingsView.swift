@@ -15,7 +15,7 @@ struct RecordingSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            SettingsHero(symbol: "record.circle", tint: FeatureTint.recording, title: "录制视频",
+            SettingsHero(symbol: recorder.state.actionIcon, tint: recorder.state == .recording ? FeatureTint.recording : FeatureTint.device, title: "录制视频",
                          caption: "框选单块屏幕内的区域录制视频，录制中红框始终标出范围，结束后可拖拽剪辑再保存。",
                          shortcut: tool.recordingHotKey?.displayName) {
                 Button(action: tool.startShortRecording) {

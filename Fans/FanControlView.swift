@@ -29,6 +29,7 @@ struct FanControlView: View {
     @State private var rpm = 5000.0
     @State private var minutes = 5
     @State private var visible = false
+    @State private var unobscured = false
 
     private var selectedFan: FanReading? { controller.snapshot?.fans.first { $0.id == selected } }
     private var group: [FanReading] {
@@ -174,14 +175,12 @@ struct FanControlView: View {
                 Text(controller.message).font(.callout).textSelection(.enabled)
             }
         }
-        .onAppear { visible = true; controller.observe() }
-        .onDisappear { visible = false; controller.stopObserving() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
-            controller.stopObserving()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            if visible { controller.observe() }
-        }
+        .background { FanWindowVisibility { showing in
+            unobscured = showing
+            controller.setPageVisible(visible && showing)
+        } }
+        .onAppear { visible = true; controller.setPageVisible(unobscured) }
+        .onDisappear { visible = false; controller.setPageVisible(false) }
         .onChange(of: selected) { _, _ in clampCustomRPM() }
         .onChange(of: tier) { _, next in if next == .custom { clampCustomRPM() } }
     }
@@ -282,4 +281,34 @@ private struct ThermalTrace: View {
              .accessibilityLabel("温度趋势，最低 " + String(format: "%.1f", low) + "，最高 " + String(format: "%.1f", high) + " 摄氏度")
         }
     }
+}
+
+private struct FanWindowVisibility: NSViewRepresentable {
+    let change: (Bool) -> Void
+    final class Observer: NSView {
+        var change: ((Bool) -> Void)?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            NotificationCenter.default.removeObserver(self)
+            if let window {
+                NotificationCenter.default.addObserver(self, selector: #selector(readVisibility),
+                    name: NSWindow.didChangeOcclusionStateNotification, object: window)
+            }
+            readVisibility()
+        }
+
+        @objc private func readVisibility() {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let window else { return }
+                change?(window.occlusionState.contains(.visible) && !window.isMiniaturized)
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> Observer {
+        let view = Observer()
+        view.change = change
+        return view
+    }
+    func updateNSView(_ view: Observer, context: Context) { view.change = change }
 }

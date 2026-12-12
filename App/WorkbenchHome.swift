@@ -141,7 +141,7 @@ struct WorkbenchHome: View {
     }
 
     private func link(_ title: String, _ symbol: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Label(title, systemImage: symbol).font(.callout) }.buttonStyle(.link)
+        Button(action: action) { Label(title, systemImage: symbol).font(.callout) }.buttonStyle(.plain).foregroundStyle(accent)
     }
 
     private func section<Content: View>(_ title: String, symbol: String, @ViewBuilder content: () -> Content) -> some View {
