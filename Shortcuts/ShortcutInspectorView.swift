@@ -305,6 +305,17 @@ private extension ShortcutReport {
     }
 }
 
+extension ShortcutReviewTarget {
+    static func command(_ command: XToolsCommand) -> Self {
+        switch command.kind {
+        case .recognizeRegion: .recognition
+        case .repeatCapture: .repeatArea
+        case .showFrontAppShortcuts: .frontApp
+        case .restoreWorkspace: .workspace(command.workspaceID)
+        }
+    }
+}
+
 struct ShortcutInspectorView: View {
     private let initialChord: ShortcutChord?
     private let openLocalSettings: ((ShortcutReviewTarget) -> Void)?

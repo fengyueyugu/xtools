@@ -169,6 +169,7 @@ enum CaptureOutput {
     var onStageCaptureToShelf: ((CaptureResult, String?) async throws -> Void)?
     let ocrController = CaptureOCRController()
     let shortRecording = ShortRecordingController()
+    var canUseDirectHotKey: () -> Bool = { true }
     var onRecordingState: ((ShortRecordingState) -> Void)?
     private var shortRecordingPanel: ShortRecordingPanel?
     private var ocrPreview: CaptureOCRPreview?
@@ -212,14 +213,18 @@ enum CaptureOutput {
             self?.onRecordingState?(state)
             if state == .idle { self?.shortRecordingPanel?.close() }
         }
-        hotKeyRegistration.pressed = { [weak self] in self?.capture() }
+        hotKeyRegistration.pressed = { [weak self] in
+            guard let self, self.canUseDirectHotKey() else { return }
+            self.capture()
+        }
         if let data = prefs.data(forKey: "capture.shortcut"),
            let saved = try? JSONDecoder().decode(ShortcutChord.self, from: data) {
             hotKey = saved
             setHotKey(saved)
         }
         recordingHotKeyRegistration.pressed = { [weak self] in
-            self?.startShortRecording()
+            guard let self, self.shortRecording.state == .recording || self.canUseDirectHotKey() else { return }
+            self.startShortRecording()
         }
         if let data = prefs.data(forKey: "recording.shortcut"),
            let saved = try? JSONDecoder().decode(ShortcutChord.self, from: data) {

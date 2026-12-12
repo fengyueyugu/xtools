@@ -61,13 +61,10 @@ enum ToolPage: String, CaseIterable, Identifiable {
         case .screenshots: return .screenshots
         case .recording: return .recording
         case .actions: return .settings
-        case .command(let c):
-            switch c.kind {
-            case .showFrontAppShortcuts: return .shortcuts
-            case .recognizeRegion: return .ocr
-            case .repeatCapture: return .screenshots
-            case .restoreWorkspace: return .windowGather
-            }
+        case .frontApp: return .shortcuts
+        case .recognition: return .ocr
+        case .repeatArea: return .screenshots
+        case .workspace: return .windowGather
         }
     }
 
@@ -206,6 +203,7 @@ enum ToolPage: String, CaseIterable, Identifiable {
         }
         toolCommandDispatcher.onRestoreWorkspace = { [weak self] id in
             guard let self else { return .blocked("应用未就绪") }
+            guard !self.windowGather.isBusy else { return .busy("窗口调整中，请稍后重试") }
             if self.windowGather.showWorkspacePreview(id: id) {
                 return .dispatched("已打开工作区恢复预览")
             }
@@ -235,6 +233,7 @@ enum ToolPage: String, CaseIterable, Identifiable {
             guard let self else { return }
             _ = self.dispatch(command, source: .hotkey)
         }
+        screenshots.canUseDirectHotKey = { [weak self] in self?.shortcutsSuspended == false }
         toolCommandHotKeys.loadPersisted()
         quickActionKey.pressed = { [weak self] in
             guard let self, !self.shortcutsSuspended else { return }
