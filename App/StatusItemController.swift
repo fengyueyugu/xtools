@@ -10,6 +10,8 @@ import AppKit
     private var layoutObservers: [NSObjectProtocol] = []
     private var layoutCheck: Task<Void, Never>?
     private var overflowTab: StatusOverflowTab?
+    private var overflowDisplay: MenuBarDisplay?
+    private var entryMonitor: Task<Void, Never>?
     private var capturing = false
     private var attachmentChecked = false
     private static let entryName = "XTools.Primary"
@@ -68,6 +70,9 @@ import AppKit
         for token in layoutObservers { NotificationCenter.default.removeObserver(token) }
         layoutObservers.removeAll()
         layoutCheck?.cancel()
+        entryMonitor?.cancel()
+        entryMonitor = nil
+        overflowDisplay = nil
         overflowTab?.close()
         overflowTab = nil
         recovery?.cancel()
@@ -182,17 +187,61 @@ import AppKit
         }
         let state = Self.presence(visible: item.isVisible, frame: frame, displays: preferences.displays)
         preferences.updatePresence(state)
-        guard let screen = StatusOverflowLayout.display(for: frame, on: preferences.displays, presence: state,
-            enabled: preferences.showOverflowTab, capturing: capturing || recording, settled: attachmentChecked) else {
-            if overflowTab?.isVisible == true { overflowTab?.orderOut(nil) }
+        let screen = StatusOverflowLayout.display(for: frame, on: preferences.displays, presence: state,
+            enabled: preferences.showOverflowTab, capturing: capturing || recording, settled: attachmentChecked)
+        updateOverflow(on: screen)
+    }
+
+    private func updateOverflow(on screen: MenuBarDisplay?) {
+        guard overflowDisplay != screen else { return }
+        entryMonitor?.cancel()
+        entryMonitor = nil
+        overflowDisplay = screen
+        preferences.updateNativeEntry(.unknown)
+        if overflowTab?.isVisible == true { overflowTab?.orderOut(nil) }
+        guard let screen else { return }
+        guard #available(macOS 27.0, *) else {
+            showOverflowTab(on: screen)
             return
         }
+
+        // A hosted status item may have no local window and no layout
+        // notifications. Probe only while a fallback could actually be needed.
+        entryMonitor = Task { [weak self] in
+            var check = NativeEntryCheck()
+            while !Task.isCancelled {
+                let pid = NSRunningApplication.runningApplications(withBundleIdentifier: MenuBarItems.agentBundleID)
+                    .first(where: { !$0.isTerminated })?.processIdentifier
+                let probe = Task.detached(priority: .utility) {
+                    MenuBarItems.nativeEntry(on: screen, agent: pid)
+                }
+                let result = await withTaskCancellationHandler(operation: { await probe.value },
+                                                               onCancel: { probe.cancel() })
+                guard !Task.isCancelled, self?.overflowDisplay == screen else { return }
+                check.accept(result)
+                self?.applyNativeEntry(check, on: screen)
+                let delay = check.confirmingAbsence ? 350 : check.needsTab ? 1500 : 3500
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+            }
+        }
+    }
+
+    private func applyNativeEntry(_ check: NativeEntryCheck, on screen: MenuBarDisplay) {
+        preferences.updateNativeEntry(check.entry)
+        if check.needsTab {
+            if overflowTab?.isVisible != true { showOverflowTab(on: screen) }
+        } else if overflowTab?.isVisible == true {
+            overflowTab?.orderOut(nil)
+        }
+    }
+
+    private func showOverflowTab(on screen: MenuBarDisplay) {
         if overflowTab == nil {
             let tab = StatusOverflowTab(preferences: preferences)
             tab.onClick = { [weak self] window, menu in self?.overflowClicked?(window, menu) }
             overflowTab = tab
         }
-        overflowTab?.show(on: screen, image: Self.icon(chevrons: preferences.showChevrons))
+        overflowTab?.show(on: screen, image: Self.icon(chevrons: true))
     }
 
     static func presence(visible: Bool, frame: CGRect?, displays: [MenuBarDisplay]) -> StatusItemPresence {
@@ -231,9 +280,9 @@ import AppKit
             if chevrons {
                 ctx.setLineWidth(1.75)
                 for x in [5.5, 9.8] {
-                    ctx.move(to: CGPoint(x: x, y: 6))
-                    ctx.addLine(to: CGPoint(x: x + 2.9, y: 9))
-                    ctx.addLine(to: CGPoint(x: x, y: 12))
+                    ctx.move(to: CGPoint(x: x + 2.9, y: 6))
+                    ctx.addLine(to: CGPoint(x: x, y: 9))
+                    ctx.addLine(to: CGPoint(x: x + 2.9, y: 12))
                 }
                 ctx.strokePath()
             }

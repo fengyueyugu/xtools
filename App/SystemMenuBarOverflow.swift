@@ -22,4 +22,12 @@ enum SystemMenuBarOverflow: Equatable {
 
     static func prepareLabels() { _ = labels }
     static func action(for label: String) -> Self? { labels[label] }
+
+    static func action(identifier: String?, label: String?) -> Self? {
+        switch identifier {
+        case "menu-bar-overflow-indicator": return .expand
+        case "menu-bar-overflow-indicator-expanded": return .collapse
+        default: return label.flatMap { action(for: $0) }
+        }
+    }
 }

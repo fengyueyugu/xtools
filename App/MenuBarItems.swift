@@ -62,6 +62,39 @@ enum MenuBarItems {
         return button
     }
 
+    /// Read only the menu bar on the requested display. No AX actions or synthetic clicks.
+    /// A button may exist in the tree while clipped, disabled or covered by another window.
+    static func nativeEntry(on display: MenuBarDisplay, agent: pid_t?) -> NativeMenuBarEntry {
+        guard AXIsProcessTrusted() else { return .unknown }
+        guard let agent else { return .missing }
+        let host = AXUIElementCreateApplication(agent)
+        _ = AXUIElementSetMessagingTimeout(host, 0.12)
+        guard let windows = attribute(host, kAXWindowsAttribute) as? [AXUIElement] else { return .unknown }
+        var matched = false
+        for window in windows {
+            guard !Task.isCancelled else { return .unknown }
+            guard isBarWindow(window), let bar = frame(window), matchesDisplay(bar, display),
+                  let nodes = attribute(window, kAXChildrenAttribute) as? [AXUIElement] else { continue }
+            matched = true
+            for node in nodes where process(of: node) == agent {
+                guard let rect = overflowFrame(node, agent: agent), rect.width > 1, rect.height > 1 else { continue }
+                let center = CGPoint(x: rect.midX, y: rect.midY)
+                if display.statusArea.contains(center), let hit = overflowHit(at: center, on: display, agent: agent),
+                   hit.intersects(rect) { return .systemArrow }
+            }
+            // With room to spare MenuBarAgent can host the XTools item without
+            // giving its local NSStatusBarButton a usable window.
+            for node in nodes {
+                guard !Task.isCancelled else { return .unknown }
+                guard let box = frame(node), box.width > 1, box.height > 1,
+                      display.statusArea.contains(CGPoint(x: box.midX, y: box.midY)),
+                      let owner = statusElement(in: node, depth: 3), process(of: owner) == getpid() else { continue }
+                return .appIcon
+            }
+        }
+        return matched ? .missing : .unknown
+    }
+
     static func commandsForHiddenItem(_ item: MenuBarItem, on screen: CGRect) -> [MenuBarCommand] {
         guard AXIsProcessTrusted(), !isOnMenuBar(item, on: screen) else { return [] }
         let menu = children(of: item.element).first { string($0, kAXRoleAttribute) == kAXMenuRole }
@@ -156,8 +189,8 @@ enum MenuBarItems {
     private static func overflowFrame(_ element: AXUIElement, agent: pid_t) -> CGRect? {
         guard process(of: element) == agent, string(element, kAXRoleAttribute) == kAXButtonRole,
               attribute(element, kAXEnabledAttribute) as? Bool != false,
-              let text = string(element, kAXDescriptionAttribute),
-              SystemMenuBarOverflow.action(for: text) != nil else { return nil }
+              SystemMenuBarOverflow.action(identifier: string(element, kAXIdentifierAttribute),
+                                           label: string(element, kAXDescriptionAttribute)) != nil else { return nil }
         return frame(element)
     }
 

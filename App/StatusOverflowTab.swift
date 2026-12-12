@@ -1,5 +1,20 @@
 import AppKit
 
+/// A transient layout gap while the native menu bar animates should not
+/// produce a second button. An enabled native entry wins immediately.
+struct NativeEntryCheck {
+    private var missedOnce = false
+    private(set) var entry: NativeMenuBarEntry = .unknown
+
+    mutating func accept(_ sample: NativeMenuBarEntry) {
+        if sample != .missing || missedOnce { entry = sample }
+        missedOnce = sample == .missing
+    }
+
+    var confirmingAbsence: Bool { missedOnce && entry != .missing }
+    var needsTab: Bool { entry == .missing }
+}
+
 /// The OS owns the order of status items. Keep this alternative below the bar,
 /// without drawing on top of another app's icon or moving the user's items.
 enum StatusOverflowLayout {

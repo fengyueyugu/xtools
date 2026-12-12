@@ -7,13 +7,28 @@ struct MenuBarSettingsView: View {
     let authorize: () -> Void
     let preview: (MenuBarDisplay) -> Void
 
+    private var entryDescription: String {
+        switch preferences.nativeEntry {
+        case .systemArrow: return "系统双箭头 « 可用，已自动收起顶部备用按钮。"
+        case .appIcon: return "菜单栏中的 XTools 图标可用，已自动收起顶部备用按钮。"
+        case .missing: return "当前无法使用菜单栏入口，已显示顶部备用按钮 «。"
+        case .unknown:
+            if #available(macOS 27, *), preferences.showOverflowTab,
+               [.unconfirmed, .obscured].contains(preferences.presence) {
+                return trusted ? "正在确认系统双箭头是否可用。也可以从 Dock 展开隐藏图标。"
+                    : "需要辅助功能权限才能判断系统双箭头是否可用。"
+            }
+            return preferences.presence.text
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Label("XTools 菜单栏入口", systemImage: "menubar.rectangle").font(.headline)
                     Spacer()
-                    if preferences.presence == .obscured || preferences.presence == .registered {
+                    if preferences.nativeEntry != .unknown || preferences.presence == .obscured || preferences.presence == .registered {
                         Button(MenuBarLabels.feature) {
                             if let display = preferences.displays.first(where: { $0.id == preferences.selectedDisplay })
                                 ?? preferences.displays.first { preview(display) }
@@ -27,18 +42,19 @@ struct MenuBarSettingsView: View {
                         }
                     }
                 }
-                Toggle("在 XTools 图标内显示双箭头", isOn: Binding(
+                Toggle("在菜单栏的 XTools 图标内显示双箭头 «", isOn: Binding(
                     get: { preferences.showChevrons }, set: preferences.setChevrons))
                     .toggleStyle(.switch).controlSize(.small)
-                Toggle("图标被挤出时，在屏幕顶部显示备用按钮", isOn: Binding(
+                Toggle("仅在菜单栏入口不可用时显示顶部备用按钮 «", isOn: Binding(
                     get: { preferences.showOverflowTab }, set: preferences.setOverflowTab))
                     .toggleStyle(.switch).controlSize(.small)
-                Text(preferences.presence.text).font(.callout).fixedSize(horizontal: false, vertical: true)
-                if preferences.showOverflowTab && [.obscured, .unconfirmed].contains(preferences.presence) {
+                Text(entryDescription).font(.callout).fixedSize(horizontal: false, vertical: true)
+                if preferences.showOverflowTab && (preferences.nativeEntry == .missing ||
+                    (ProcessInfo.processInfo.operatingSystemVersion.majorVersion < 27 && [.obscured, .unconfirmed].contains(preferences.presence))) {
                     Text("拖动顶部按钮可调整位置，左键展开图标，右键打开工具菜单。")
                         .font(.caption).workbenchSecondaryText()
                 }
-                if #available(macOS 26.0, *), preferences.presence != .obscured {
+                if #available(macOS 26.0, *), preferences.presence == .hidden {
                     Text("系统设置 → 菜单栏 → 允许在菜单栏中显示，确认已开启 XTools。")
                         .font(.caption).workbenchSecondaryText()
                 }

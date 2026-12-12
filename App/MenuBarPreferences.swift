@@ -69,6 +69,10 @@ struct MenuBarDisplaySettings: Codable, Equatable {
     }
 }
 
+enum NativeMenuBarEntry: Equatable {
+    case systemArrow, appIcon, missing, unknown
+}
+
 enum StatusItemPresence: Equatable {
     case registered, hidden, unconfirmed, obscured
 
@@ -94,6 +98,7 @@ enum StatusItemPresence: Equatable {
     var refreshEntry: (() -> Void)?
     var onGlyphChange: (() -> Void)?
     @Published private(set) var presence: StatusItemPresence = .unconfirmed
+    @Published private(set) var nativeEntry: NativeMenuBarEntry = .unknown
     @Published private(set) var showChevrons: Bool
     @Published private(set) var showOverflowTab: Bool
 
@@ -122,6 +127,10 @@ enum StatusItemPresence: Equatable {
 
     func updatePresence(_ next: StatusItemPresence) {
         if presence != next { presence = next }
+    }
+
+    func updateNativeEntry(_ entry: NativeMenuBarEntry) {
+        if nativeEntry != entry { nativeEntry = entry }
     }
 
     init(defaults: UserDefaults = .standard) {

@@ -15,6 +15,28 @@ extension FirstInstallTests {
         precondition(glyph.isTemplate && glyph.size.width <= 18 && glyph.size.height <= 18)
         let off = XToolsStatusItem.icon(chevrons: false)
         precondition(glyph.tiffRepresentation != off.tiffRepresentation && glyph.tiffRepresentation != nil)
+        // At mid-height the left tips have ink; near the upper arms the ink moves right.
+        let bitmap = glyph.representations.compactMap { $0 as? NSBitmapImageRep }.first { $0.pixelsWide == 36 }!
+        func alpha(_ x: Int, _ y: Int) -> CGFloat { bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0 }
+        precondition(alpha(11, 18) > alpha(16, 18) && alpha(16, 12) > alpha(11, 12))
+        var probe = NativeEntryCheck()
+        precondition(!probe.needsTab)
+        probe.accept(.systemArrow)
+        probe.accept(.missing)
+        precondition(!probe.needsTab && probe.confirmingAbsence)
+        probe.accept(.systemArrow)
+        precondition(!probe.needsTab && !probe.confirmingAbsence)
+        probe.accept(.missing)
+        probe.accept(.missing)
+        precondition(probe.needsTab)
+        probe.accept(.systemArrow)
+        precondition(!probe.needsTab)
+        probe.accept(.missing)
+        probe.accept(.appIcon)
+        precondition(!probe.needsTab)
+        probe.accept(.unknown)
+        precondition(!probe.needsTab)
+        print("PASS: left chevrons, native overflow priority, two misses before fallback, immediate recovery")
         let display = MenuBarDisplay(id: "air", name: "Air", frame: CGRect(x: 0, y: 0, width: 1470, height: 956),
             visibleFrame: CGRect(x: 0, y: 60, width: 1470, height: 862),
             bounds: CGRect(x: 0, y: 0, width: 1470, height: 956), barHeight: 34,

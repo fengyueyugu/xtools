@@ -87,6 +87,10 @@ precondition(unknown.visible.isEmpty && unknown.hidden.isEmpty)
 precondition(SystemMenuBarOverflow.action(for: "显示隐藏菜单栏项目") == .expand)
 precondition(SystemMenuBarOverflow.action(for: "Hide Menu Bar Items") == .collapse)
 precondition(SystemMenuBarOverflow.action(for: "更多") == nil)
+precondition(SystemMenuBarOverflow.action(identifier: "menu-bar-overflow-indicator", label: nil) == .expand)
+precondition(SystemMenuBarOverflow.action(identifier: "menu-bar-overflow-indicator-expanded", label: nil) == .collapse)
+precondition(SystemMenuBarOverflow.action(identifier: nil, label: "显示隐藏菜单栏项目") == .expand)
+precondition(SystemMenuBarOverflow.action(identifier: "menu-bar-other", label: "其他") == nil)
 
 MainActor.assumeIsolated {
     let suite = "local.xtools.menu-bar-tests.\(UUID().uuidString)"

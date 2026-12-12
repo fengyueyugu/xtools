@@ -8,6 +8,7 @@ struct VersionUpdatePanel: View {
     }
 
     private static let releases = [
+        Release(id: "0.2.4", title: "优先使用系统双箭头", detail: "macOS 27 上，系统双箭头可用时会自动收起顶部备用按钮。XTools 双箭头统一朝左。"),
         Release(id: "0.2.3", title: "展开隐藏图标", detail: "工作台和 Dock 右键菜单统一使用「展开隐藏图标」。在快捷操作中搜索旧名称也能找到配置页。"),
         Release(id: "0.2.2", title: "菜单栏空间不足时的备用入口", detail: "图标被挤出时，屏幕顶部显示可拖动的备用按钮。可在「展开隐藏图标」中关闭或指定全局快捷键，也可从 Dock 右键菜单展开图标。"),
         Release(id: "0.2.1", title: "首次安装、菜单栏与在线更新", detail: "可直接重新申请权限，单独显示截图与辅助功能状态。为 macOS 26 增加紧凑双箭头及图标恢复。支持检查 GitHub 最新源码版，验签、本机编译并重启。"),
