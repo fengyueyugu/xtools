@@ -59,10 +59,7 @@ struct ControlCenter: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 Image(nsImage: Brand.mark(size: 43)).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("XTools").font(.system(size: 22, weight: .semibold, design: .rounded))
-                    Text("v" + model.version).font(.system(size: 11, weight: .medium, design: .monospaced)).workbenchSecondaryText()
-                }
+                Text("XTools").font(.system(size: 22, weight: .semibold, design: .rounded))
             }.padding(.leading, 6).padding(.bottom, 10)
             ScrollView {
                 nav(.overview)
@@ -76,19 +73,16 @@ struct ControlCenter: View {
             }.scrollIndicators(.automatic)
             Divider().padding(.vertical, 8)
             nav(.settings)
-            Button {
-                showingVersionHistory = true
-            } label: {
-                Label("版本与更新", systemImage: "arrow.clockwise.circle")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }.buttonStyle(.plain).padding(.horizontal, 11).padding(.vertical, 7)
             HStack(spacing: 8) {
                 Text("外观").font(.callout)
                 Spacer(minLength: 4)
                 AppearancePicker().frame(width: 104)
             }
             .padding(.horizontal, 7).padding(.top, 10)
-
+            SidebarVersionButton(version: model.version, updater: model.onlineUpdater) {
+                showingVersionHistory = true
+            }
+            .padding(.top, 8)
         }
         .padding(12).frame(width: 190)
         .modifier(WorkbenchSurface(radius: 24, tint: accent.opacity(0.06)))
@@ -270,5 +264,38 @@ struct ControlCenter: View {
             Spacer()
             Button("查看权限") { model.refresh(); model.showingPermissions = true }
         }.padding(.horizontal,12).padding(.vertical,8)
+    }
+}
+
+private struct SidebarVersionButton: View {
+    let version: String
+    @ObservedObject var updater: OnlineUpdateController
+    let show: () -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let hasUpdate = updater.phase.hasNewVersion
+        Button(action: show) {
+            HStack(spacing: 6) {
+                Text("v" + version)
+                    .font(.system(size: 12, weight: .medium, design: .monospaced))
+                    .workbenchSecondaryText()
+                if hasUpdate {
+                    Text("new")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .foregroundStyle(Color(nsColor: .windowBackgroundColor))
+                        .padding(.horizontal, 5).padding(.vertical, 1)
+                        .background(WorkbenchColors.accent(for: scheme), in: Capsule())
+                        .offset(y: -2)
+                }
+            }
+            .padding(.horizontal, 7)
+            .frame(minWidth: 92, minHeight: 26, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(WorkbenchPress())
+        .help("版本与更新")
+        .accessibilityLabel("版本与更新，v" + version)
+        .accessibilityValue(hasUpdate ? "有新版本" : "")
     }
 }

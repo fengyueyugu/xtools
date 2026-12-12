@@ -13,6 +13,13 @@ enum OnlineUpdatePhase: Equatable, Sendable {
     case offline(String)
     case failed(String)
 
+    var hasNewVersion: Bool {
+        switch self {
+        case .updateAvailable, .downloading, .readyToInstall, .installing: true
+        case .idle, .checking, .unavailable, .upToDate, .offline, .failed: false
+        }
+    }
+
     var label: String {
         switch self {
         case .idle: return "就绪"
