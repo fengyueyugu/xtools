@@ -13,6 +13,7 @@ import SwiftUI
     }
 
     private let copy: (CaptureResult) throws -> Void
+    private let copyCard: (CaptureResult) async throws -> Void
     private let save: (CaptureResult) async throws -> Void
     private let reveal: (CaptureResult) throws -> Void
     private let background: (CaptureResult) -> Void
@@ -38,13 +39,15 @@ import SwiftUI
     private var timer: Task<Void, Never>?
     var ownsBackgroundFocus: Bool { backgroundWindow != nil || returningFromBackground }
 
-    init(copy: @escaping (CaptureResult) throws -> Void, save: @escaping (CaptureResult) async throws -> Void,
+    init(copy: @escaping (CaptureResult) throws -> Void, copyCard: @escaping (CaptureResult) async throws -> Void,
+         save: @escaping (CaptureResult) async throws -> Void,
          reveal: @escaping (CaptureResult) throws -> Void, background: @escaping (CaptureResult) -> Void,
          pinnedChanged: @escaping (Int) -> Void, reportError: @escaping (String) -> Void,
          edit: @escaping (CaptureResult, NSScreen?) -> Void = { _, _ in },
          recognizeText: ((CaptureResult) -> Void)? = nil,
          stageToShelf: ((CaptureResult) async throws -> Void)? = nil) {
         self.copy = copy
+        self.copyCard = copyCard
         self.save = save
         self.reveal = reveal
         self.background = background
@@ -63,6 +66,7 @@ import SwiftUI
         suspended = true
         hovering = false
         pauseTimer()
+        (card?.contentView as? CaptureCardView)?.dragView.cancelPreparation()
         card?.orderOut(nil)
         pins.forEach { $0.window.orderOut(nil) }
         backgroundWindow?.orderOut(nil)
@@ -87,6 +91,7 @@ import SwiftUI
         cardAction = nil
         actionID = nil
         pauseTimer()
+        (card?.contentView as? CaptureCardView)?.dragView.cancelPreparation()
         card?.close()
         card = nil
         cardResult = nil
@@ -127,9 +132,7 @@ import SwiftUI
             cardView.copy = { [weak self, weak cardView] in
                 guard let self, let cardView else { return }
                 self.perform(result, view: cardView, progress: "正在复制…") {
-                    let prepared = try await result.preparingTransfer()
-                    try Task.checkCancellation()
-                    try self.copy(prepared)
+                    try await self.copyCard(result)
                     return "已复制截图"
                 }
             }
@@ -552,20 +555,58 @@ import SwiftUI
 
     required init?(coder: NSCoder) { nil }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) { start = event.locationInWindow }
-    override func mouseUp(with event: NSEvent) { start = nil }
+    private var preparation: Task<Void, Never>?
+    private var prepared: CaptureDragFile?
+    private var pendingEvent: NSEvent?
+
+    override func mouseDown(with event: NSEvent) {
+        cancelPreparation()
+        start = event.locationInWindow
+        preparation = Task { [weak self, result] in
+            do {
+                let payload = try await CaptureWorker.shared.run { try CaptureDragFile(result: result) }
+                guard let self, !Task.isCancelled, self.start != nil, self.window?.isVisible == true else {
+                    payload.finish(accepted: false)
+                    return
+                }
+                self.prepared = payload
+                self.startWhenReady()
+            } catch { if !Task.isCancelled { self?.onError?(error.localizedDescription) } }
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) { cancelPreparation() }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil { cancelPreparation() }
+    }
+
+    func cancelPreparation() {
+        preparation?.cancel()
+        preparation = nil
+        prepared?.finish(accepted: false)
+        prepared = nil
+        pendingEvent = nil
+        start = nil
+    }
 
     override func mouseDragged(with event: NSEvent) {
         guard let start, file == nil, hypot(event.locationInWindow.x - start.x, event.locationInWindow.y - start.y) >= 4 else { return }
-        self.start = nil
-        do {
-            let payload = try CaptureDragFile(result: result)
-            file = payload
-            let item = NSDraggingItem(pasteboardWriter: payload.url as NSURL)
-            item.setDraggingFrame(bounds, contents: image)
-            onBegin?(self)
-            beginDraggingSession(with: [item], event: event, source: self)
-        } catch { onError?(error.localizedDescription) }
+        pendingEvent = event
+        startWhenReady()
+    }
+
+    private func startWhenReady() {
+        guard let event = pendingEvent, let payload = prepared, window?.isVisible == true else { return }
+        file = payload
+        prepared = nil
+        pendingEvent = nil
+        start = nil
+        let item = NSDraggingItem(pasteboardWriter: payload.url as NSURL)
+        item.setDraggingFrame(bounds, contents: image)
+        onBegin?(self)
+        beginDraggingSession(with: [item], event: event, source: self)
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {

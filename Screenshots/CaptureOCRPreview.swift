@@ -176,7 +176,7 @@ final class CaptureOCRPreview: NSObject, NSWindowDelegate {
         countLabel?.stringValue = "\(initialText.count) 字 · \(lines.count) 行"
         statusLabel?.stringValue = ""
         updateActions()
-        bringToFront(focusTextView: true)
+        if panel?.isKeyWindow == true, let textView { panel?.makeFirstResponder(textView) }
     }
 
     func presentFailure(request: OCRRequest, message: String, previousApp: NSRunningApplication? = nil) {
@@ -201,7 +201,7 @@ final class CaptureOCRPreview: NSObject, NSWindowDelegate {
         countLabel?.stringValue = "0 字"
         statusLabel?.stringValue = ""
         copyButton?.isEnabled = false
-        bringToFront(focusTextView: false)
+        updateActions()
     }
 
     private func ensurePanel(previousApp: NSRunningApplication?, generation: UInt64) {
@@ -517,7 +517,7 @@ final class CaptureOCRPreview: NSObject, NSWindowDelegate {
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        guard activeGeneration != nil, !NSApp.isActive else { return }
+        guard activeGeneration != nil, exportTask == nil else { return }
         dismiss(restoreFocus: false)
         onUserCancel?()
     }

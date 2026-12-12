@@ -70,7 +70,10 @@ import Combine
         shelfObservation = shelfPanel.store.$items.map(\.count).removeDuplicates().sink { [weak self] in
             self?.model.shelfCount = $0
         }
-        model.shelfItemCountProvider = { [weak self] in self?.shelfPanel.store.items.count ?? 0 }
+        model.shelfItemCountProvider = { [weak self] in
+            guard let store = self?.shelfPanel.store else { return 0 }
+            return store.items.count + (store.hasPendingWrites ? 1 : 0)
+        }
         model.workbenchFocusedProvider = { [weak self] in self?.window?.isKeyWindow == true }
         model.screenshots.onRecordingState = { [weak self] state in
             self?.updateRecordingIndicator(state)

@@ -90,7 +90,7 @@ final class ShelfPanel: NSObject, NSWindowDelegate {
         panel?.close()
         panel = nil
         store.cleanupSession()
-        drag.cleanupAllLeases()
+        drag.shutdown()
     }
 }
 

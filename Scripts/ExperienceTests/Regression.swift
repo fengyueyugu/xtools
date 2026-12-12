@@ -80,6 +80,14 @@ import Foundation
         try await store.stage(second)
         check(store.items.count == 1 && store.validatedItems().count == 1, "新版不复用旧文字")
         try await store.stage(second, text: "修订后")
+        do {
+            try await store.stage(first, text: text)
+            check(false, "迟到的旧图不能覆盖已更新成品")
+        } catch ShelfError.staleRevision {}
+        if let staged = store.items.first {
+            try Data("changed".utf8).write(to: staged.fileURL, options: .atomic)
+            check(!store.validatedItems().contains(where: { $0.id == staged.id }), "被替换的临时成品不得交付")
+        }
         let saturated = ShelfStore(maxItems: 1)
         defer { saturated.cleanupSession() }
         do {
@@ -131,6 +139,7 @@ import Foundation
         try scrollingUndo()
         try suppressedPress()
         scrubAndRecord()
+        try await resumeVideo()
         try await freshShortcuts()
         targets()
         quietApps()

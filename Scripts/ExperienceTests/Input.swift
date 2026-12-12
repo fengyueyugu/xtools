@@ -8,6 +8,29 @@ private final class TestSlot: HotKeySlotRegistrar {
 }
 
 extension ExperienceTests {
+    static func resumeVideo() async throws {
+        let controller = ShortRecordingController(durationLoader: { _ in 15 })
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let url = scratch.appendingPathComponent("recording.mp4")
+        let token = controller.beginSession(stopStream: {}, finalize: {url})!
+        controller.markFirstFrameArrived(token: token)
+        controller.stop()
+        for _ in 0..<80 where !controller.state.isReviewing { try await Task.sleep(for: .milliseconds(5)) }
+        guard case .review(let id, _, _) = controller.state else { check(false, "应进入回看态"); return }
+        let draft = ShortRecordingController.ReviewDraft(assetID: id, start: 2, end: 11, position: 8, savedURL: nil)
+        controller.saveDraft(draft)
+        controller.saveDraft(.init(assetID: UUID(), start: 0, end: 15, position: 0, savedURL: nil))
+        check(controller.draft == draft, "保留裁剪范围与播放头，不接受其他素材的草稿")
+        check(controller.beginExport(assetID: id) && !controller.beginExport(assetID: id), "同一时间只导出一份")
+        controller.dismissReview()
+        check(controller.state.isReviewing, "导出期间不可丢弃原片")
+        controller.endExport()
+        controller.dismissReview()
+        check(controller.state == .idle && controller.draft == nil, "丢弃后清除草稿")
+    }
+
     static func scrubAndRecord() {
         var sent: [(Double, Bool)] = []
         var completions: [@MainActor () -> Void] = []

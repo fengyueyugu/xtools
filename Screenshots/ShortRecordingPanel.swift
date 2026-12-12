@@ -132,6 +132,8 @@ final class ShortRecordingPanel: NSObject, NSWindowDelegate {
             .store(in: &cancellables)
     }
 
+    var isVisible: Bool { panel?.isVisible == true }
+
     func show() {
         if panel == nil {
             let p = NSPanel(
@@ -223,6 +225,8 @@ final class ShortRecordingPanel: NSObject, NSWindowDelegate {
             panel = nil
         }
     }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool { !controller.exporting }
 
     func windowWillClose(_ notification: Notification) {
         borderOverlay.hide()
@@ -450,6 +454,7 @@ private struct ShortRecordingPanelView: View {
     @State private var exportStatus: String?
     @State private var savedURL: URL?
     @State private var isExporting = false
+    @State private var confirmDiscard = false
     @State private var player: AVPlayer?
     @State private var thumbnails: [NSImage] = []
     @State private var loadedAssetID: UUID?
@@ -526,7 +531,7 @@ private struct ShortRecordingPanelView: View {
         VStack(alignment: .leading, spacing: 14) {
             // Header
             HStack(alignment: .center, spacing: 10) {
-                SymbolTile(symbol: "scissors", tint: FeatureTint.recording, size: 28)
+                SymbolTile(symbol: "scissors", tint: FeatureTint.device, size: 28)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("剪辑与保存视频").font(.system(size: 15, weight: .semibold))
                     Text(String(format: "总长 %.1fs · 当前保留 %.1fs（%.1fs → %.1fs）",
@@ -535,6 +540,12 @@ private struct ShortRecordingPanelView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
+                Label("拖出 MP4", systemImage: "hand.draw")
+                    .font(.callout.weight(.medium))
+                    .padding(.horizontal, 12).padding(.vertical, 7)
+                    .background(.quaternary, in: Capsule())
+                    .onDrag { dragClip(url: url, range: trimStart...clampedEnd) }
+                    .help("拖出当前裁剪范围的 MP4")
             }
             .padding(.top, 14)
 
@@ -615,11 +626,15 @@ private struct ShortRecordingPanelView: View {
 
                 Spacer()
 
-                Button("丢弃片段") {
-                    teardownPlayer()
-                    controller.dismissReview(deleteSource: true)
-                    onClose()
-                }
+                Button("丢弃片段") { confirmDiscard = true }
+                    .confirmationDialog("丢弃本次录制和裁剪草稿？", isPresented: $confirmDiscard) {
+                        Button("丢弃片段", role: .destructive) {
+                            teardownPlayer()
+                            controller.dismissReview(deleteSource: true)
+                            onClose()
+                        }
+                        Button("取消", role: .cancel) {}
+                    }
                 .disabled(isExporting)
 
                 Button("稍后剪辑") {
@@ -643,6 +658,13 @@ private struct ShortRecordingPanelView: View {
                 .disabled(isExporting)
             }
         }
+        .disabled(isExporting)
+        .onChange(of: trimStart) { _, current in
+            if controller.draft?.start != current { savedURL = nil; exportStatus = nil }
+        }
+        .onChange(of: trimEnd) { _, current in
+            if controller.draft?.end != current { savedURL = nil; exportStatus = nil }
+        }
         .onAppear {
             prepareReviewIfNeeded(assetID: assetID, url: url, duration: duration)
         }
@@ -662,10 +684,11 @@ private struct ShortRecordingPanelView: View {
         guard loadedAssetID != assetID else { return }
         teardownPlayer()
         loadedAssetID = assetID
-        trimStart = 0
-        trimEnd = duration
-        exportStatus = nil
-        savedURL = nil
+        let draft = controller.draft.flatMap { $0.assetID == assetID ? $0 : nil }
+        trimStart = draft?.start ?? 0
+        trimEnd = draft?.end ?? duration
+        savedURL = draft?.savedURL
+        exportStatus = savedURL.map { "已保存到 " + $0.lastPathComponent }
         thumbnails = []
 
         let avPlayer = AVPlayer(url: url)
@@ -678,7 +701,8 @@ private struct ShortRecordingPanelView: View {
                 Task { @MainActor in done() }
             }
         }
-        currentTime = 0
+        currentTime = draft?.position ?? 0
+        if currentTime > 0 { scrubber.move(to: currentTime, final: true) }
         periodicTimeObserver = avPlayer.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.05, preferredTimescale: 600),
             queue: .main
@@ -720,6 +744,9 @@ private struct ShortRecordingPanelView: View {
     }
 
     private func teardownPlayer() {
+        if let id = loadedAssetID {
+            controller.saveDraft(.init(assetID: id, start: trimStart, end: trimEnd, position: currentTime, savedURL: savedURL))
+        }
         thumbnailsTask?.cancel()
         thumbnailsTask = nil
         thumbnails = []
@@ -740,6 +767,33 @@ private struct ShortRecordingPanelView: View {
         loadedAssetID = nil
     }
 
+    private func dragClip(url: URL, range: ClosedRange<TimeInterval>) -> NSItemProvider {
+        let item = NSItemProvider()
+        item.suggestedName = "XTools-Recording.mp4"
+        do {
+            // A private clone lets the receiver finish even after this review is discarded.
+            let source = try RecordingFileLease(sourceURL: url, suggestedName: "source.mp4")
+            source.finish(accepted: true)
+            item.registerFileRepresentation(forTypeIdentifier: UTType.mpeg4Movie.identifier, fileOptions: [],
+                                            visibility: .all) { completion in
+                let progress = Progress(totalUnitCount: 1)
+                let task = Task {
+                    do {
+                        let output = source.directory.appendingPathComponent("XTools-\(UUID().uuidString.prefix(8)).mp4")
+                        try Task.checkCancellation()
+                        _ = try await ShortRecordingOutput.exportTrimmed(source.url, range: range, to: output)
+                        try Task.checkCancellation()
+                        progress.completedUnitCount = 1
+                        completion(output, false, nil)
+                    } catch { completion(nil, false, error) }
+                }
+                progress.cancellationHandler = { task.cancel() }
+                return progress
+            }
+        } catch { exportStatus = error.localizedDescription }
+        return item
+    }
+
     private func saveVideo(sourceURL: URL, duration: TimeInterval) {
         let panel = NSSavePanel()
         let formatter = DateFormatter()
@@ -749,10 +803,12 @@ private struct ShortRecordingPanelView: View {
         guard panel.runModal() == .OK, let dest = panel.url else { return }
         let start = trimStart
         let end = min(max(trimEnd, start + 0.3), duration)
+        guard let id = loadedAssetID, controller.beginExport(assetID: id) else { return }
         isExporting = true
         savedURL = nil
         exportStatus = "正在导出剪辑后的 MP4…"
         Task {
+            defer { controller.endExport() }
             do {
                 _ = try await ShortRecordingOutput.exportTrimmed(sourceURL, range: start...end, to: dest)
                 await MainActor.run {

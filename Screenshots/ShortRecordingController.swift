@@ -58,6 +58,29 @@ final class ShortRecordingController: ObservableObject {
     @Published private(set) var statusMessage: String?
     @Published private(set) var activeRegionRect: CGRect?
 
+    struct ReviewDraft: Equatable {
+        let assetID: UUID
+        let start: Double
+        let end: Double
+        let position: Double
+        let savedURL: URL?
+    }
+    private(set) var draft: ReviewDraft?
+    private(set) var exporting = false
+
+    func saveDraft(_ draft: ReviewDraft) {
+        guard case .review(let id, _, _) = state, id == draft.assetID else { return }
+        self.draft = draft
+    }
+
+    func beginExport(assetID: UUID) -> Bool {
+        guard !exporting, case .review(let id, _, _) = state, assetID == id else { return false }
+        exporting = true
+        return true
+    }
+
+    func endExport() { exporting = false }
+
     private var sessionToken: UUID?
     private var recordingStartClock: TimeInterval?
     private let clock: () -> TimeInterval
@@ -156,6 +179,7 @@ final class ShortRecordingController: ObservableObject {
                         return
                     }
                     let dur = await self.durationLoader(url) ?? self.elapsedSeconds
+                    guard self.sessionToken == token, self.state == .finalizing else { return }
                     self.transition(to: .review(assetID: UUID(), url: url, duration: dur))
                     self.statusMessage = reason == .maxDurationReached ? "已达 60 秒上限，自动停止录制。" : "录制完成，可裁剪或保存。"
                 } catch {
@@ -168,6 +192,8 @@ final class ShortRecordingController: ObservableObject {
     }
 
     func dismissReview(deleteSource: Bool = true) {
+        guard state.isReviewing, !exporting else { return }
+        draft = nil
         if case .review(_, let url, _) = state, deleteSource {
             try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
         }
@@ -189,6 +215,7 @@ final class ShortRecordingController: ObservableObject {
             statusMessage = "需要屏幕录制权限才能短录屏。"
             return
         }
+        var starting: UUID?
         do {
             transition(to: .preparing)
             let spec = try ShortRecordingRegion.resolve(region.rect, displays: region.displays)
@@ -229,6 +256,7 @@ final class ShortRecordingController: ObservableObject {
                 }
             ) else { return }
 
+            starting = token
             recWriter.onFirstFrame = { [weak self] in
                 Task { @MainActor in
                     self?.markFirstFrameArrived(token: token)
@@ -241,6 +269,7 @@ final class ShortRecordingController: ObservableObject {
                 },
                 onError: { [weak self] err in
                     Task { @MainActor in
+                        guard self?.sessionToken == token else { return }
                         self?.stop(reason: .interrupted(err.localizedDescription))
                     }
                 }
@@ -264,9 +293,10 @@ final class ShortRecordingController: ObservableObject {
                 Task { @MainActor in self?.advanceClock(token: token) }
             }
         } catch {
+            guard starting == sessionToken else { return }
             statusMessage = error.localizedDescription
-            if let token = sessionToken {
-                abortAndCleanup(token: token, message: error.localizedDescription)
+            if let starting {
+                abortAndCleanup(token: starting, message: error.localizedDescription)
             } else { cancelSelection() }
         }
     }

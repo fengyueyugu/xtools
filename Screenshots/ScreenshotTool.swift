@@ -127,7 +127,7 @@ enum CaptureOutput {
     @Published private(set) var recent: CaptureResult?
     @Published private(set) var lastRegion: CaptureRegion?
     @Published private(set) var pinnedCount = 0
-    var ownsBackgroundFocus: Bool { presentation.ownsBackgroundFocus || isOCRPreviewOpen || isRecordingOrReviewing }
+    var ownsBackgroundFocus: Bool { presentation.ownsBackgroundFocus || isOCRPreviewOpen || shortRecordingPanel?.isVisible == true }
     @Published private(set) var needsPermission = false
     @Published var mode: CaptureMode { didSet { prefs.set(mode.rawValue, forKey: "capture.mode") } }
     @Published var format: String { didSet { prefs.set(format, forKey: "capture.format") } }
@@ -177,6 +177,12 @@ enum CaptureOutput {
     var isRecordingOrReviewing: Bool { shortRecording.state.isBusyOrReview }
     private lazy var presentation = CapturePresentation(
         copy: { [weak self] in try self?.copy($0) },
+        copyCard: { [weak self] result in
+            guard let self else { throw CancellationError() }
+            _ = try await CaptureOutput.deliverAsync(result.image, format: "png", folder: self.directory,
+                board: self.pasteboard(), cachedPNG: result.encodedPNG)
+            self.status = "已复制截图"
+        },
         save: { [weak self] in try await self?.save($0) },
         reveal: { [weak self] in try self?.reveal($0) },
         background: { [weak self] in self?.editBackground(of: $0) },
@@ -447,6 +453,7 @@ enum CaptureOutput {
         }
         busy = true
         status = "正在编辑钉图…"
+        ocrController.cancel()
         presentation.suspendForCapture()
         areaEditor = editor
         work = Task { [self] in
@@ -505,6 +512,7 @@ enum CaptureOutput {
         busy = true
         shortRecording.beginSelecting()
         status = "请框选单屏录制区域…"
+        ocrController.cancel()
         presentation.suspendForCapture()
         work = Task { [self] in
             defer {
@@ -540,6 +548,7 @@ enum CaptureOutput {
         needsPermission = false
         busy = true
         status = "请框选要识别文字的区域…"
+        ocrController.cancel()
         presentation.suspendForCapture()
         work = Task { [self] in
             defer {
@@ -550,6 +559,10 @@ enum CaptureOutput {
             do {
                 let region = try await CaptureRegionSelection.pick(purpose: .text)
                 let image = try await snapshot(region.rect)
+                try Task.checkCancellation()
+                guard NSApp.isActive || NSWorkspace.shared.frontmostApplication?.processIdentifier == previousApp?.processIdentifier else {
+                    throw CancellationError()
+                }
                 status = "正在本机识别文字…"
                 _ = ocrController.submit(image: image, source: .region)
                 let screen = CaptureDisplay.containingMost(of: region.rect, in: region.displays)
@@ -625,6 +638,7 @@ enum CaptureOutput {
         needsPermission = false
         busy = true
         status = options.delay == 0 ? "准备截屏…" : "\(options.delay) 秒后截屏…"
+        ocrController.cancel()
         presentation.suspendForCapture()
         hidden.forEach { $0.orderOut(nil) }
         work = Task { [self] in

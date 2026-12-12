@@ -37,6 +37,7 @@ final class ShelfFileDrag {
     let leaseTTL: TimeInterval
     private let now: () -> TimeInterval
     private var expiry: Task<Void, Never>?
+    private var acceptedIDs = Set<UUID>()
     private(set) var activeLeases: [UUID: ShelfDeliveryLease] = [:]
 
     var totalLeasedBytes: Int {
@@ -71,6 +72,7 @@ final class ShelfFileDrag {
         let current = now()
         let expired = activeLeases.values.filter { $0.expiresAt <= current }
         for lease in expired {
+            acceptedIDs.remove(lease.id)
             activeLeases.removeValue(forKey: lease.id)
             try? FileManager.default.removeItem(at: lease.directory)
         }
@@ -79,7 +81,7 @@ final class ShelfFileDrag {
 
     func begin(items: [ShelfItem]) throws -> ShelfDeliveryLease {
         pruneExpired()
-        guard !items.isEmpty, !items.contains(where: { $0.superseded || $0.isInvalid }) else { throw ShelfDragError.noValidItems }
+        guard !items.isEmpty, !items.contains(where: { !$0.isCurrent || $0.isInvalid }) else { throw ShelfDragError.noValidItems }
 
         let neededBytes = items.reduce(0) { $0 + $1.captureBytes }
         guard totalLeasedBytes + neededBytes <= maxLeaseBytes else {
@@ -128,6 +130,7 @@ final class ShelfFileDrag {
     }
 
     func complete(leaseID: UUID, accepted: Bool) {
+        if accepted, activeLeases[leaseID] != nil { acceptedIDs.insert(leaseID) }
         if !accepted {
             if let lease = activeLeases.removeValue(forKey: leaseID) {
                 try? FileManager.default.removeItem(at: lease.directory)
@@ -136,7 +139,19 @@ final class ShelfFileDrag {
         pruneExpired()
     }
 
+    func shutdown() {
+        expiry?.cancel()
+        expiry = nil
+        for lease in activeLeases.values where !acceptedIDs.contains(lease.id) {
+            try? FileManager.default.removeItem(at: lease.directory)
+        }
+        if acceptedIDs.isEmpty { try? FileManager.default.removeItem(at: leaseRoot) }
+        acceptedIDs.removeAll()
+        activeLeases.removeAll()
+    }
+
     func cleanupAllLeases() {
+        acceptedIDs.removeAll()
         expiry?.cancel()
         expiry = nil
         for lease in activeLeases.values {

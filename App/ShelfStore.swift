@@ -81,6 +81,18 @@ struct ShelfItem: Identifiable, Equatable, Sendable {
     let addedAt: Date
     var isInvalid: Bool
     var revision: UUID?
+    var generatedFile: ShelfFileIdentity?
+    var generatedModification: Date?
+    var isCurrent: Bool {
+        guard !superseded else { return false }
+        switch source {
+        case .finder(let identity): return identity.isStillValid()
+        case .capture(_, let url, let size):
+            guard let generatedFile, generatedFile.isStillValid(),
+                  let attrs = try? FileManager.default.attributesOfItem(atPath: url.path) else { return false }
+            return attrs[.modificationDate] as? Date == generatedModification && attrs[.size] as? Int == size
+        }
+    }
     var superseded = false
     var fileModification: TimeInterval = 0
     var isNote: Bool { captureID != nil && fileURL.pathExtension == "txt" }
@@ -97,6 +109,7 @@ struct ShelfItem: Identifiable, Equatable, Sendable {
     }
 
     var captureBytes: Int {
+        guard !superseded else { return 0 }
         switch source {
         case .capture(_, _, let bytes): return bytes
         case .finder: return 0
@@ -113,6 +126,8 @@ final class ShelfStore: ObservableObject {
     @Published var highlightedID: UUID?
     @Published private(set) var selection: Set<UUID> = []
     private var pending: [UUID: UUID] = [:]
+    private var currentRevisions: [UUID: UUID] = [:]
+    private var revisionOrder: [UUID] = []
     var hasPendingWrites: Bool { !pending.isEmpty }
 
     let sessionDirectory: URL
@@ -136,8 +151,17 @@ final class ShelfStore: ObservableObject {
     // A pinned edit invalidates both the PNG and any text derived from the previous pixels.
     func invalidateEarlierVersions(of result: CaptureResult) {
         pending.removeValue(forKey: result.id)
+        currentRevisions[result.id] = result.revision
+        revisionOrder.removeAll { $0 == result.id }
+        revisionOrder.append(result.id)
+        // Keep a bounded set of recently edited IDs in addition to active shelf entries.
+        if revisionOrder.count > 64, let index = revisionOrder.firstIndex(where: { id in
+            !items.contains { $0.captureID == id } && pending[id] == nil
+        }) {
+            currentRevisions.removeValue(forKey: revisionOrder.remove(at: index))
+        }
         for i in items.indices where items[i].captureID == result.id && items[i].revision != result.revision {
-            try? FileManager.default.removeItem(at: items[i].fileURL)
+            if items[i].isCurrent { try? FileManager.default.removeItem(at: items[i].fileURL) }
             items[i].superseded = true
             items[i].isInvalid = true
         }
@@ -145,7 +169,7 @@ final class ShelfStore: ObservableObject {
 
     private func existing(_ result: CaptureResult) -> ShelfItem? {
         items.first { $0.captureID == result.id && $0.revision == result.revision && !$0.isNote &&
-            !$0.superseded && FileManager.default.fileExists(atPath: $0.fileURL.path) }
+            $0.isCurrent }
     }
 
     // Synchronous path for headless callers. Interactive staging always goes through stage(_:text:).
@@ -176,7 +200,10 @@ final class ShelfStore: ObservableObject {
     }
 
     private func prepare(_ result: CaptureResult, text: String?) throws -> WriteJob {
-        invalidateEarlierVersions(of: result)
+        if let authoritative = currentRevisions[result.id], authoritative != result.revision {
+            throw ShelfError.staleRevision
+        }
+        if result.isEdited { invalidateEarlierVersions(of: result) }
         let old = items.filter { $0.captureID == result.id }
         if let text, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             throw ShelfError.emptyOrUnreadable("请先填写文字")
@@ -211,7 +238,7 @@ final class ShelfStore: ObservableObject {
         installed = true
         highlightedID = created[0].id
         selection = Set(created.map(\.id))
-        for old in prior { try? FileManager.default.removeItem(at: old.fileURL) }
+        for old in prior where old.isCurrent { try? FileManager.default.removeItem(at: old.fileURL) }
         return created[0]
     }
 
@@ -243,7 +270,9 @@ final class ShelfStore: ObservableObject {
                     let id = old.first { $0.isNote == (ext == "txt") }?.id ?? UUID()
                     return ShelfItem(id: id, displayName: name,
                         source: .capture(resultID: result.id, fileURL: url, byteSize: bytes.count),
-                        addedAt: Date(), isInvalid: false, revision: result.revision)
+                        addedAt: Date(), isInvalid: false, revision: result.revision,
+                        generatedFile: try ShelfFileIdentity(regularFileURL: url),
+                        generatedModification: try fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date)
                 }
                 var created = [try file(png, "png")]
                 if let note { created.append(try file(note, "txt")) }
@@ -301,8 +330,8 @@ final class ShelfStore: ObservableObject {
             if let targetIDs, !targetIDs.contains(items[idx].id) { continue }
             let ok: Bool
             switch items[idx].source {
-            case .capture(_, let url, _):
-                ok = !items[idx].superseded && FileManager.default.fileExists(atPath: url.path)
+            case .capture:
+                ok = items[idx].isCurrent
             case .finder(let identity):
                 ok = identity.isStillValid()
                 if ok {
@@ -326,7 +355,7 @@ final class ShelfStore: ObservableObject {
         selection.subtract(ids)
         items.removeAll { ids.contains($0.id) }
         for item in removed {
-            if case .capture(_, let url, _) = item.source {
+            if case .capture(_, let url, _) = item.source, item.isCurrent {
                 try? FileManager.default.removeItem(at: url)
             }
         }

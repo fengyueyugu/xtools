@@ -127,7 +127,6 @@ final class ShortRecordingWriter: @unchecked Sendable {
                 writer.startSession(atSourceTime: pts)
                 sessionStarted = true
                 firstPTS = pts
-                onFirstFrame?()
             }
 
             let compatInput = videoInput as AnyObject
@@ -143,6 +142,7 @@ final class ShortRecordingWriter: @unchecked Sendable {
 
             lastPTS = pts
             appendedFrameCount += 1
+            if appendedFrameCount == 1 { onFirstFrame?() }
 
             // Periodically check file size limit
             if appendedFrameCount % 15 == 0,
