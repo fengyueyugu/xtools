@@ -124,7 +124,7 @@ import AppKit
         item.length = showDot ? NSStatusItem.variableLength : NSStatusItem.squareLength
         button.attributedTitle = showDot ? NSAttributedString(string: "●", attributes: [.foregroundColor: NSColor.systemRed])
                                          : NSAttributedString(string: "")
-        button.toolTip = recording ? "XTools · 正在录制，右键停止" : "XTools · 点击\(MenuBarLabels.feature) · 右键打开工具菜单"
+        button.toolTip = recording ? "XTools · 正在录制，右键停止" : "XTools · 点击打开\(MenuBarLabels.feature) · 右键打开工具菜单"
         button.setAccessibilityLabel(recording ? "XTools 正在录制视频" : "XTools · \(MenuBarLabels.feature)")
         button.target = self
         button.action = #selector(press(_:))

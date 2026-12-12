@@ -7,7 +7,7 @@ private extension ToolPage {
         case .overview: ""
         case .settings: "快捷操作、启动选项与可携带配置。"
         case .windowGather: "把应用汇聚到不同桌面，按布局平铺或在顶部浮动栏切换。"
-        case .menuBar: "找回被刘海挡住或挤出菜单栏的图标，点一下就能使用。"
+        case .menuBar: "查看菜单栏中被遮挡的图标，或按显示器浏览全部图标。"
         case .gestures: "为触控板手势绑定快捷键，按应用分别生效。"
         case .shortcuts: "查询任意组合键的归属与冲突，或打开当前应用速查。"
         case .finder: "把文件操作放进 Finder 的上下文菜单。"

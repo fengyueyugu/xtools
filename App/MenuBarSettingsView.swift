@@ -15,7 +15,7 @@ struct MenuBarSettingsView: View {
         case .unknown:
             if #available(macOS 27, *), preferences.showOverflowTab,
                [.unconfirmed, .obscured].contains(preferences.presence) {
-                return trusted ? "正在确认系统双箭头是否可用。也可以从 Dock 展开隐藏图标。"
+                return trusted ? "正在确认系统双箭头是否可用。也可以从 Dock 打开「\(MenuBarLabels.feature)」。"
                     : "需要辅助功能权限才能判断系统双箭头是否可用。"
             }
             return preferences.presence.text
@@ -26,7 +26,7 @@ struct MenuBarSettingsView: View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Label("XTools 菜单栏入口", systemImage: "menubar.rectangle").font(.headline)
+                    Label("XTools 入口", systemImage: "menubar.rectangle").font(.headline)
                     Spacer()
                     if preferences.nativeEntry != .unknown || preferences.presence == .obscured || preferences.presence == .registered {
                         Button(MenuBarLabels.feature) {

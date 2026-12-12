@@ -25,6 +25,8 @@ struct QuickAction: Identifiable {
             if needle.isEmpty || action.title.localizedCaseInsensitiveContains(needle) ||
                 action.id.localizedCaseInsensitiveContains(needle) { return true }
             // Retain the previous search terms without displaying the old name.
+            if (action.id == "page.menuBar" || action.target == .menuBar) &&
+                "展开隐藏图标".localizedCaseInsensitiveContains(needle) { return true }
             if action.id == "page.menuBar" { return "菜单栏设置".localizedCaseInsensitiveContains(needle) }
             if action.target == .menuBar { return "展开菜单栏图标".localizedCaseInsensitiveContains(needle) }
             return false

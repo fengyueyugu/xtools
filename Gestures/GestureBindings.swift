@@ -170,7 +170,7 @@ struct XToolsCommand: Hashable, Codable, Sendable {
         case .repeatCapture: return "重复上次截图"
         case .restoreWorkspace: return "恢复工作区"
         case .showFrontAppShortcuts: return "当前应用快捷键速查"
-        case .toggleMenuBar: return "展开或收起隐藏图标"
+        case .toggleMenuBar: return "展开或收起状态栏图标"
         }
     }
 }

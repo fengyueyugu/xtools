@@ -184,7 +184,7 @@ struct MenuBarExpansionLayout {
     private func makePanel() -> MenuBarPanelWindow {
         let window = MenuBarPanelWindow(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                                         backing: .buffered, defer: false)
-        window.title = "菜单栏图标"
+        window.title = MenuBarLabels.feature
         window.identifier = NSUserInterfaceItemIdentifier("XToolsMenuBarExpansion")
         window.isOpaque = false
         window.backgroundColor = .clear
@@ -375,7 +375,7 @@ private struct MenuBarExpansionView: View {
             HStack(spacing: 8) {
                 Image(systemName: "menubar.rectangle").workbenchSecondaryText().accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("菜单栏图标").font(.system(size: 14, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                    Text(MenuBarLabels.feature).font(.system(size: 14, weight: .semibold)).accessibilityAddTraits(.isHeader)
                     Text(state.displayName).font(.caption).workbenchSecondaryText().lineLimit(1)
                 }
                 Spacer()

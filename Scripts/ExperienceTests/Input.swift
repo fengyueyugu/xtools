@@ -104,10 +104,12 @@ extension ExperienceTests {
             QuickAction(ShortcutReviewTarget.menuBar.row, MenuBarLabels.feature, "menubar.rectangle", target: .menuBar) {},
             QuickAction("page.menuBar", MenuBarLabels.options, "menubar.rectangle") {}
         ]
-        check(ToolPage.menuBar.title == "展开隐藏图标" && ToolPage.menuBar.title == ShortcutReviewTarget.menuBar.title, "入口与快捷键名称一致")
+        check(ToolPage.menuBar.title == "状态栏图标" && ToolPage.menuBar.title == ShortcutReviewTarget.menuBar.title, "入口与快捷键名称一致")
         check(QuickAction.matches(menuActions, query: "菜单栏设置", pinned: "").map(\.id) == ["page.menuBar"], "旧配置页名称仍可搜到")
         check(QuickAction.matches(menuActions, query: "展开菜单栏图标", pinned: "").map(\.id) == ["command.toggleMenuBar"], "旧操作名称仍可搜到")
-        check(QuickAction.matches(menuActions, query: "隐藏图标", pinned: "").count == 2, "搜索新名称可以选择执行或配置")
+        for query in ["状态栏图标", "展开隐藏图标", "隐藏图标"] {
+            check(QuickAction.matches(menuActions, query: query, pinned: "").count == 2, "新旧名称均可选择执行或配置")
+        }
     }
 
     static func suppressedPress() throws {
