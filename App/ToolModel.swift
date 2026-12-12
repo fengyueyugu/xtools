@@ -5,12 +5,13 @@ import FinderSync
 import ServiceManagement
 
 enum ToolPage: String, CaseIterable, Identifiable {
-    case overview, windowGather, menuBar, gestures, shortcuts, finder, selection, screenshots, recording, ocr, fans
+    case overview, settings, windowGather, menuBar, gestures, shortcuts, finder, selection, screenshots, recording, ocr, fans
     var id: Self { self }
 
     var title: String {
         switch self {
-        case .overview: "工具概览"
+        case .overview: "工作台"
+        case .settings: "通用设置"
         case .windowGather: "窗口汇聚"
         case .menuBar: "菜单栏设置"
         case .shortcuts: "快捷键查询"
@@ -27,6 +28,7 @@ enum ToolPage: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .overview: "square.grid.2x2"
+        case .settings: "gearshape"
         case .windowGather: "macwindow.on.rectangle"
         case .menuBar: "menubar.rectangle"
         case .shortcuts: "keyboard"
@@ -43,6 +45,63 @@ enum ToolPage: String, CaseIterable, Identifiable {
 
 @MainActor final class ToolModel: ObservableObject {
     @Published var page: ToolPage = .overview
+    @Published var highlightedShortcut: String?
+    @Published var shelfCount = 0
+    @Published var actionsKey: ShortcutChord?
+    @Published var actionKeyError: String?
+    private var clearHighlight: Task<Void, Never>?
+    private let quickActionKey = CaptureHotKey(purpose: .actions)
+    var showActions: (() -> Void)?
+    var showFailure: ((String, ToolPage) -> Void)?
+    var hasExternalApp: (() -> Bool)?
+
+    static func destination(_ target: ShortcutReviewTarget) -> ToolPage {
+        switch target {
+        case .gesture: return .gestures
+        case .screenshots: return .screenshots
+        case .recording: return .recording
+        case .actions: return .settings
+        case .command(let c):
+            switch c.kind {
+            case .showFrontAppShortcuts: return .shortcuts
+            case .recognizeRegion: return .ocr
+            case .repeatCapture: return .screenshots
+            case .restoreWorkspace: return .windowGather
+            }
+        }
+    }
+
+    func revealShortcut(_ target: ShortcutReviewTarget) {
+        clearHighlight?.cancel()
+        highlightedShortcut = target.row
+        page = Self.destination(target)
+        clearHighlight = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            self?.highlightedShortcut = nil
+        }
+    }
+
+    func setActionsKey(_ key: ShortcutChord?) {
+        do {
+            try quickActionKey.replace(with: key)
+            if let key { settings.set(try JSONEncoder().encode(key), forKey: "actions.shortcut") }
+            else { settings.removeObject(forKey: "actions.shortcut") }
+            actionsKey = key
+            actionKeyError = nil
+        } catch { actionKeyError = error.localizedDescription }
+    }
+
+    var shortcutsSuspended: Bool { gestureController.testing || ShortcutRecorder.isRecording }
+
+    func dispatch(_ command: XToolsCommand, source: ToolCommandSource) -> ToolCommandOutcome {
+        let result = toolCommandDispatcher.dispatch(command, context: ToolCommandContext(
+            source: source, isPreviewMode: gestureController.testing, isRecordingShortcut: ShortcutRecorder.isRecording))
+        if case .dispatched = result { return result }
+        if !shortcutsSuspended {
+            showFailure?(Self.describe(result), Self.destination(.command(command)))
+        }
+        return result
+    }
     @Published var pendingGestureAdoption: GestureAdoptionRequest?
     var showGestureBindings: (() -> Void)?
     var toggleMenuBar: (() -> Void)?
@@ -124,7 +183,7 @@ enum ToolPage: String, CaseIterable, Identifiable {
         }
         gestureController.onToolCommand = { [weak self] command, desc in
             guard let self else { return }
-            let outcome = self.toolCommandDispatcher.dispatch(command, context: ToolCommandContext(source: .gesture))
+            let outcome = self.dispatch(command, source: .gesture)
             self.lastGestureAction = desc + " · " + Self.describe(outcome)
         }
         toolCommandDispatcher.onRecognizeRegion = { [weak self] in
@@ -140,8 +199,10 @@ enum ToolPage: String, CaseIterable, Identifiable {
         toolCommandDispatcher.onRepeatCapture = { [weak self] in
             guard let self else { return .blocked("应用未就绪") }
             guard self.screenshots.lastRegion != nil else { return .blocked("尚无上次截图选区") }
+            guard !self.screenshots.busy else { return .busy("当前正在使用截屏工具") }
+            guard CGPreflightScreenCaptureAccess() else { return .unauthorized("需要屏幕录制权限") }
             self.screenshots.repeatArea()
-            return .dispatched("已重复上次截图")
+            return .dispatched("已发起重复截图")
         }
         toolCommandDispatcher.onRestoreWorkspace = { [weak self] id in
             guard let self else { return .blocked("应用未就绪") }
@@ -152,6 +213,7 @@ enum ToolPage: String, CaseIterable, Identifiable {
         }
         toolCommandDispatcher.onShowFrontAppShortcuts = { [weak self] in
             guard let self, let show = self.onShowFrontAppShortcuts else { return .blocked("速查面板未就绪") }
+            guard self.hasExternalApp?() == true else { return .blocked("请先切换到要速查的应用") }
             show()
             return .dispatched("已打开当前应用快捷键速查")
         }
@@ -171,9 +233,18 @@ enum ToolPage: String, CaseIterable, Identifiable {
         }
         toolCommandHotKeys.onTrigger = { [weak self] command in
             guard let self else { return }
-            _ = self.toolCommandDispatcher.dispatch(command, context: ToolCommandContext(source: .hotkey))
+            _ = self.dispatch(command, source: .hotkey)
         }
         toolCommandHotKeys.loadPersisted()
+        quickActionKey.pressed = { [weak self] in
+            guard let self, !self.shortcutsSuspended else { return }
+            self.showActions?()
+        }
+        if let data = settings.data(forKey: "actions.shortcut"),
+           let key = try? JSONDecoder().decode(ShortcutChord.self, from: data) {
+            actionsKey = key
+            setActionsKey(key)
+        }
     }
 
     private static func describe(_ outcome: ToolCommandOutcome) -> String {
@@ -231,7 +302,7 @@ enum ToolPage: String, CaseIterable, Identifiable {
 
     func status(for tool: ToolPage) -> String {
         switch tool {
-        case .overview, .menuBar, .shortcuts, .screenshots, .recording, .ocr, .fans: return ""
+        case .overview, .settings, .menuBar, .shortcuts, .screenshots, .recording, .ocr, .fans: return ""
         case .windowGather:
             return windowGather.isActive ? "\(windowGather.groups.count) 个分组 · \(windowGather.assignedAppCount) 个应用" : "桌面分组与平铺"
         case .finder: return finderEnabled ? "已启用扩展" : "Finder 服务可用"

@@ -315,6 +315,8 @@ struct ShortcutInspectorView: View {
     @ObservedObject private var gestureStore = GestureBindingStore.shared
     @AppStorage("capture.shortcut") private var captureBinding: Data?
     @AppStorage("recording.shortcut") private var recordingBinding: Data?
+    @AppStorage("toolCommands.hotkeys.v1") private var commandData: Data?
+    @AppStorage("actions.shortcut") private var actionsBinding: Data?
     @State private var query: ShortcutQuery
     @State private var showCoverage = false
     @State private var locations = false
@@ -338,22 +340,26 @@ struct ShortcutInspectorView: View {
         let ownID = Bundle.main.bundleIdentifier ?? "local.xtools.app"
         if (all || running.contains(ownID) || running.contains("local.xtools.app")), let data = captureBinding, let capture = try? JSONDecoder().decode(ShortcutChord.self, from:data), capture == chord {
             original.insert(ShortcutFact(chord:chord,scope:.globalPreference,owner:ownID,name:"XTools",
-                action:"启动截图",source:"截图与录制视频快捷键配置 · 注册状态需在对应页面确认"))
+                action:"启动截图", source:"截图快捷键配置", localTarget: .screenshots))
         }
         if (all || running.contains(ownID) || running.contains("local.xtools.app")), let data = recordingBinding, let rec = try? JSONDecoder().decode(ShortcutChord.self, from:data), rec == chord {
             original.insert(ShortcutFact(chord:chord,scope:.globalPreference,owner:ownID,name:"XTools",
-                action:"启动/停止录制视频",source:"截图与录制视频快捷键配置 · 注册状态需在对应页面确认"))
+                action:"启动/停止录制视频", source:"录屏快捷键配置", localTarget: .recording))
+        }
+        if let actionsBinding, let bound = try? JSONDecoder().decode(ShortcutChord.self, from: actionsBinding), bound == chord {
+            original.insert(ShortcutFact(chord: chord, scope: .globalPreference, owner: ownID, name: "XTools",
+                action: "打开快捷操作", source: "快捷操作配置", localTarget: .actions))
         }
         struct StoredToolHotKey: Decodable {
             let command: XToolsCommand
             let chord: ShortcutChord
         }
         if (all || running.contains(ownID) || running.contains("local.xtools.app")),
-           let hkData = UserDefaults.standard.data(forKey: "toolCommands.hotkeys.v1"),
+           let hkData = commandData,
            let hkBindings = try? JSONDecoder().decode([StoredToolHotKey].self, from: hkData) {
             for item in hkBindings where item.chord == chord {
                 original.insert(ShortcutFact(chord: chord, scope: .globalPreference, owner: ownID, name: "XTools",
-                    action: item.command.label, source: "XTools 动作热键配置 · 注册状态需在快捷动作页确认"))
+                    action: item.command.label, source: "XTools 动作热键配置", localTarget: .command(item.command)))
             }
         }
         for rule in gestureStore.bindings where rule.enabled && (all || running.contains(ownID) || running.contains("local.xtools.app")) {
@@ -380,7 +386,7 @@ struct ShortcutInspectorView: View {
                 targets = rule.scope == .browsers ? (ids.allSatisfy { $0.hasPrefix("com.apple.Safari") } ? "Safari" : "支持的非 Safari 浏览器") : rule.scope.label
             }
             original.insert(ShortcutFact(chord:chord,scope:.gestureOutput,owner:"local.xtools.app",name:"XTools",
-                action:rule.trigger.label,source:"手势触发后发送此组合键",path:targets))
+                action:rule.trigger.label,source:"手势触发后发送此组合键",path:targets,localTarget:.gesture(rule.id)))
         }
         let live = Set(original.filter { $0.source == "运行中菜单" }.map { [$0.owner, $0.action] })
         return original.filter {

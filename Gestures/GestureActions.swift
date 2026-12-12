@@ -86,8 +86,21 @@ final class GestureActions {
                         self.report("双击目标或时间已变化，本次已取消")
                         return
                     }
+                    switch (target.window, Self.focusedWindow(pid)) {
+                    case let (.success(first), .success(current)) where CFEqual(first, current): break
+                    case (.failure(let error), _), (_, .failure(let error)):
+                        self.report(Self.windowIssue(error))
+                        return
+                    default:
+                        self.report("两次轻点之间窗口已变化，本次已取消")
+                        return
+                    }
                 }
                 DispatchQueue.main.async {
+                    if let issue = self.currentIssue(pid: pid, stamp: timestamp, token: token) {
+                        self.report(issue)
+                        return
+                    }
                     self.onToolCommand?(command, "\(destination) · \(scopeLabel)规则 · 触发 \(command.label)")
                 }
             }

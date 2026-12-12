@@ -106,6 +106,8 @@ struct ShortcutRecorder: View {
     @State private var composing = false
     @State private var recordingHint: String?
 
+    static var isRecording: Bool { ChordRecorderButton.activeRecorder != nil }
+
     /// The Carbon handler runs on the application event target's main thread.
     nonisolated static func handleRegisteredHotKey(_ chord: ShortcutChord, isDown: Bool, timestamp: TimeInterval) -> Bool {
         guard Thread.isMainThread else { return false }
@@ -442,5 +444,36 @@ final class ChordRecorderButton: NSButton {
         bezelColor = session == nil ? nil : .controlAccentColor
         setAccessibilityValue(label)
         toolTip = session == nil ? "点击后按下并松开快捷键" : "按 Esc 取消，12 秒后自动结束"
+    }
+}
+
+private struct ShortcutDestinationKey: EnvironmentKey {
+    static let defaultValue: String? = nil
+}
+
+extension EnvironmentValues {
+    var highlightedShortcut: String? {
+        get { self[ShortcutDestinationKey.self] }
+        set { self[ShortcutDestinationKey.self] = newValue }
+    }
+}
+
+private struct ShortcutDestination: ViewModifier {
+    @Environment(\.highlightedShortcut) private var highlighted
+    let key: String
+    func body(content: Content) -> some View {
+        content.background {
+            if highlighted == key {
+                RoundedRectangle(cornerRadius: 8).fill(.tint.opacity(0.10))
+                    .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.tint, lineWidth: 1.5) }
+                    .allowsHitTesting(false)
+            }
+        }.id(key)
+    }
+}
+
+extension View {
+    func shortcutDestination(_ key: String) -> some View {
+        modifier(ShortcutDestination(key: key))
     }
 }

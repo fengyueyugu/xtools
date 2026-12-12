@@ -126,6 +126,8 @@ import Foundation
         try scrollingUndo()
         try suppressedPress()
         scrubAndRecord()
+        try await freshShortcuts()
+        targets()
         if !failures.isEmpty { exit(1) }
         print("XTools experience regression checks passed")
     }

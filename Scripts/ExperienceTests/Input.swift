@@ -41,6 +41,43 @@ extension ExperienceTests {
         check(CaptureHotKey.Purpose.recording != .capture, "录屏和截图热键独立")
     }
 
+    static func freshShortcuts() async throws {
+        let a = ShortcutRunningApp(id: "demo.A", pid: 7001, url: URL(fileURLWithPath: "/tmp/Example A.app"), name: "A", policy: .regular)
+        let b = ShortcutRunningApp(id: "demo.B", pid: 7002, url: URL(fileURLWithPath: "/tmp/Example B.app"), name: "B", policy: .regular)
+        let model = FrontAppShortcutModel(scanner: { app, _, _ in
+            var report = ShortcutReport()
+            report.appNames[app.id] = app.name
+            return report
+        })
+        model.open(for: a)
+        try await Task.sleep(for: .milliseconds(60))
+        check(model.report?.appNames[a.id] == "A", "当前应用初次索引")
+        model.open(for: b)
+        check(model.report == nil && model.lastUpdatedAt == nil, "切换目标时清空前一应用的旧报告")
+        try await Task.sleep(for: .milliseconds(60))
+        model.close()
+        check(model.report == nil && model.targetApp == nil, "关闭后仅留有限缓存")
+    }
+
+    static func targets() {
+        let workspace = UUID()
+        let rule = UUID()
+        let expected: [(ShortcutReviewTarget, ToolPage)] = [
+            (.screenshots, .screenshots), (.recording, .recording), (.actions, .settings),
+            (.gesture(rule), .gestures), (.command(.recognizeRegion), .ocr),
+            (.command(.showFrontAppShortcuts), .shortcuts), (.command(.repeatCapture), .screenshots),
+            (.command(.restoreWorkspace(workspace)), .windowGather)
+        ]
+        for (target, page) in expected {
+            check(ToolModel.destination(target) == page, "定位到所属功能")
+        }
+        check(Set(expected.map { $0.0.row }).count == expected.count, "配置行唯一")
+        let actions = (0..<8).map { i in QuickAction(String(i), "任务" + String(i), "tray") {} }
+        let initial = QuickAction.matches(actions, query: "", pinned: "7")
+        check(initial.count == 5 && initial.first?.id == "7", "上下文首屏五项且固定优先")
+        check(QuickAction.matches(actions, query: "任务6", pinned: "7").first?.id == "6", "搜索未展示项")
+    }
+
     static func suppressedPress() throws {
         let suite = "xtools.experience.keys." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!

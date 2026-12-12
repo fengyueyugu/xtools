@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import Combine
 
 @MainActor private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
     private let model = ToolModel()
@@ -12,6 +13,9 @@ import SwiftUI
     private var activeStatusMenuScreen: NSScreen?
     private var lastExternalApp: (running: ShortcutRunningApp, nsApp: NSRunningApplication)?
     private lazy var shelfPanel = ShelfPanel()
+    private let actions = QuickActionPanel()
+    private let notices = ActionFeedback()
+    private var shelfObservation: AnyCancellable?
     private lazy var frontAppShortcutPanel = FrontAppShortcutPanel { [weak self] chord in
         guard let self else { return }
         self.model.query(chord)
@@ -55,6 +59,17 @@ import SwiftUI
         model.showGestureBindings = { [weak self] in self?.showPanel() }
         model.onShowFrontAppShortcuts = { [weak self] in self?.showFrontAppShortcuts() }
         model.onOpenShelf = { [weak self] in self?.showShelf() }
+        model.showActions = { [weak self] in self?.quickActions() }
+        model.hasExternalApp = { [weak self] in self?.externalApp != nil }
+        model.showFailure = { [weak self] text, page in
+            self?.notices.show(text, on: self?.currentInteractionScreen()) { [weak self] in
+                self?.model.page = page
+                self?.showPanel()
+            }
+        }
+        shelfObservation = shelfPanel.store.$items.map(\.count).removeDuplicates().sink { [weak self] in
+            self?.model.shelfCount = $0
+        }
         model.shelfItemCountProvider = { [weak self] in self?.shelfPanel.store.items.count ?? 0 }
         model.workbenchFocusedProvider = { [weak self] in self?.window?.isKeyWindow == true }
         model.screenshots.onRecordingState = { [weak self] state in
@@ -195,6 +210,7 @@ import SwiftUI
         let shots = model.screenshots
 
         add("打开 XTools 工作台", #selector(showPanelFromMenu), symbol: "square.grid.2x2")
+        add("快捷操作…", #selector(quickActions), symbol: "command")
 
         section("屏幕截图")
         add(shots.busy ? "取消截图" : "开始截图", #selector(capture), symbol: "camera.viewfinder")
@@ -319,12 +335,12 @@ import SwiftUI
             // System Settings may return to an already-key sheet; update both independent grants.
             if self.window?.isVisible == true { self.model.refresh() }
             self.menuBarExpansion.preferencesChanged()
-            if !wasUsingTool && NSApp.modalWindow == nil && !self.model.showingPermissions { self.restoreWindow() }
+            if !wasUsingTool && !self.actions.visible && !self.frontAppShortcutPanel.isOpen && NSApp.modalWindow == nil && !self.model.showingPermissions { self.restoreWindow() }
         }
     }
 
     private func restoreWindow() {
-        guard !model.screenshots.busy, !model.screenshots.ownsBackgroundFocus, !model.windowGather.isBusy else { return }
+        guard !model.screenshots.busy, !model.screenshots.ownsBackgroundFocus, !model.windowGather.isBusy, !actions.visible, !frontAppShortcutPanel.isOpen else { return }
         let documents = NSApp.orderedWindows.filter { $0.styleMask.contains(.titled) && $0.canBecomeMain }
         if let visible = documents.first(where: {
             $0.isVisible && !$0.isMiniaturized && ($0.isOnActiveSpace || $0 === window)
@@ -363,6 +379,8 @@ import SwiftUI
 
     func applicationWillTerminate(_ notification: Notification) {
         if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
+        actions.close()
+        notices.close()
         menuBarExpansion.stop()
         shelfPanel.shutdown()
         model.toolCommandHotKeys.shutdown()
@@ -420,6 +438,33 @@ import SwiftUI
     @objc private func openPermissions() { model.openAccessibilitySettings() }
     @objc private func showPermissions() { showPanel(); model.showingPermissions = true }
     @objc private func showShortcuts() { model.query(nil); showPanel() }
+    private var externalApp: NSRunningApplication? {
+        if let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid() { return app }
+        if let last = lastExternalApp?.nsApp, !last.isTerminated { return last }
+        return nil
+    }
+
+    @objc private func quickActions() {
+        actions.toggle(model: model, screen: currentInteractionScreen(), external: externalApp,
+            navigate: { [weak self] page in
+                self?.model.page = page
+                self?.showPanel()
+            }, selectFiles: { [weak self] in
+                guard let self else { return }
+                let picker = NSOpenPanel()
+                picker.allowsMultipleSelection = true
+                picker.canChooseDirectories = false
+                picker.prompt = "放入临时架"
+                guard picker.runModal() == .OK else { return }
+                do {
+                    _ = try self.shelfPanel.store.addFinderFiles(picker.urls)
+                    self.showShelf()
+                } catch {
+                    self.model.showFailure?(error.localizedDescription, .finder)
+                }
+            })
+    }
+
     @objc private func showFrontAppShortcuts() {
         let ownPID = ProcessInfo.processInfo.processIdentifier
         if let front = NSWorkspace.shared.frontmostApplication,

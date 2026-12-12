@@ -29,7 +29,7 @@ struct ToolCommandHotKeyRow: View {
                 Text(error).font(.caption).foregroundStyle(.orange)
                     .padding(.horizontal, 16).padding(.bottom, 6)
             }
-        }
+        }.shortcutDestination(ShortcutReviewTarget.command(command).row)
     }
 
     private func update(_ chord: ShortcutChord?) {

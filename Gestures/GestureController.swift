@@ -131,6 +131,8 @@ final class GestureController: NSObject, NSWindowDelegate {
         refreshTestFocus()
     }
 
+    var testing: Bool { context.testHasFocus }
+
     private var context: GestureContext {
         GestureContext(appActive: NSApp.isActive, windowVisible: window?.isVisible == true,
                        windowKey: window?.isKeyWindow == true, miniaturized: window?.isMiniaturized == true)

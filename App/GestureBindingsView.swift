@@ -70,6 +70,7 @@ struct GestureBindingsView: View {
                             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                             .accessibilityLabel("管理" + rule.trigger.label)
                         }.padding(.vertical, 9)
+                            .shortcutDestination("gesture.\(rule.id)")
                     }
                 }
             }
@@ -199,11 +200,7 @@ struct GestureBindingEditor: View {
                             }
                         }
                     }
-                    // Built-in XTools actions are configured on their own feature pages. Existing
-                    // legacy rules keep working and stay editable, but new rules only send shortcuts.
-                    if draft.action == .toolCommand {
-                        Text("XTools 内置动作（旧规则）").tag(BindingDraft.ActionChoice.toolCommand)
-                    }
+                    Text("XTools 内置动作").tag(BindingDraft.ActionChoice.toolCommand)
                     Text("在此应用忽略手势").tag(BindingDraft.ActionChoice.ignore)
                 }
                 .onChange(of: draft.action) { _, choice in

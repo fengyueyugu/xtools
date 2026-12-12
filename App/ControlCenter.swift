@@ -5,6 +5,7 @@ private extension ToolPage {
     var summary: String {
         switch self {
         case .overview: ""
+        case .settings: "快捷操作、启动选项与可携带配置。"
         case .windowGather: "把应用汇聚到不同桌面，按布局平铺或在顶部浮动栏切换。"
         case .menuBar: "为每块显示器选择图标范围与双箭头联动。"
         case .gestures: "为触控板手势绑定快捷键，按应用分别生效。"
@@ -46,6 +47,7 @@ struct ControlCenter: View {
         .padding(.horizontal, 12).padding(.top, 5).padding(.bottom, 12)
         .background { WorkbenchBackdrop().ignoresSafeArea() }
         .tint(WorkbenchColors.controlTint(for: scheme))
+        .environment(\.highlightedShortcut, model.highlightedShortcut)
         .sheet(isPresented: $model.showingPermissions) { PermissionPanel(model: model) }
         .sheet(isPresented: $showingVersionHistory) { VersionUpdatePanel(updater: model.onlineUpdater, version: model.version) }
         .alert("XTools", isPresented: Binding(get: { model.feedback != nil }, set: { if !$0 { model.feedback = nil } })) {
@@ -73,12 +75,13 @@ struct ControlCenter: View {
                 }
             }.scrollIndicators(.hidden)
             Divider().padding(.vertical, 8)
+            nav(.settings)
             Button {
                 showingVersionHistory = true
             } label: {
                 Label("版本与更新", systemImage: "arrow.clockwise.circle")
                     .frame(maxWidth: .infinity, alignment: .leading)
-            }.workbenchActionButton()
+            }.buttonStyle(.plain).padding(.horizontal, 11).padding(.vertical, 7)
             HStack(spacing: 8) {
                 Text("外观").font(.callout)
                 Spacer(minLength: 4)
@@ -115,7 +118,9 @@ struct ControlCenter: View {
                     model.refresh()
                     model.showingPermissions = true
                 } label: {
-                    Label(ready ? "访问权限就绪" : "权限待配置", systemImage: ready ? "checkmark.shield.fill" : "lock.shield")
+                    Label(ready ? "截图与辅助功能就绪" :
+                        (model.screenAllowed ? "截图可用 · 辅助功能待授权" : "截图与录屏待授权"),
+                          systemImage: ready ? "checkmark.shield.fill" : "lock.shield")
                         .font(.callout.weight(.semibold))
                         .foregroundStyle(tone)
                         .padding(.horizontal, 10).padding(.vertical, 6)
@@ -125,8 +130,12 @@ struct ControlCenter: View {
                 }
                 .buttonStyle(WorkbenchPress())
             }
-        }.padding(.horizontal, 19).padding(.vertical, 13)
-            .modifier(WorkbenchSurface(radius: 21))
+            Button { model.showActions?() } label: {
+                Label("快捷操作", systemImage: "command").font(.callout.weight(.medium))
+            }
+            .keyboardShortcut("k", modifiers: .command)
+            .help("搜索和执行快捷操作（⌘K）")
+        }.padding(.horizontal, 19).padding(.vertical, 9)
     }
 
     private var workspaceContent: some View {
@@ -143,27 +152,28 @@ struct ControlCenter: View {
                                 .controlSize(.small).padding(.trailing, 16)
                         }
                     }
-                    ShortcutInspectorView(initialChord: model.querySeed,
-                        openLocalSettings: { target in
-                            switch target {
-                            case .gestures: model.page = .gestures
-                            case .screenshots: model.page = .screenshots
-                            case .toolCommands: model.page = .ocr
-                            }
-                        })
+                    ShortcutInspectorView(initialChord: model.querySeed, openLocalSettings: model.revealShortcut)
                         .id(model.querySeed)
                 }
                 .padding(17).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) { pageContents }
-                        .frame(maxWidth: 760, alignment: .leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 20).padding(.vertical, 18)
+                ScrollViewReader { reader in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 16) { pageContents }
+                            .frame(maxWidth: 850, alignment: .leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 20).padding(.vertical, 18)
+                    }
+                    .task(id: model.highlightedShortcut) {
+                        guard let key = model.highlightedShortcut else { return }
+                        await Task.yield()
+                        guard !Task.isCancelled else { return }
+                        reader.scrollTo(key, anchor: .center)
+                    }
                 }.id(model.page)
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background { shape.fill(Color(nsColor: .windowBackgroundColor).opacity(reduceTransparency ? 1 : (scheme == .dark ? 0.84 : 0.86))) }
+            .background { shape.fill(Color(nsColor: .windowBackgroundColor)) }
             .clipShape(shape)
             .overlay { shape.strokeBorder(.primary.opacity(0.12)).allowsHitTesting(false) }
     }
@@ -179,17 +189,8 @@ struct ControlCenter: View {
             }.padding(.horizontal, 11).frame(height: 30)
                 .background {
                     if model.page == page {
-                        if #available(macOS 26.0, *), !reduceTransparency {
-                            ZStack {
-                                Capsule().fill(.clear)
-                                    .glassEffect(.regular.tint(accent.opacity(scheme == .dark ? 0.26 : 0.18)), in: Capsule())
-                                Capsule().fill(accent.opacity(scheme == .dark ? 0.18 : 0.12))
-                            }
-                            .matchedGeometryEffect(id:"rail",in:selectionRail)
-                        } else {
-                            Capsule().fill(accent.opacity(0.14))
-                                .matchedGeometryEffect(id:"rail",in:selectionRail)
-                        }
+                        Capsule().fill(accent.opacity(scheme == .dark ? 0.22 : 0.12))
+                            .matchedGeometryEffect(id: "rail", in: selectionRail)
                     }
                 }
                 .animation(reduceMotion ? nil : .easeOut(duration:0.18),value:model.page)
@@ -200,7 +201,18 @@ struct ControlCenter: View {
     @ViewBuilder private var pageContents: some View {
         switch model.page {
         case .overview:
-            WorkbenchHome(model:model)
+            WorkbenchHome(model: model)
+        case .settings:
+            SettingsCard(title: "快捷操作", caption: "工作台中按 ⌘K 即可搜索。另设全局键，即可从其他应用直接呼出。") {
+                SettingsRow(title: "全局快捷键", symbol: "command.square") {
+                    HStack {
+                        ShortcutRecorder(chord: Binding(get: { model.actionsKey }, set: model.setActionsKey)).frame(width: 170)
+                        if model.actionsKey != nil { Button("清除") { model.setActionsKey(nil) }.controlSize(.small) }
+                    }
+                }.shortcutDestination("actions.shortcut")
+                if let issue = model.actionKeyError { SettingsNotice(text: issue, tone: .orange) }
+            }
+            WorkbenchPreferences()
             ConfigurationMigrationView(model: model)
         case .windowGather:
             WindowGatherView(controller: model.windowGather, trusted: model.trusted, authorize: model.requestAccessibility)
@@ -214,7 +226,7 @@ struct ControlCenter: View {
                 Spacer()
                 Button(action: model.showTest) { Label("测试手势", systemImage: "hand.tap") }
             }
-            GestureBindingsView(adoption: $model.pendingGestureAdoption).padding(16).modifier(WorkbenchSurface())
+            GestureBindingsView(adoption: $model.pendingGestureAdoption).padding(16)
             if let last = model.lastGestureAction {
                 LabeledContent("最近后台动作", value: last).font(.callout)
             }
@@ -227,7 +239,7 @@ struct ControlCenter: View {
             Divider()
             FinderMenuSettingsView()
             FinderTransferHistoryView()
-        case .selection: SelectionSettingsView(lastResult: model.lastSelectionResult).padding(16).modifier(WorkbenchSurface()); permission
+        case .selection: SelectionSettingsView(lastResult: model.lastSelectionResult).padding(16); permission
         case .screenshots:
             ScreenshotSettingsView(tool: model.screenshots, inspect: model.query, openShelf: { model.onOpenShelf?() },
                                    extraShortcuts: AnyView(

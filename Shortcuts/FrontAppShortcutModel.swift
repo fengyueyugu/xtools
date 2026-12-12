@@ -71,7 +71,8 @@ final class FrontAppShortcutModel: ObservableObject {
 
         let key = makeCacheKey(for: app)
         let current = now()
-        if let cached = cache[key], current - cached.capturedAt <= cacheTTL {
+        cache = cache.filter { current - $0.value.capturedAt <= cacheTTL && $0.key.trusted == key.trusted }
+        if let cached = cache[key] {
             report = cached.report
             lastUpdatedAt = cached.capturedAt
             isLoading = false
@@ -91,6 +92,9 @@ final class FrontAppShortcutModel: ObservableObject {
     func close() {
         cancelInFlight()
         targetApp = nil
+        report = nil
+        lastUpdatedAt = nil
+        query = ""
     }
 
     func invalidate(pid: pid_t? = nil, bundleID: String? = nil) {
@@ -121,6 +125,8 @@ final class FrontAppShortcutModel: ObservableObject {
     }
 
     private func startScan(for app: ShortcutRunningApp, key: FrontAppCacheKey) {
+        report = nil
+        lastUpdatedAt = nil
         let reqID = UUID()
         activeRequestID = reqID
         isLoading = true
@@ -136,6 +142,9 @@ final class FrontAppShortcutModel: ObservableObject {
             }
             let ts = self.now()
             self.cache[key] = FrontAppShortcutSnapshot(app: app, report: scanned, capturedAt: ts)
+            if self.cache.count > 6, let oldest = self.cache.min(by: { $0.value.capturedAt < $1.value.capturedAt })?.key {
+                self.cache.removeValue(forKey: oldest)
+            }
             self.report = scanned
             self.lastUpdatedAt = ts
             self.isLoading = false

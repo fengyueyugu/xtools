@@ -59,7 +59,8 @@ final class FrontAppShortcutPanel: NSObject, NSWindowDelegate {
 
         if keyMonitor == nil {
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                if event.keyCode == 53 { // Escape
+                if event.keyCode == 53, let panel = self?.panel, event.window === panel,
+                   (panel.firstResponder as? NSTextView)?.hasMarkedText() != true {
                     MainActor.assumeIsolated { self?.close(restoreFocus: true) }
                     return nil
                 }

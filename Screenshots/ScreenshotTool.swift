@@ -804,7 +804,7 @@ struct ScreenshotSettingsView: View {
                             Button("清除") { tool.setHotKey(nil) }.controlSize(.small)
                         }
                     }
-                }
+                }.shortcutDestination("capture.shortcut")
                 if !tool.hotKeyError.isEmpty {
                     HStack(spacing: 8) {
                         Text(tool.hotKeyError).font(.caption).foregroundStyle(.orange)

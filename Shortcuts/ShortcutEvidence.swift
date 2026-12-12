@@ -1,7 +1,29 @@
 import AppKit
 import SwiftUI
 
-enum ShortcutReviewTarget { case gestures, screenshots, toolCommands }
+enum ShortcutReviewTarget: Hashable {
+    case gesture(UUID), screenshots, recording, actions, command(XToolsCommand)
+
+    var row: String {
+        switch self {
+        case .gesture(let id): "gesture.\(id)"
+        case .screenshots: "capture.shortcut"
+        case .recording: "recording.shortcut"
+        case .actions: "actions.shortcut"
+        case .command(let command): "command." + (command.workspaceID?.uuidString ?? command.kind.rawValue)
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .gesture: "手势"
+        case .screenshots: "截图"
+        case .recording: "录屏"
+        case .actions: "快捷操作"
+        case .command(let command): command.label
+        }
+    }
+}
 
 enum ShortcutOverlap: Equatable {
     case none, global, potentialConflict, contextual, sharedByForegroundApps
@@ -41,7 +63,7 @@ extension ShortcutFact {
         case .globalPreference, .vendorDefault:
             let ownID = Bundle.main.bundleIdentifier ?? "local.xtools.app"
             if owner == ownID || owner == "local.xtools.app" {
-                return source.contains("动作热键") ? "在 XTools 快捷动作设置中核对绑定和注册结果。" : "在 XTools 截图设置中核对绑定和注册结果。"
+                return "在 XTools 的「\(localTarget?.title ?? "快捷键")」设置中核对绑定和注册状态。"
             }
             if ["com.tencent.xinwechat", "com.tencent.qq", "com.tencent.weworkmac"].contains(owner.lowercased()) {
                 return "在该应用的「设置 → 快捷键」找到截屏动作，核对实际组合；保留设置窗口，再刷新本页。"
@@ -103,11 +125,10 @@ struct ShortcutEvidenceView: View {
                         if let url = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension"),
                            !NSWorkspace.shared.open(url) { openError = "未能打开系统设置。" }
                     }
-                } else if fact.owner == "local.xtools.app", let openLocalSettings,
-                          fact.scope == .gestureOutput || fact.scope == .globalPreference {
-                    Button(fact.scope == .gestureOutput ? "打开手势设置" : "打开截图设置") {
+                } else if let target = fact.localTarget, let openLocalSettings {
+                    Button("打开" + target.title + "设置") {
                         dismiss()
-                        openLocalSettings(fact.scope == .gestureOutput ? .gestures : .screenshots)
+                        openLocalSettings(target)
                     }
                 } else if let appURL {
                     Button("打开 " + fact.name) {

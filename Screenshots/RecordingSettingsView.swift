@@ -54,7 +54,7 @@ struct RecordingSettingsView: View {
                             Button("清除") { tool.setRecordingHotKey(nil) }.controlSize(.small)
                         }
                     }
-                }
+                }.shortcutDestination("recording.shortcut")
                 if !tool.recordingHotKeyError.isEmpty {
                     HStack(spacing: 8) {
                         Text(tool.recordingHotKeyError).font(.caption).foregroundStyle(.orange)

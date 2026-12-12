@@ -19,6 +19,7 @@ struct ShortcutFact: Hashable {
     var action: String
     var source: String
     var path: String = ""
+    var localTarget: ShortcutReviewTarget? = nil
 }
 
 struct ShortcutReport {

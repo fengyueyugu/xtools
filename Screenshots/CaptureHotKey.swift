@@ -3,7 +3,7 @@ import Carbon
 
 /// The Carbon registration reserves just the chosen chord. It is removed when cleared.
 final class CaptureHotKey {
-    enum Purpose: OSType { case capture = 0x58545343, recording = 0x58545256 }
+    enum Purpose: OSType { case capture = 0x58545343, recording = 0x58545256, actions = 0x58544143 }
     private let signature: OSType
     private var held = false
     private var sequence: UInt32 = 0
