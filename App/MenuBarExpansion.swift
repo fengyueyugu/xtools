@@ -24,6 +24,7 @@ struct MenuBarExpansionLayout {
         let display: MenuBarDisplay
         let x: CGFloat
         let statusItemArea: CGRect?
+        var opensAll = false
     }
 
     private enum Selection {
@@ -62,7 +63,7 @@ struct MenuBarExpansionLayout {
             reader?.cancel()
             state.phase = .permission
         }
-        if placement.statusItemArea == nil { state.scope = preferences.settings(for: placement.display.id).scope }
+        if !placement.opensAll { state.scope = preferences.settings(for: placement.display.id).scope }
         layoutPanel()
     }
 
@@ -79,7 +80,7 @@ struct MenuBarExpansionLayout {
         let center = display.appKitPoint(CGPoint(x: button.midX, y: button.midY))
         let hitArea = CGRect(x: center.x - button.width / 2 - 3, y: center.y - button.height / 2 - 3,
                              width: button.width + 6, height: button.height + 6)
-        show(at: Placement(display: display, x: center.x, statusItemArea: hitArea))
+        show(at: Placement(display: display, x: center.x, statusItemArea: hitArea, opensAll: true))
     }
 
     func toggle(statusButton: NSStatusBarButton, event: NSEvent?) {
@@ -109,7 +110,7 @@ struct MenuBarExpansionLayout {
         }
         guard let screen = screen ?? NSScreen.main, let display = MenuBarDisplay(screen: screen) else { return }
         if let anchor {
-            show(at: Placement(display: display, x: anchor.midX, statusItemArea: anchor))
+            show(at: Placement(display: display, x: anchor.midX, statusItemArea: anchor, opensAll: true))
         } else {
             preview(display)
         }
@@ -146,7 +147,7 @@ struct MenuBarExpansionLayout {
         state.displayName = placement.display.name
         // The chevron is an entry point to the whole bar, even when a
         // previous preview used the hidden-only filter.
-        state.scope = placement.statusItemArea == nil ? preferences.settings(for: placement.display.id).scope : .all
+        state.scope = placement.opensAll ? .all : preferences.settings(for: placement.display.id).scope
         state.notice = notice
         state.phase = AXIsProcessTrusted() ? .loading : .permission
         let window = panel ?? makePanel()
@@ -288,7 +289,9 @@ struct MenuBarExpansionLayout {
             if commands.contains(where: { $0.title != nil }) { return Selection.mirrored(commands) }
             let revealed = await MenuBarItems.revealHidden(active, on: display, agent: agent)
             guard !Task.isCancelled else { return Selection.activated(false) }
-            return Selection.activated((revealed ?? active).activate())
+            guard let current = revealed ?? MenuBarItems.resolve(active, on: display, agent: agent),
+                  !Task.isCancelled else { return Selection.activated(false) }
+            return Selection.activated(current.activate())
         }
         activating = selection
         Task { [weak self] in

@@ -161,26 +161,43 @@ enum MenuBarItems {
     static func merge(direct: [MenuBarItem], hosted: [MenuBarItem]) -> [MenuBarItem] {
         var result = direct
         var available = Set(direct.indices)
-        for live in hosted {
-            let candidates = available.filter { direct[$0].owner == live.owner }
-            let match = candidates.first { CFEqual(direct[$0].element, live.element) } ?? {
-                let matching = candidates.filter { index in
-                    let other = direct[index]
-                    if let lhs = other.identifier, let rhs = live.identifier { return lhs == rhs }
-                    if let lhs = other.title, let rhs = live.title { return lhs == rhs }
-                    guard let a = other.frame, let b = live.frame else { return false }
-                    return abs(a.midX - b.midX) < 2 && abs(a.midY - b.midY) < 3
+        var pending = Set(hosted.indices)
+        // Reserve stronger matches first. A weak hint is safe only if it is
+        // unique in both directions, independent of MenuBarAgent's enumeration order.
+        func pair(_ matches: (MenuBarItem, MenuBarItem) -> Bool) {
+            var proposals: [Int: [Int]] = [:]
+            var counts: [Int: Int] = [:]
+            for j in pending {
+                for i in available where direct[i].owner == hosted[j].owner && matches(direct[i], hosted[j]) {
+                    proposals[j, default: []].append(i)
+                    counts[i, default: 0] += 1
                 }
-                return matching.count == 1 ? matching.first : nil
-            }()
-            guard let match else { result.append(live); continue }
-            available.remove(match)
-            let source = direct[match]
-            result[match] = MenuBarItem(element: live.element, owner: live.owner,
-                identifier: live.identifier ?? source.identifier, title: live.title ?? source.title,
-                frame: live.frame ?? source.frame, action: live.action, alternate: source.element,
-                iconData: live.iconData ?? source.iconData)
+            }
+            for (j, candidates) in proposals where candidates.count == 1 {
+                let i = candidates[0]
+                guard counts[i] == 1 else { continue }
+                let live = hosted[j], source = direct[i]
+                result[i] = MenuBarItem(element: live.element, owner: live.owner,
+                    identifier: live.identifier ?? source.identifier, title: live.title ?? source.title,
+                    frame: live.frame ?? source.frame, action: live.action, alternate: source.element,
+                    iconData: live.iconData ?? source.iconData)
+                available.remove(i)
+                pending.remove(j)
+            }
         }
+        pair { CFEqual($0.element, $1.element) }
+        pair { $0.identifier != nil && $0.identifier == $1.identifier }
+        pair { a, b in
+            guard a.identifier == nil || b.identifier == nil || a.identifier == b.identifier else { return false }
+            return a.title != nil && a.title == b.title
+        }
+        pair { a, b in
+            guard a.identifier == nil || b.identifier == nil || a.identifier == b.identifier,
+                  a.title == nil || b.title == nil || a.title == b.title,
+                  let x = a.frame, let y = b.frame else { return false }
+            return abs(x.midX - y.midX) < 2 && abs(x.midY - y.midY) < 3
+        }
+        result.append(contentsOf: pending.sorted().map { hosted[$0] })
         return result
     }
 
@@ -202,7 +219,7 @@ enum MenuBarItems {
             let same = matches.filter { $0.title == title && ($0.identifier == item.identifier || item.identifier == nil) }
             if same.count == 1 { return same.first }
         }
-        return matches.isEmpty && process(of: item.element) == item.owner ? item : nil
+        return nil
     }
 
     static func revealHidden(_ item: MenuBarItem, on display: MenuBarDisplay, agent: pid_t?) async -> MenuBarItem? {

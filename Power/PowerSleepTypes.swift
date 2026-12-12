@@ -104,7 +104,7 @@ struct PowerSourceSnapshot: Equatable, Sendable {
     }
 }
 
-struct SuspendedLaunchAgent: Identifiable, Equatable, Sendable {
+struct SuspendedLaunchAgent: Identifiable, Equatable, Sendable, Codable {
     var id: String { label }
     let label: String
     let plistPath: String?
@@ -118,20 +118,21 @@ struct SleepBlockerItem: Identifiable, Equatable, Sendable {
     let displayName: String
     let bundleIdentifier: String?
     let appBundleURL: URL?
-    let launchAgentLabel: String?
-    let launchAgentPlistPath: String?
-    let relatedPIDCount: Int
+    var launchAgentLabel: String?
+    var launchAgentPlistPath: String?
+    var relatedPIDCount: Int
     let assertionType: String
     let assertionName: String
     let durationText: String?
     let isSystemProcess: Bool
-    var needsForceQuit: Bool = false
+    var forceMembers: [Int32: UInt64] = [:]
+    var needsForceQuit: Bool { !forceMembers.isEmpty }
     var started: UInt64?
 
     func matchesProcess(_ other: SleepBlockerItem) -> Bool {
         !isSystemProcess && !other.isSystemProcess && pid > 1 && pid == other.pid &&
             started != nil && started == other.started && processName == other.processName &&
-            bundleIdentifier == other.bundleIdentifier
+            bundleIdentifier == other.bundleIdentifier && appBundleURL == other.appBundleURL
     }
 
     var friendlyReason: String {

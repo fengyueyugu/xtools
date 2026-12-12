@@ -8,5 +8,5 @@ for file in App/*.swift; do
 done
 xcrun swiftc -whole-module-optimization -swift-version 5 -target "$(uname -m)-apple-macos14.0" -warnings-as-errors -parse-as-library \
     "${sources[@]}" Gestures/*.swift Finder/Shared/*.swift Finder/Host/*.swift Selection/*.swift Shortcuts/*.swift \
-    Fans/*.swift Screenshots/*.swift WindowGather/*.swift Scripts/ExperienceTests/*.swift -o build/experience/check
+    Fans/*.swift Power/*.swift Screenshots/*.swift WindowGather/*.swift Scripts/ExperienceTests/*.swift -o build/experience/check
 build/experience/check "$@"

@@ -329,7 +329,7 @@ final class GestureBindingStore: ObservableObject {
         return persist(next)
     }
 
-    var extraMask: UInt32 { bindings.filter { $0.enabled && $0.action != .ignore }.reduce(UInt32(0)) { $0 | $1.trigger.mask } }
+    var extraMask: UInt32 { bindings.filter { $0.enabled && ($0.action != .ignore || $0.trigger.singleTap != nil) }.reduce(UInt32(0)) { $0 | $1.trigger.mask } }
 
     func rule(for trigger: TrackpadGesture, bundle: String) -> GestureBinding? {
         var best: GestureBinding?

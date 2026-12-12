@@ -361,9 +361,10 @@ enum CaptureOutput {
 
     func closePins(asking: Bool = false) { presentation.closePins(asking: asking) }
 
-    func pinImage(_ result: CaptureResult) async throws {
+    func pinImage(_ result: CaptureResult, stillValid: () -> Bool = { true }) async throws {
         let preview = try await CaptureWorker.shared.run { try CaptureRaster.preview(result.image, maxSide: 1920) }
         try Task.checkCancellation()
+        guard stillValid() else { throw CancellationError() }
         try presentation.pin(result, preview: preview)
     }
 
@@ -643,9 +644,11 @@ enum CaptureOutput {
         let toBoard = clipboard
         let folder = directory
         let previousApp = NSWorkspace.shared.frontmostApplication
-        let hidden = NSApp.windows.filter { $0.isVisible && $0.canBecomeMain && $0.styleMask.contains(.titled) }
         needsPermission = false
         beginScreenOperation()
+        // The host has already hidden its workbench. Restore only the remaining
+        // windows this capture temporarily orders out (e.g. gesture practice).
+        let hidden = NSApp.windows.filter { $0.isVisible && $0.canBecomeMain && $0.styleMask.contains(.titled) }
         status = options.delay == 0 ? "准备截屏…" : "\(options.delay) 秒后截屏…"
         hidden.forEach { $0.orderOut(nil) }
         work = Task { [self] in
@@ -665,9 +668,7 @@ enum CaptureOutput {
                 areaEditor = nil
                 scrolling = nil
                 work = nil
-                if onBeginScreenOperation == nil {
-                    for window in hidden.reversed() { window.orderFront(nil) }
-                }
+                for window in hidden.reversed() { window.orderFront(nil) }
                 if returnToPreviousApp, previousApp?.processIdentifier != ProcessInfo.processInfo.processIdentifier, NSApp.isActive {
                     previousApp?.activate()
                 }
@@ -695,8 +696,9 @@ enum CaptureOutput {
                             delivered = result
                         case .shelf:
                             guard let stage = self.onStageCaptureToShelf else { throw CocoaError(.featureUnsupported) }
-                            try await stage(result, nil)
-                            delivered = result
+                            let prepared = try await result.preparingTransfer(forStaging: true)
+                            try await stage(prepared, nil)
+                            delivered = prepared.afterStaging()
                         case .clipboard, .file:
                             let board = destination == .clipboard ? self.pasteboard() : nil
                             let (file, png) = try await CaptureOutput.deliverAsync(image, format: format, folder: folder, board: board)

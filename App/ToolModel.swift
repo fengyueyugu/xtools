@@ -145,6 +145,7 @@ struct PermissionStatus {
                 shortRecordingActiveOrReview: self.screenshots.isRecordingOrReviewing,
                 finderTransferActive: FinderIntegration.shared.activeID != nil,
                 fanAuthorizationActive: FanController.shared.busy || FanController.shared.mayStop,
+                powerSessionActive: self.powerSleep.hasActiveSession,
                 configMigrationActive: self.isMigratingConfiguration,
                 workbenchFocused: self.workbenchFocusedProvider?() ?? false
             )
@@ -250,8 +251,20 @@ struct PermissionStatus {
         }
         toolCommandDispatcher.onQuickTool = { [weak self] kind in
             guard let self else { return .blocked("工具尚未就绪") }
-            guard !self.screenshots.busy || (kind == .toggleRecording && self.screenshots.shortRecording.state == .recording)
-                else { return .busy("请先完成当前屏幕操作。") }
+            let recording = self.screenshots.shortRecording.state
+            if kind == .toggleRecording {
+                switch recording {
+                case .finalizing: return .busy("正在生成视频，请稍候。")
+                case .selecting, .preparing, .recording:
+                    self.screenshots.startShortRecording()
+                    return .dispatched(recording.actionTitle)
+                case .idle, .review: break
+                }
+            }
+            guard !self.screenshots.busy else { return .busy("请先完成当前屏幕操作。") }
+            if kind == .captureArea || kind == .scrollCapture || (kind == .toggleRecording && recording == .idle) {
+                guard CGPreflightScreenCaptureAccess() else { return .unauthorized("需要屏幕录制权限") }
+            }
             switch kind {
             case .captureArea: self.screenshots.captureArea()
             case .scrollCapture: self.screenshots.captureScrollingArea()

@@ -44,6 +44,7 @@ final class ShelfPanel: NSObject, NSWindowDelegate {
     private var captureHidden = false
     private var focusAfterCapture = false
     private var transition = 0
+    private var pinTask: Task<Void, Error>?
     private var restoreFrame: CGRect?
     var onPin: ((UUID) async throws -> Void)?
 
@@ -76,8 +77,14 @@ final class ShelfPanel: NSObject, NSWindowDelegate {
             p.contentView = NSHostingView(rootView: ShelfPanelView(store: store, drag: drag,
                 onCollapse: { [weak self] in self?.collapse() },
                 onPin: { [weak self] id in
-                    guard let action = self?.onPin else { throw CancellationError() }
-                    try await action(id)
+                    guard let self, let action = self.onPin, !self.captureHidden,
+                          self.panel?.isVisible == true else { throw CancellationError() }
+                    let ticket = self.transition
+                    let task = Task { @MainActor in try await action(id) }
+                    self.pinTask = task
+                    defer { if self.transition == ticket { self.pinTask = nil } }
+                    try await task.value
+                    guard ticket == self.transition else { throw CancellationError() }
                 }))
             p.contentView?.wantsLayer = true
             panel = p
@@ -107,11 +114,17 @@ final class ShelfPanel: NSObject, NSWindowDelegate {
         } completionHandler: { Task { @MainActor in completion() } }
     }
 
+    private func cancelPendingPin() {
+        transition &+= 1
+        pinTask?.cancel()
+        pinTask = nil
+    }
+
     private func collapse() {
         guard !collapsed, !captureHidden, let panel, let screen = panel.screen ?? NSScreen.main else { return }
         restoreFrame = panel.frame
         collapsed = true
-        transition &+= 1
+        cancelPendingPin()
         let ticket = transition
         if tab == nil {
             let slot = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 36, height: 56),
@@ -144,7 +157,7 @@ final class ShelfPanel: NSObject, NSWindowDelegate {
 
     private func expand() {
         guard let panel, collapsed else { return }
-        transition &+= 1
+        cancelPendingPin()
         collapsed = false
         tab?.orderOut(nil)
         if let frame = restoreFrame { panel.setFrame(frame, display: false) }
@@ -161,7 +174,7 @@ final class ShelfPanel: NSObject, NSWindowDelegate {
         guard captureHidden != hide else { return }
         captureHidden = hide
         guard let panel else { return }
-        transition &+= 1
+        cancelPendingPin()
         if hide {
             panel.orderOut(nil)
             tab?.orderOut(nil)
@@ -189,7 +202,7 @@ final class ShelfPanel: NSObject, NSWindowDelegate {
     }
 
     func close() {
-        transition &+= 1
+        cancelPendingPin()
         tab?.close()
         tab = nil
         restoreFrame = nil
@@ -265,7 +278,7 @@ private struct ShelfEdgeButton: View {
     }
 
     private static func key(_ item: ShelfItem) -> NSString {
-        "\(item.id)-\(item.revision?.uuidString ?? "file")-\(item.fileModification)-120" as NSString
+        "\(item.id)-\(item.revision?.uuidString ?? "file")-120" as NSString
     }
 
     static func cached(_ item: ShelfItem) -> NSImage? {
@@ -561,6 +574,7 @@ private struct ShelfPanelView: View {
         Task { @MainActor in
             defer { pinning = nil }
             do { try await onPin(id); notice = nil; onCollapse() }
+            catch is CancellationError { }
             catch { notice = error.localizedDescription }
         }
     }

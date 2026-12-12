@@ -116,7 +116,10 @@ import Combine
         shelfPanel.onPin = { [weak self] itemID in
             guard let self else { throw CancellationError() }
             let image = try await self.shelfPanel.store.imageForPin(id: itemID)
-            try await self.model.screenshots.pinImage(image)
+            try await self.model.screenshots.pinImage(image) {
+                guard let item = self.shelfPanel.store.validatedItems(ids: [itemID]).first else { return false }
+                return item.revision == image.revision && self.shelfPanel.isOpen
+            }
         }
         model.screenshots.onStageCaptureToShelf = { [weak self] result, text in
             guard let self else { throw CancellationError() }
@@ -406,6 +409,17 @@ import Combine
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard model.onlineUpdater.mayTerminateForInstallation() else { return .terminateCancel }
+        let screen = model.powerSleep.blackout
+        if screen.needsRestore && !screen.restore() {
+            model.page = .power
+            showPanel()
+            let alert = NSAlert()
+            alert.messageText = "尚未恢复内建屏亮度"
+            alert.informativeText = "请先按亮度键调亮屏幕，或返回电源与休眠页面重试。退出后将无法再次恢复原亮度。"
+            alert.addButton(withTitle: "返回重试")
+            alert.addButton(withTitle: "仍然退出")
+            guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+        }
         return FinderIntegration.shared.shouldTerminate()
     }
 

@@ -6,6 +6,8 @@ struct PowerSleepView: View {
     @ObservedObject private var blackout: DisplayBlackoutController
     @ObservedObject private var clamshell: ClamshellLeaseController
     @State private var showSystemBlockers = false
+    @State private var exitTargets: [SleepBlockerItem] = []
+    @State private var forceExit = false
 
     init(controller: PowerSleepController) {
         self.controller = controller
@@ -59,6 +61,10 @@ struct PowerSleepView: View {
                 .background(FeatureTint.input.opacity(0.10), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
             }
 
+            if blackout.needsRestore && !blackout.isBlackedOut {
+                Button("恢复亮屏") { controller.togglePrivacyBlackoutNow() }
+            }
+
             // 2. Active Mode Content
             if controller.mode == .travelSleep {
                 travelBlockerCard
@@ -76,14 +82,24 @@ struct PowerSleepView: View {
                 }
                 SettingsDivider()
                 SettingsRow(title: "系统休眠开关（SleepDisabled）", symbol: "bed.double") {
-                    Text(controller.powerSnapshot.sleepDisabled ? "已禁用休眠 (1)" : "允许正常休眠 (0)")
+                    Text(controller.powerSnapshot.sleepDisabled == true ? "已禁用休眠 (1)" : (controller.powerSnapshot.sleepDisabled == false ? "允许正常休眠 (0)" : "读取失败"))
                         .font(.callout.monospacedDigit())
-                        .foregroundStyle(controller.powerSnapshot.sleepDisabled ? Color.orange : Color.secondary)
+                        .foregroundStyle(controller.powerSnapshot.sleepDisabled != false ? Color.orange : Color.secondary)
                 }
             }
         }
-        .onAppear {
-            controller.refreshStatus()
+        .onAppear { controller.setPageVisible(true) }
+        .onDisappear { controller.setPageVisible(false) }
+        .confirmationDialog(forceExit ? "强制退出整组应用？" : "退出所选应用和关联进程？",
+            isPresented: Binding(get: { !exitTargets.isEmpty }, set: { if !$0 { exitTargets = [] } }),
+            titleVisibility: .visible, presenting: exitTargets) { targets in
+            Button(forceExit ? "强制退出" : "退出", role: .destructive) {
+                if targets.count == 1 { controller.quitBlocker(targets[0], force: forceExit) }
+                else { controller.quitAllUserBlockers(targets) }
+            }
+            Button("取消", role: .cancel) {}
+        } message: { targets in
+            Text("涉及 \(targets.map(\.displayName).joined(separator: "、"))。请先保存工作。可恢复的关联常驻服务会暂停，稍后可在此恢复。")
         }
     }
 
@@ -144,30 +160,32 @@ struct PowerSleepView: View {
     // MARK: - Travel Mode: Sleep Blocker Inspector
 
     private var travelBlockerCard: some View {
-        let ready = controller.userBlockers.isEmpty
+        let empty = controller.userBlockers.isEmpty
+        let ready = empty && controller.sleepIssue == nil
         return SettingsCard(
-            title: ready ? "休眠阻碍体检 · 已就绪" : "休眠阻碍体检 · 发现 \(controller.userBlockers.count) 个阻止休眠的应用",
+            title: empty ? "休眠阻碍体检" : "休眠阻碍体检 · 发现 \(controller.blockerCount) 个应用",
             caption: "实时读取 IOKit 电源断言（pmset assertions），仅允许退出用户应用，避免误杀系统守护进程。"
         ) {
             HStack(spacing: 8) {
                 Button {
-                    controller.scanBlockers()
+                    controller.refreshStatus()
                 } label: {
                     Label("重新扫描", systemImage: "arrow.clockwise")
                 }
                 .controlSize(.small)
                 .disabled(controller.isScanning)
 
-                if !ready {
+                if !empty {
                     Button(role: .destructive) {
-                        controller.quitAllUserBlockers()
+                        forceExit = false
+                        exitTargets = controller.userBlockers
                     } label: {
                         Label("一键全部退出 (\(controller.userBlockers.count))", systemImage: "xmark.circle.fill")
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(.red)
                     .controlSize(.small)
-                } else {
+                } else if ready {
                     Button {
                         controller.sleepSystemNow()
                     } label: {
@@ -184,13 +202,16 @@ struct PowerSleepView: View {
 
             SettingsDivider()
 
+            if let issue = controller.sleepIssue {
+                SettingsNotice(text: issue, tone: .orange, symbol: "exclamationmark.triangle.fill")
+            }
             if ready {
                 SettingsRow(
                     title: "当前没有阻止休眠的用户应用",
-                    caption: "可以放心合盖装包，不会在包里异常发热或掉电。",
+                    caption: "系统任务和外设仍可能影响休眠。收纳前请确认设备已休眠。",
                     symbol: "checkmark.seal.fill"
                 ) {
-                    Text("休眠就绪")
+                    Text("未发现应用阻止")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(FeatureTint.window)
                         .padding(.horizontal, 8)
@@ -290,14 +311,16 @@ struct PowerSleepView: View {
             Spacer(minLength: 8)
             if item.needsForceQuit {
                 Button("强制退出整组", role: .destructive) {
-                    controller.quitBlocker(item, force: true)
+                    forceExit = true
+                    exitTargets = [item]
                 }
                 .controlSize(.small)
                 .buttonStyle(.borderedProminent)
                 .tint(.red)
             } else {
                 Button(item.relatedPIDCount > 1 || item.launchAgentLabel != nil ? "退出整组" : "退出") {
-                    controller.quitBlocker(item, force: false)
+                    forceExit = false
+                    exitTargets = [item]
                 }
                 .controlSize(.small)
             }
@@ -343,7 +366,7 @@ struct PowerSleepView: View {
 
             SettingsRow(
                 title: "远程连接防偷窥黑屏（内建屏背光归零）",
-                caption: "ToDesk / OPPO 互联远程操作时物理屏仍保持纯黑，仅本机物理键盘可亮屏。",
+                caption: "将内建屏亮度调至最低。外接屏幕仍会显示，请单独关屏。",
                 symbol: "eye.slash"
             ) {
                 HStack(spacing: 10) {
@@ -367,7 +390,7 @@ struct PowerSleepView: View {
                 SettingsDivider()
                 SettingsRow(
                     title: "本地物理键盘亮屏方式",
-                    caption: "远程软件注入的虚拟按键将被忽略，防止旁人看到画面。",
+                    caption: "忽略带有进程标记的模拟按键。不同远程软件的行为可能不同。",
                     symbol: "keyboard"
                 ) {
                     Picker("", selection: $controller.wakeMode) {
@@ -406,7 +429,7 @@ struct PowerSleepView: View {
                     .labelsHidden()
                     .toggleStyle(.switch)
                     .controlSize(.small)
-                    .disabled(clamshell.isBusy)
+                    .disabled(clamshell.isBusy || clamshell.isRestoring)
                 }
             }
         }

@@ -3,7 +3,7 @@ import AppKit
 struct CaptureResult: Identifiable {
     let id: UUID
     let revision: UUID
-    let encodedPNG: Data?
+    private(set) var encodedPNG: Data?
     private(set) var image: CGImage
     let mode: CaptureMode
     let format: String
@@ -18,7 +18,7 @@ struct CaptureResult: Identifiable {
          editDocument: CaptureEditDocument? = nil, isEdited: Bool = false) {
         self.id = id
         self.revision = revision
-        self.encodedPNG = encodedPNG.flatMap { $0.count <= 8 * 1024 * 1024 ? $0 : nil }
+        self.encodedPNG = encodedPNG.flatMap { $0.count <= Self.cacheLimit ? $0 : nil }
         self.image = image
         self.mode = mode
         self.format = format
@@ -44,12 +44,21 @@ struct CaptureResult: Identifiable {
         return result
     }
 
-    func preparingTransfer() async throws -> Self {
+    func preparingTransfer(forStaging: Bool = false) async throws -> Self {
         guard encodedPNG == nil else { return self }
         let bytes = try await CaptureWorker.shared.run { try CaptureRaster.encode(image, format: "png") }
         try Task.checkCancellation()
-        return Self(id: id, revision: revision, encodedPNG: bytes, image: image, mode: mode, format: format,
-                    file: file, displayID: displayID, editDocument: editDocument, isEdited: isEdited)
+        var prepared = self
+        if forStaging || bytes.count <= Self.cacheLimit { prepared.encodedPNG = bytes }
+        return prepared
+    }
+
+    private static let cacheLimit = 8 * 1024 * 1024
+
+    func afterStaging() -> Self {
+        var result = self
+        if (encodedPNG?.count ?? 0) > Self.cacheLimit { result.encodedPNG = nil }
+        return result
     }
 
     var availableFile: URL? {

@@ -58,15 +58,24 @@ struct ShelfFileIdentity: Equatable, Hashable, Sendable {
         self.birthNsec = info.st_birthtimespec.tv_nsec
     }
 
-    func isStillValid() -> Bool {
-        var info = stat()
-        guard lstat(url.path, &info) == 0 else { return false }
-        guard (info.st_mode & S_IFMT) == S_IFREG else { return false }
-        return info.st_dev == device
-            && info.st_ino == inode
-            && info.st_birthtimespec.tv_sec == birthSec
-            && info.st_birthtimespec.tv_nsec == birthNsec
+    struct Version: Equatable, Sendable {
+        let seconds: Int
+        let nanoseconds: Int
+        let size: off_t
+        let changedSeconds: Int
+        let changedNanoseconds: Int
     }
+
+    func version() -> Version? {
+        var info = stat()
+        guard lstat(url.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+              info.st_dev == device, info.st_ino == inode,
+              info.st_birthtimespec.tv_sec == birthSec, info.st_birthtimespec.tv_nsec == birthNsec else { return nil }
+        return Version(seconds: info.st_mtimespec.tv_sec, nanoseconds: info.st_mtimespec.tv_nsec, size: info.st_size,
+                       changedSeconds: info.st_ctimespec.tv_sec, changedNanoseconds: info.st_ctimespec.tv_nsec)
+    }
+
+    func isStillValid() -> Bool { version() != nil }
 }
 
 struct ShelfItem: Identifiable, Equatable, Sendable {
@@ -94,7 +103,7 @@ struct ShelfItem: Identifiable, Equatable, Sendable {
         }
     }
     var superseded = false
-    var fileModification: TimeInterval = 0
+    var finderVersion: ShelfFileIdentity.Version?
     var isNote: Bool { captureID != nil && fileURL.pathExtension == "txt" }
     var captureID: UUID? {
         if case .capture(let result, _, _) = source { return result }
@@ -174,12 +183,12 @@ final class ShelfStore: ObservableObject {
 
     func containsImage(_ result: CaptureResult) -> Bool {
         if existing(result) != nil { return true }
-        // A Finder image keeps its own shelf identity until the pin is edited.
+        // A Finder row is stable across in-place edits. Each set of pixels
+        // owns a separate pin ID, so closing one cannot discard another.
         return items.contains { item in
-            guard item.captureID == nil, item.id == result.id, result.revision == item.id, item.isCurrent,
-                  let date = try? item.fileURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-            else { return false }
-            return date.timeIntervalSince1970 == item.fileModification
+            guard case .finder(let identity) = item.source, let version = item.finderVersion,
+                  item.revision == result.id, result.revision == result.id else { return false }
+            return identity.version() == version
         }
     }
 
@@ -200,7 +209,8 @@ final class ShelfStore: ObservableObject {
         }
         try Task.checkCancellation()
         guard validatedItems(ids: [id]).first == item else { throw ShelfError.staleRevision }
-        return CaptureResult(id: item.captureID ?? item.id, revision: item.revision ?? item.id, image: image,
+        guard let revision = item.revision else { throw ShelfError.staleRevision }
+        return CaptureResult(id: item.captureID ?? revision, revision: revision, image: image,
                              mode: .area, format: "png", file: nil, displayID: nil)
     }
 
@@ -366,10 +376,13 @@ final class ShelfStore: ObservableObject {
             case .capture:
                 ok = items[idx].isCurrent
             case .finder(let identity):
-                ok = identity.isStillValid()
-                if ok {
-                    let modification = (try? identity.url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate?.timeIntervalSince1970 ?? 0
-                    if items[idx].fileModification != modification { items[idx].fileModification = modification }
+                let version = identity.version()
+                ok = version != nil
+                if items[idx].finderVersion != version {
+                    var updated = items[idx]
+                    updated.finderVersion = version
+                    updated.revision = version == nil ? nil : UUID()
+                    items[idx] = updated
                 }
             }
             if items[idx].isInvalid == ok { items[idx].isInvalid = !ok }

@@ -11,6 +11,7 @@ final class PowerSleepController: ObservableObject {
     @Published private(set) var systemBlockers: [SleepBlockerItem] = []
     @Published private(set) var suspendedAgents: [SuspendedLaunchAgent] = []
     @Published private(set) var isScanning = false
+    @Published private(set) var scanSucceeded = false
     @Published private(set) var statusBanner: String?
     @Published private(set) var statusIsWarning = false
 
@@ -50,7 +51,7 @@ final class PowerSleepController: ObservableObject {
     }
 
     let blackout = DisplayBlackoutController()
-    let clamshell = ClamshellLeaseController()
+    let clamshell: ClamshellLeaseController
 
     private let defaults: UserDefaults
     private var assertionID: IOPMAssertionID = 0
@@ -58,12 +59,34 @@ final class PowerSleepController: ObservableObject {
     private var powerRunLoopSource: CFRunLoopSource?
     private var pollTimer: Timer?
     private var pendingForceCheckTasks: [Int32: Task<Void, Never>] = [:]
+    private var detailsTask: Task<Void, Never>?
+    private static let suspendedKey = "power.suspendedAgents"
+    private var leaseTask: Task<Void, Never>?
+    private var lastAC: Bool?
+    private var pageVisible = false
+    private var stopped = false
+
+    var hasActiveSession: Bool {
+        mode == .serverAwake || blackout.needsRestore || leaseTask != nil || clamshell.hasSession
+    }
+
+    var sleepIssue: String? {
+        if clamshell.restoreDelayed { return "系统未能恢复休眠，正在重试。请先保持开盖。" }
+        if clamshell.hasSession { return "合盖设置尚未恢复" }
+        if powerSnapshot.sleepDisabled == true { return "系统已禁用休眠，请检查电源设置" }
+        if powerSnapshot.sleepDisabled == nil { return "暂时无法确认系统休眠开关" }
+        if !scanSucceeded { return "无法读取休眠阻止项，请重新扫描" }
+        return nil
+    }
+
+    var blockerCount: Int { Set(userBlockers.map(\.pid)).count }
 
     var summaryStatus: String {
         switch mode {
         case .travelSleep:
-            if userBlockers.isEmpty { return "出行休眠 · 就绪" }
-            return "出行休眠 · \(userBlockers.count) 项阻止"
+            if let sleepIssue { return sleepIssue }
+            if userBlockers.isEmpty { return "出行休眠 · 未发现用户应用阻止" }
+            return "出行休眠 · \(blockerCount) 个应用"
         case .serverAwake:
             if blackout.isBlackedOut { return "服务器常驻 · 黑屏防偷窥" }
             if clamshell.isActive { return "服务器常驻 · 合盖不休眠" }
@@ -71,8 +94,13 @@ final class PowerSleepController: ObservableObject {
         }
     }
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, clamshell: ClamshellLeaseController? = nil) {
         self.defaults = defaults
+        self.clamshell = clamshell ?? ClamshellLeaseController()
+        if let data = defaults.data(forKey: Self.suspendedKey),
+           let saved = try? JSONDecoder().decode([SuspendedLaunchAgent].self, from: data) {
+            suspendedAgents = saved
+        }
         self.allowDisplayAutoSleep = (defaults.object(forKey: "power.allowDisplayAutoSleep") as? Bool) ?? true
         self.privacyBlackoutEnabled = (defaults.object(forKey: "power.privacyBlackoutEnabled") as? Bool) ?? false
         self.wakeMode = PowerWakeMode(rawValue: defaults.string(forKey: "power.wakeMode") ?? "") ?? .tripleEscape
@@ -86,32 +114,51 @@ final class PowerSleepController: ObservableObject {
             self?.statusIsWarning = false
         }
 
+        blackout.onFailure = { [weak self] message in self?.warn(message) }
         installPowerSourceObserver()
-        refreshStatus()
+        scanBlockers()
+    }
+
+    private func warn(_ message: String) {
+        statusBanner = message
+        statusIsWarning = true
+    }
+
+    func setPageVisible(_ visible: Bool) {
+        pageVisible = visible
+        if visible { refreshStatus() }
+        else { detailsTask?.cancel(); detailsTask = nil }
+        updatePolling()
     }
 
     func setMode(_ next: PowerMode) {
+        guard !stopped else { return }
         guard mode != next else {
-            if next == .travelSleep { scanBlockers() }
+            if next == .travelSleep { refreshStatus() }
             return
         }
         mode = next
+        statusIsWarning = false
         switch next {
         case .travelSleep:
             releaseAssertion()
-            blackout.restore(triggeredByLocalKey: false)
-            if clamshell.isActive { clamshell.disable() }
-            statusBanner = "已切换至出行休眠模式：已释放防休眠断言并恢复系统休眠。"
-            statusIsWarning = false
+            cancelLease()
+            lastAC = nil
+            let restored = blackout.restore()
+            powerSnapshot = .current()
+            if restored {
+                if clamshell.isActive { warn(clamshell.lastError ?? "合盖设置尚未恢复。") }
+                else { statusBanner = "已切回出行休眠，已释放 XTools 的常驻请求。" }
+            }
             scanBlockers()
-            startPolling(interval: 5.0)
         case .serverAwake:
-            refreshAssertion()
-            statusBanner = "已开启服务器常驻：系统与网络保持在线，显示器按节能策略自动关闭。"
-            statusIsWarning = false
             refreshPowerSnapshot()
-            startPolling(interval: 3.0)
+            guard mode == .serverAwake else { return }
+            refreshAssertion()
+            guard hasAssertion else { return }
+            statusBanner = allowDisplayAutoSleep ? "已开启服务器常驻，显示器可自动熄灭。" : "已开启服务器常驻，显示器保持亮屏。"
         }
+        updatePolling()
     }
 
     func refreshStatus() {
@@ -124,124 +171,142 @@ final class PowerSleepController: ObservableObject {
     func scanBlockers() {
         isScanning = true
         let result = SleepBlockerScanner.scanCurrent()
-        let prevForce = Set(userBlockers.filter(\.needsForceQuit).map(\.pid))
+        scanSucceeded = result.succeeded
+        let previous = userBlockers
         userBlockers = result.userBlockers.map { item in
             var copy = item
-            if prevForce.contains(item.pid) { copy.needsForceQuit = true }
+            if let prior = previous.first(where: { $0.matchesProcess(item) }) {
+                copy.forceMembers = prior.forceMembers
+                copy.relatedPIDCount = prior.relatedPIDCount
+                copy.launchAgentLabel = prior.launchAgentLabel
+                copy.launchAgentPlistPath = prior.launchAgentPlistPath
+            }
             return copy
         }
         systemBlockers = result.systemBlockers
         isScanning = false
+        guard pageVisible, detailsTask == nil, !userBlockers.isEmpty else { return }
+        let items = result.userBlockers
+        detailsTask = Task { [weak self] in
+            let details = await Task.detached(priority: .utility) { SleepBlockerScanner.withServiceDetails(items) }.value
+            guard let self, !Task.isCancelled else { return }
+            self.detailsTask = nil
+            for item in details {
+                guard let i = self.userBlockers.firstIndex(where: { $0.matchesProcess(item) }) else { continue }
+                var updated = item
+                updated.forceMembers = self.userBlockers[i].forceMembers
+                if updated != self.userBlockers[i] { self.userBlockers[i] = updated }
+            }
+        }
     }
 
     func quitBlocker(_ item: SleepBlockerItem, force: Bool = false) {
-        guard !item.isSystemProcess else { return }
+        guard mode == .travelSleep, !item.isSystemProcess else { return }
+        scanBlockers()
+        guard requestExit(item, force: force) else {
+            warn("未退出「\(item.displayName)」。请确认它仍在阻止休眠，或从应用内退出。")
+            return
+        }
+        statusIsWarning = false
+        statusBanner = "已向「\(item.displayName)」发送退出请求。"
+    }
+
+    private func requestExit(_ item: SleepBlockerItem, force: Bool) -> Bool {
+        // Never use the PID from a stale row alone. A rejected normal app quit
+        // must not fall through to a signal that bypasses its save dialog.
+        guard !stopped, let match = userBlockers.first(where: { $0.matchesProcess(item) }),
+              !force || match.needsForceQuit, item.pid != getpid(),
+              let process = SleepBlockerScanner.processIdentity(for: item.pid),
+              process.uid == getuid(), process.started == item.started else { return false }
+        let pid = item.pid
         let currentUID = getuid()
-        var pausedAgentLabels: [String] = []
 
-        // 1. If backed by a user LaunchAgent (KeepAlive), boot it out first so launchd does NOT respawn it.
-        let launchdMap = SleepBlockerScanner.readUserLaunchdPIDMap()
-        var targetPIDs: Set<Int32> = [item.pid]
-        if let appURL = item.appBundleURL {
-            for p in SleepBlockerScanner.userPIDs(inAppBundle: appURL, currentUID: currentUID) {
-                targetPIDs.insert(p)
+        var family: Set<Int32> = [pid]
+        if let url = match.appBundleURL {
+            guard url.standardizedFileURL != Bundle.main.bundleURL.standardizedFileURL else { return false }
+            family.formUnion(SleepBlockerScanner.userPIDs(inAppBundle: url))
+        }
+        let targets = family.compactMap { member -> (Int32, UInt64, String)? in
+            guard member >= 100, member != getpid(), let info = SleepBlockerScanner.processIdentity(for: member),
+                  info.uid == currentUID, let path = SleepBlockerScanner.processPath(for: member),
+                  SleepBlockerScanner.enclosingAppURL(for: path) == match.appBundleURL else { return nil }
+            return (member, info.started, path)
+        }
+        guard targets.contains(where: { $0.0 == pid && $0.1 == match.started }) else { return false }
+        let members = Dictionary(uniqueKeysWithValues: targets.map { ($0.0, $0.1) })
+        // Force may affect only processes that received the previous quit request.
+        // A newly launched host or a reused PID requires a fresh normal quit.
+        if force && !members.allSatisfy({ item.forceMembers[$0.key] == $0.value && match.forceMembers[$0.key] == $0.value }) {
+            if let index = userBlockers.firstIndex(where: { $0.matchesProcess(item) }) {
+                userBlockers[index].forceMembers = [:]
             }
+            return false
         }
-
-        var agentLabelsToBootout: Set<String> = []
-        if let label = item.launchAgentLabel {
-            agentLabelsToBootout.insert(label)
-        }
-        for pid in targetPIDs {
-            if let label = launchdMap[pid], !label.hasPrefix("application.") {
-                agentLabelsToBootout.insert(label)
-            }
-        }
-
-        for label in agentLabelsToBootout {
-            let plist = (label == item.launchAgentLabel ? item.launchAgentPlistPath : nil)
-                ?? SleepBlockerScanner.findUserLaunchAgentPlist(label: label)
-            if bootoutUserLaunchAgent(label: label, uid: currentUID) {
-                pausedAgentLabels.append(label)
+        let agents = SleepBlockerScanner.readUserLaunchdPIDMap()
+        var requested = false
+        let hasHost = targets.contains { NSRunningApplication(processIdentifier: $0.0)?.activationPolicy == .regular }
+        for (member, started, path) in targets {
+            guard SleepBlockerScanner.processIdentity(for: member)?.started == started,
+                  SleepBlockerScanner.processPath(for: member) == path else { continue }
+            let app = NSRunningApplication(processIdentifier: member)
+            if app?.activationPolicy != .regular, let label = agents[member],
+               let plist = SleepBlockerScanner.findUserLaunchAgentPlist(label: label, executable: path),
+               SleepBlockerScanner.readUserLaunchdPIDMap()[member] == label,
+               SleepBlockerScanner.processIdentity(for: member)?.started == started,
+               bootoutUserLaunchAgent(label: label, uid: currentUID) {
                 let record = SuspendedLaunchAgent(label: label, plistPath: plist, appDisplayName: item.displayName)
-                if !suspendedAgents.contains(where: { $0.label == label }) {
-                    suspendedAgents.append(record)
-                }
+                suspendedAgents.removeAll { $0.label == label }
+                suspendedAgents.append(record)
+                saveSuspendedAgents()
+                requested = true
+                continue
+            }
+            // Let a GUI app save its documents and shut down its own helpers.
+            if !force, hasHost, app?.activationPolicy != .regular { continue }
+            if let app {
+                guard !app.isTerminated else { continue }
+                if force ? app.forceTerminate() : app.terminate() { requested = true }
+            } else if SleepBlockerScanner.processIdentity(for: member)?.started == started,
+                      kill(member, force ? SIGKILL : SIGTERM) == 0 {
+                requested = true
             }
         }
-
-        // 2. Quit enclosing macOS host application(s) first so they stop respawning extensions/helpers.
-        if let appURL = item.appBundleURL {
-            let stdPath = appURL.standardizedFileURL.path
-            for running in NSWorkspace.shared.runningApplications {
-                guard let runningURL = running.bundleURL?.standardizedFileURL,
-                      runningURL.path == stdPath || runningURL.path.hasPrefix(stdPath + "/") else { continue }
-                _ = force ? running.forceTerminate() : running.terminate()
-            }
-        } else if let app = NSRunningApplication(processIdentifier: item.pid) {
-            _ = force ? app.forceTerminate() : app.terminate()
-        }
-
-        // 3. Signal all remaining user-owned processes in the same app bundle family.
-        var permissionDenied = false
-        for pid in targetPIDs {
-            let rc = kill(pid, force ? SIGKILL : SIGTERM)
-            if rc != 0 && errno == EPERM {
-                permissionDenied = true
-            }
-        }
-
-        if permissionDenied {
-            statusBanner = "部分进程无权限退出（「\(item.displayName)」），可能受系统保护。"
-            statusIsWarning = true
-        } else if !pausedAgentLabels.isEmpty {
-            statusBanner = "已退出「\(item.displayName)」全组进程并暂停常驻服务（\(pausedAgentLabels.joined(separator: "、"))），防止装包后自动拉起。"
-            statusIsWarning = false
-        } else if targetPIDs.count > 1 {
-            statusBanner = "已向「\(item.displayName)」及 \(targetPIDs.count) 个关联进程发送\(force ? "强制" : "")退出信号。"
-            statusIsWarning = false
-        }
-
-        // 4. Two-stage verification (1.5s & 3.5s) to detect any stubborn respawn before user closes the lid.
-        pendingForceCheckTasks[item.pid]?.cancel()
-        let watchedPID = item.pid
-        let watchedAppURL = item.appBundleURL
-        pendingForceCheckTasks[watchedPID] = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-            guard let self else { return }
+        guard requested else { return false }
+        pendingForceCheckTasks[pid]?.cancel()
+        pendingForceCheckTasks[pid] = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(force ? 1.5 : 3)) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.pendingForceCheckTasks[pid] = nil
+            guard self.mode == .travelSleep else { return }
             self.scanBlockers()
-            let stillPresent = self.userBlockers.contains { b in
-                b.pid == watchedPID || (watchedAppURL != nil && b.appBundleURL == watchedAppURL)
-            }
-            if stillPresent {
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
-                self.scanBlockers()
-                for idx in self.userBlockers.indices {
-                    let b = self.userBlockers[idx]
-                    if b.pid == watchedPID || (watchedAppURL != nil && b.appBundleURL == watchedAppURL) {
-                        self.userBlockers[idx].needsForceQuit = true
+            if !force {
+                for i in self.userBlockers.indices {
+                    let b = self.userBlockers[i]
+                    if b.matchesProcess(item) {
+                        self.userBlockers[i].forceMembers = members
                     }
                 }
             }
         }
+        return true
+    }
+
+    private func saveSuspendedAgents() {
+        if let data = try? JSONEncoder().encode(suspendedAgents) { defaults.set(data, forKey: Self.suspendedKey) }
     }
 
     func restoreSuspendedAgents() {
-        let uid = getuid()
-        var restored: [String] = []
-        var remaining: [SuspendedLaunchAgent] = []
-        for agent in suspendedAgents {
-            if let plist = agent.plistPath, bootstrapUserLaunchAgent(plistPath: plist, uid: uid) {
-                restored.append(agent.appDisplayName)
-            } else {
-                remaining.append(agent)
-            }
+        let running = Set(SleepBlockerScanner.readUserLaunchdPIDMap().values)
+        suspendedAgents = suspendedAgents.filter { agent in
+            if running.contains(agent.label) { return false }
+            guard let path = agent.plistPath,
+                  SleepBlockerScanner.findUserLaunchAgentPlist(label: agent.label) == path else { return true }
+            return !bootstrapUserLaunchAgent(plistPath: path, uid: getuid())
         }
-        suspendedAgents = remaining
-        if !restored.isEmpty {
-            statusBanner = "已恢复后台常驻服务：\(restored.joined(separator: "、"))。"
-            statusIsWarning = false
-        }
+        saveSuspendedAgents()
+        statusIsWarning = !suspendedAgents.isEmpty
+        statusBanner = statusIsWarning ? "部分服务未恢复，请检查服务配置后重试。" : "已恢复后台常驻服务。"
+        refreshStatus()
     }
 
     @discardableResult
@@ -276,75 +341,94 @@ final class PowerSleepController: ObservableObject {
         }
     }
 
-    func quitAllUserBlockers() {
-        let targets = userBlockers
+    func quitAllUserBlockers(_ selection: [SleepBlockerItem]? = nil) {
+        guard mode == .travelSleep else { return }
+        var seen = Set<Int32>()
+        let targets = (selection ?? userBlockers).filter { seen.insert($0.pid).inserted }
         guard !targets.isEmpty else { return }
-        for item in targets {
-            quitBlocker(item, force: false)
-        }
-        statusBanner = "已向 \(targets.count) 个阻止休眠的应用发送退出请求。"
-        statusIsWarning = false
+        scanBlockers()
+        let count = targets.filter { requestExit($0, force: false) }.count
+        statusIsWarning = count != targets.count
+        statusBanner = "已向 \(count) 个应用发送退出请求。" +
+            (statusIsWarning ? "其余进程已变化或拒绝退出，请重新检查。" : "")
     }
 
     func sleepDisplayNow() {
-        runPmset(["displaysleepnow"])
-        statusBanner = "已立即熄灭显示器，后台任务继续运行。"
-        statusIsWarning = false
+        runPmset("displaysleepnow", message: "已发送显示器熄屏请求。")
     }
 
     func sleepSystemNow() {
         if mode == .serverAwake { setMode(.travelSleep) }
-        runPmset(["sleepnow"])
+        refreshStatus()
+        if let sleepIssue { warn(sleepIssue); return }
+        guard userBlockers.isEmpty else { warn("检测到新的休眠阻止项，请先检查。"); return }
+        runPmset("sleepnow", message: "已发送系统休眠请求。")
     }
 
     func togglePrivacyBlackoutNow() {
-        if blackout.isBlackedOut {
-            blackout.restore(triggeredByLocalKey: false)
-            statusBanner = "已退出隐私黑屏，内建屏已恢复亮屏。"
+        if blackout.needsRestore {
+            guard blackout.restore() else { return }
+            statusBanner = "已恢复内建屏原亮度。"
             statusIsWarning = false
         } else {
             if mode != .serverAwake { setMode(.serverAwake) }
-            privacyBlackoutEnabled = true
+            refreshPowerSnapshot()
+            guard mode == .serverAwake else { return }
             let ok = blackout.activate()
+            if ok { privacyBlackoutEnabled = true }
             statusBanner = blackout.lastNotice
             statusIsWarning = !ok
         }
     }
 
+    private func cancelLease() {
+        leaseTask?.cancel()
+        leaseTask = nil
+        clamshell.disable()
+    }
+
     func setClamshellKeepAwake(_ enabled: Bool) {
         if !enabled {
-            clamshell.disable()
-            statusBanner = "已关闭合盖不休眠，看门狗正在恢复系统默认休眠。"
+            cancelLease()
+            if clamshell.isActive { warn(clamshell.lastError ?? "合盖设置尚未恢复。"); return }
+            statusBanner = "正在恢复系统休眠，请以系统休眠开关为准。"
             statusIsWarning = false
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 2_200_000_000)
-                self?.refreshPowerSnapshot()
-            }
+            refreshPowerSnapshot()
             return
         }
-
         refreshPowerSnapshot()
-        if unplugSafetyFallback && powerSnapshot.hasBattery && !powerSnapshot.isOnACPower {
-            statusBanner = "当前为电池供电且已开启「拔电自动熔断」，请接通电源适配器后再启用合盖不休眠。"
-            statusIsWarning = true
+        guard !stopped, mode == .serverAwake, leaseTask == nil, !clamshell.hasSession else { return }
+        guard powerSnapshot.sleepDisabled == false else {
+            warn("系统已禁用休眠或无法读取原设置，未更改合盖行为。")
             return
         }
-
-        Task { @MainActor [weak self] in
-            guard let self else { return }
+        guard powerSnapshot.sourceKnown, powerSnapshot.hasBattery,
+              powerSnapshot.isOnACPower || (!unplugSafetyFallback && powerSnapshot.batteryPercent != nil) else {
+            warn("无法确认笔记本供电条件，请接通电源后再启用合盖不休眠。")
+            return
+        }
+        leaseTask = Task { @MainActor [weak self] in
+            guard let self, !Task.isCancelled, self.mode == .serverAwake else { return }
             let ok = await self.clamshell.enable()
+            guard !Task.isCancelled else { return }
+            self.leaseTask = nil
             self.refreshPowerSnapshot()
-            if ok {
-                self.statusBanner = "已启用合盖不休眠（SleepDisabled = 1），独立看门狗守护中。"
-                self.statusIsWarning = false
-            } else {
-                self.statusBanner = self.clamshell.lastError ?? "未能启用合盖不休眠。"
-                self.statusIsWarning = true
+            guard self.mode == .serverAwake, !self.stopped else { return }
+            guard ok, self.clamshell.isActive, self.powerSnapshot.sleepDisabled == true else {
+                self.clamshell.disable()
+                self.warn(self.clamshell.lastError ?? "未能确认合盖设置，已撤销请求。")
+                return
             }
+            self.statusBanner = "已启用合盖不休眠，守护进程正在运行。"
+            self.statusIsWarning = false
         }
     }
 
     func shutdown() {
+        stopped = true
+        detailsTask?.cancel()
+        detailsTask = nil
+        cancelLease()
         pollTimer?.invalidate()
         pollTimer = nil
         for (_, task) in pendingForceCheckTasks { task.cancel() }
@@ -352,7 +436,6 @@ final class PowerSleepController: ObservableObject {
         removePowerSourceObserver()
         releaseAssertion()
         blackout.restore(triggeredByLocalKey: false)
-        clamshell.disable()
     }
 
     // MARK: - Assertions & Safety Fallback
@@ -373,6 +456,9 @@ final class PowerSleepController: ObservableObject {
         if kr == kIOReturnSuccess {
             assertionID = id
             hasAssertion = true
+        } else {
+            setMode(.travelSleep)
+            warn("系统未接受防休眠请求，已切回出行休眠。")
         }
     }
 
@@ -395,29 +481,40 @@ final class PowerSleepController: ObservableObject {
         let snap = overrideSnapshot ?? powerSnapshot
         guard mode == .serverAwake else { return false }
 
-        if unplugSafetyFallback && clamshell.isActive && snap.hasBattery && !snap.isOnACPower {
-            clamshell.disable()
-            setMode(.travelSleep)
-            statusBanner = "检测到拔掉电源！安全熔断已触发：自动撤销合盖不休眠并切回出行休眠，防止装包发热。"
-            statusIsWarning = true
-            return true
+        let wasOnAC = lastAC
+        if snap.sourceKnown { lastAC = snap.isOnACPower }
+        let leasing = clamshell.isActive || clamshell.isBusy || leaseTask != nil
+        let reason: String
+        if leasing && (!snap.sourceKnown || !snap.hasBattery || (!snap.isOnACPower && snap.batteryPercent == nil)) {
+            reason = "无法确认电池供电状态"
+        } else if snap.sourceKnown && unplugSafetyFallback && (wasOnAC == true || leasing) &&
+                    snap.hasBattery && !snap.isOnACPower {
+            reason = "检测到电源适配器已拔出"
+        } else if snap.hasBattery, !snap.isOnACPower, let pct = snap.batteryPercent, pct <= lowBatteryThreshold {
+            reason = "电池电量已降至 \(pct)%"
+        } else if clamshell.isActive && snap.sleepDisabled != true {
+            reason = "系统合盖设置已变化"
+        } else {
+            return false
         }
-
-        if snap.hasBattery, !snap.isOnACPower, let pct = snap.batteryPercent, pct <= lowBatteryThreshold {
-            clamshell.disable()
-            setMode(.travelSleep)
-            statusBanner = "电池电量已降至 \(pct)%（≤ \(lowBatteryThreshold)%），安全熔断已自动切回出行休眠。"
-            statusIsWarning = true
-            return true
-        }
-        return false
+        setMode(.travelSleep)
+        warn("\(reason)，已切回出行休眠。请确认系统休眠开关已恢复。")
+        return true
     }
 
-    private func startPolling(interval: TimeInterval) {
+    private func updatePolling() {
         pollTimer?.invalidate()
-        pollTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refreshPowerSnapshot() }
+        pollTimer = nil
+        guard !stopped, pageVisible || mode == .serverAwake else { return }
+        let timer = Timer.scheduledTimer(withTimeInterval: mode == .serverAwake ? 3 : 5, repeats: true) { [weak self] timer in
+            guard let self else { timer.invalidate(); return }
+            Task { @MainActor in
+                guard !self.stopped else { return }
+                self.refreshStatus()
+            }
         }
+        timer.tolerance = 0.5
+        pollTimer = timer
     }
 
     private func installPowerSourceObserver() {
@@ -439,15 +536,21 @@ final class PowerSleepController: ObservableObject {
         }
     }
 
-    private func runPmset(_ args: [String]) {
-        DispatchQueue.global(qos: .userInitiated).async {
-            let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
-            proc.arguments = args
-            proc.standardOutput = FileHandle.nullDevice
-            proc.standardError = FileHandle.nullDevice
-            try? proc.run()
-            proc.waitUntilExit()
+    private func runPmset(_ action: String, message: String) {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
+        proc.arguments = [action]
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        proc.terminationHandler = { [weak self] process in
+            let ok = process.terminationStatus == 0
+            Task { @MainActor in
+                guard let self, !self.stopped else { return }
+                self.statusBanner = ok ? message : "系统未接受休眠请求，请检查电源设置。"
+                self.statusIsWarning = !ok
+            }
         }
+        do { try proc.run() }
+        catch { warn("无法发出休眠请求。") }
     }
 }

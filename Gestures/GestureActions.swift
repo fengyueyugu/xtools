@@ -1,5 +1,35 @@
 import AppKit
 import ApplicationServices
+import Carbon.HIToolbox
+
+// The recognizer sends two singles when a second tap is too far away.
+// Each delayed single keeps its own ticket. Only the latest is eligible
+// to be consumed by a matching double. Access is serialized by the caller.
+struct PendingGestureTaps<Key: Hashable, Value> {
+    final class Ticket {
+        let value: Value
+        var consumed = false
+        init(_ value: Value) { self.value = value }
+    }
+    private var latest: [Key: Ticket] = [:]
+    mutating func arm(_ value: Value, for key: Key) -> Ticket {
+        let ticket = Ticket(value)
+        latest[key] = ticket
+        return ticket
+    }
+    mutating func single(_ ticket: Ticket, for key: Key) -> Value? {
+        guard !ticket.consumed else { return nil }
+        if latest[key] === ticket { latest[key] = nil }
+        ticket.consumed = true
+        return ticket.value
+    }
+    mutating func double(for key: Key) -> Value? {
+        guard let ticket = latest.removeValue(forKey: key) else { return nil }
+        ticket.consumed = true
+        return ticket.value
+    }
+    mutating func removeAll() { latest.removeAll() }
+}
 
 // The controller owns onOutcome on the main thread. AX work stays on a bounded serial queue.
 final class GestureActions {
@@ -23,7 +53,7 @@ final class GestureActions {
         let device: Int
         let gesture: TrackpadGesture
     }
-    private var armed: [PairKey: Target] = [:]
+    private var armed = PendingGestureTaps<PairKey, Target>()
 
     func invalidate() {
         lock.withLock {
@@ -37,24 +67,32 @@ final class GestureActions {
         else { DispatchQueue.main.async { [weak self] in self?.onOutcome?(message) } }
     }
 
+    static func resolve(_ gesture: TrackpadGesture, bundle: String, store: GestureBindingStore)
+        -> (pair: TrackpadGesture?, trigger: TrackpadGesture) {
+        // An explicit exclusion is still a double-tap rule. Falling back
+        // to two singles would execute the action the user tried to suppress.
+        func hasRule(_ kind: TrackpadGesture) -> Bool {
+            store.rule(for: kind, bundle: bundle) != nil
+        }
+        // The helper knows all configured patterns but only the host knows the
+        // active app's scope. Never delay a single when its double isn't bound.
+        let pair = gesture.doubleTap.flatMap { hasRule($0) ? $0 : nil }
+        let trigger: TrackpadGesture
+        if gesture == .firstFourTap { trigger = .fourDoubleTap }
+        else if let single = gesture.singleTap, !hasRule(gesture) { trigger = single }
+        else { trigger = gesture }
+        return (pair, trigger)
+    }
+
     func submit(_ gesture: TrackpadGesture, device: Int, timestamp: Double, interval: Double) {
         guard gesture != .none else { return }
+        guard !IsSecureEventInputEnabled() else { invalidate(); return }
         let front = NSWorkspace.shared.frontmostApplication
         let bundle = front?.bundleIdentifier ?? ""
         let destination = front?.localizedName ?? bundle
         let store = GestureBindingStore.shared
-        func enabled(_ kind: TrackpadGesture) -> Bool {
-            guard let rule = store.rule(for: kind, bundle: bundle) else { return false }
-            return rule.action != .ignore
-        }
-        // The helper knows all configured patterns but only the host knows the
-        // active app's scope. Never delay a single when its double isn't bound.
-        let pair = gesture.doubleTap.flatMap { enabled($0) ? $0 : nil }
+        let (pair, trigger) = Self.resolve(gesture, bundle: bundle, store: store)
         let first = gesture == .firstFourTap || pair != nil
-        let trigger: TrackpadGesture
-        if gesture == .firstFourTap { trigger = .fourDoubleTap }
-        else if let single = gesture.singleTap, !enabled(gesture) { trigger = single }
-        else { trigger = gesture }
         let binding = store.rule(for: trigger, bundle: bundle)
         guard pair != nil || binding != nil else { return }
         guard AXIsProcessTrusted() else { invalidate(); report("需要辅助功能授权"); return }
@@ -62,7 +100,7 @@ final class GestureActions {
         let pid = front.processIdentifier
         let key = PairKey(device: device, gesture: pair ?? trigger)
         guard let token = reserve() else { report("动作队列繁忙，本次已取消"); return }
-        queue.async {
+        queue.async { [self] in
             defer { self.lock.withLock { self.outstanding -= 1 } }
             if let issue = self.currentIssue(pid: pid, stamp: timestamp, token: token) {
                 self.report(issue)
@@ -70,14 +108,16 @@ final class GestureActions {
             }
             if first {
                 let target = Target(pid: pid, window: Self.focusedWindow(pid), time: timestamp)
-                self.lock.withLock { if self.generation == token { self.armed[key] = target } }
-                guard pair != nil, let binding, binding.action != .ignore else { return }
+                let ticket = self.lock.withLock {
+                    self.generation == token ? self.armed.arm(target, for: key) : nil
+                }
+                guard let ticket, pair != nil, let binding, binding.action != .ignore else { return }
                 let delay = max(0, timestamp + interval - ProcessInfo.processInfo.systemUptime) + 0.025
                 self.queue.asyncAfter(deadline: .now() + delay) { [weak self] in
                     guard let self else { return }
                     let pending = self.lock.withLock { () -> Target? in
-                        guard self.generation == token, self.armed[key]?.time == timestamp else { return nil }
-                        return self.armed.removeValue(forKey: key)
+                        guard self.generation == token else { return nil }
+                        return self.armed.single(ticket, for: key)
                     }
                     guard let pending, self.sameWindow(pending, pid: pid) else { return }
                     self.perform(binding, bundle: bundle, destination: destination, pid: pid,
@@ -87,7 +127,7 @@ final class GestureActions {
             }
             guard let binding else { return }
             if trigger == .fourDoubleTap || trigger.singleTap != nil {
-                let target = self.lock.withLock { self.armed.removeValue(forKey: key) }
+                let target = self.lock.withLock { self.armed.double(for: key) }
                 guard let target, timestamp >= target.time, timestamp - target.time <= interval + 0.40,
                       self.sameWindow(target, pid: pid) else { return }
             }
@@ -139,6 +179,7 @@ final class GestureActions {
     }
 
     private func currentIssue(pid: pid_t, stamp: Double, token: Int) -> String? {
+        guard !IsSecureEventInputEnabled() else { invalidate(); return "安全输入期间已暂停手势动作" }
         guard AXIsProcessTrusted() else { return "需要辅助功能授权" }
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return "前台窗口已变化" }
         guard lock.withLock({ generation == token }) else { return "目标已变化，本次已取消" }
