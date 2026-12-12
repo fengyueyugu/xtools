@@ -100,6 +100,14 @@ extension ExperienceTests {
         let initial = QuickAction.matches(actions, query: "", pinned: "7")
         check(initial.count == 5 && initial.first?.id == "7", "上下文首屏五项且固定优先")
         check(QuickAction.matches(actions, query: "任务6", pinned: "7").first?.id == "6", "搜索未展示项")
+        let menuActions = [
+            QuickAction(ShortcutReviewTarget.menuBar.row, MenuBarLabels.feature, "menubar.rectangle", target: .menuBar) {},
+            QuickAction("page.menuBar", MenuBarLabels.options, "menubar.rectangle") {}
+        ]
+        check(ToolPage.menuBar.title == "展开隐藏图标" && ToolPage.menuBar.title == ShortcutReviewTarget.menuBar.title, "入口与快捷键名称一致")
+        check(QuickAction.matches(menuActions, query: "菜单栏设置", pinned: "").map(\.id) == ["page.menuBar"], "旧配置页名称仍可搜到")
+        check(QuickAction.matches(menuActions, query: "展开菜单栏图标", pinned: "").map(\.id) == ["command.toggleMenuBar"], "旧操作名称仍可搜到")
+        check(QuickAction.matches(menuActions, query: "隐藏图标", pinned: "").count == 2, "搜索新名称可以选择执行或配置")
     }
 
     static func suppressedPress() throws {

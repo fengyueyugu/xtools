@@ -386,7 +386,7 @@ private struct MenuBarExpansionView: View {
                     }.pickerStyle(.segmented).labelsHidden().frame(width: 111)
                 }
                 Button(action: settings) { Image(systemName: "gearshape") }
-                    .workbenchGlassButton().help("菜单栏设置").accessibilityLabel("菜单栏设置")
+                    .workbenchGlassButton().help(MenuBarLabels.options).accessibilityLabel(MenuBarLabels.options)
                 Button(action: workbench) {
                     Label("工作台", systemImage: "arrow.up.right.square")
                 }.workbenchGlassButton().font(.callout)

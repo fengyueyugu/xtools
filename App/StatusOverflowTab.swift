@@ -59,8 +59,8 @@ enum StatusOverflowLayout {
         button.isBordered = false
         button.imagePosition = .imageOnly
         button.contentTintColor = .white
-        button.setAccessibilityLabel("XTools · 展开菜单栏图标")
-        button.toolTip = "XTools · 点击展开菜单栏图标，右键打开工具菜单，横向拖动调整位置"
+        button.setAccessibilityLabel("XTools · \(MenuBarLabels.feature)")
+        button.toolTip = "XTools · 点击\(MenuBarLabels.feature)，右键打开工具菜单，横向拖动调整位置"
         button.target = self
         button.action = #selector(openPanel)
         button.onMenu = { [weak self] in

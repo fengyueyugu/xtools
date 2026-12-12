@@ -13,7 +13,7 @@ enum ToolPage: String, CaseIterable, Identifiable {
         case .overview: "工作台"
         case .settings: "通用设置"
         case .windowGather: "窗口汇聚"
-        case .menuBar: "菜单栏设置"
+        case .menuBar: MenuBarLabels.feature
         case .shortcuts: "快捷键查询"
         case .screenshots: "屏幕截图"
         case .recording: "录制视频"

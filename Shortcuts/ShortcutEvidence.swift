@@ -27,7 +27,7 @@ enum ShortcutReviewTarget: Hashable {
         case .recognition: "屏幕 OCR"
         case .repeatArea: "重复上次选区"
         case .frontApp: "当前应用速查"
-        case .menuBar: "展开菜单栏"
+        case .menuBar: "展开隐藏图标"
         case .workspace: "恢复工作区"
         }
     }

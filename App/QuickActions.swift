@@ -21,8 +21,14 @@ struct QuickAction: Identifiable {
 
     static func matches(_ all: [Self], query: String, pinned: String) -> [Self] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        var rows = all.filter { needle.isEmpty || $0.title.localizedCaseInsensitiveContains(needle) ||
-            $0.id.localizedCaseInsensitiveContains(needle) }
+        var rows = all.filter { action in
+            if needle.isEmpty || action.title.localizedCaseInsensitiveContains(needle) ||
+                action.id.localizedCaseInsensitiveContains(needle) { return true }
+            // Retain the previous search terms without displaying the old name.
+            if action.id == "page.menuBar" { return "菜单栏设置".localizedCaseInsensitiveContains(needle) }
+            if action.target == .menuBar { return "展开菜单栏图标".localizedCaseInsensitiveContains(needle) }
+            return false
+        }
         if let index = rows.firstIndex(where: { $0.id == pinned }) {
             rows.insert(rows.remove(at: index), at: 0)
         }
@@ -130,10 +136,11 @@ private struct QuickActionList: View {
                 list.append(command(.restoreWorkspace(template.id), title: "恢复工作区 · " + template.name, icon: "macwindow.on.rectangle"))
             }
         }
-        list.append(command(.toggleMenuBar, title: "展开菜单栏图标", icon: "menubar.rectangle"))
+        list.append(command(.toggleMenuBar, title: MenuBarLabels.feature, icon: "menubar.rectangle"))
         list.append(QuickAction("learn", "测试手势", "hand.tap", run: model.showTest))
         for page in ToolPage.allCases {
-            list.append(QuickAction("page." + page.rawValue, "打开" + page.title, page.icon) { navigate(page) })
+            let label = page == .menuBar ? MenuBarLabels.options : "打开" + page.title
+            list.append(QuickAction("page." + page.rawValue, label, page.icon) { navigate(page) })
         }
         return QuickAction.matches(list, query: query, pinned: pinned)
     }

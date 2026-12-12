@@ -163,8 +163,8 @@ import Combine
         let commands = NSMenu(title: "XTools")
         appItem.submenu = commands
         commands.addItem(withTitle: "打开 XTools 工具面板", action: #selector(showPanel), keyEquivalent: ",").target = self
-        commands.addItem(withTitle: "展开菜单栏图标", action: #selector(toggleMenuBar), keyEquivalent: "").target = self
-        commands.addItem(withTitle: "菜单栏设置…", action: #selector(showMenuBarSettings), keyEquivalent: "").target = self
+        commands.addItem(withTitle: MenuBarLabels.feature, action: #selector(toggleMenuBar), keyEquivalent: "").target = self
+        commands.addItem(withTitle: MenuBarLabels.options + "…", action: #selector(showMenuBarSettings), keyEquivalent: "").target = self
         commands.addItem(withTitle: "当前应用快捷键…", action: #selector(showFrontAppShortcuts), keyEquivalent: "").target = self
         commands.addItem(withTitle: "临时架…", action: #selector(showShelf), keyEquivalent: "").target = self
         commands.addItem(withTitle: "屏幕 OCR…", action: #selector(captureTextArea), keyEquivalent: "").target = self
@@ -196,8 +196,8 @@ import Combine
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         let menu = NSMenu()
-        menu.addItem(withTitle: "展开菜单栏图标", action: #selector(toggleMenuBar), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "菜单栏设置…", action: #selector(showMenuBarSettings), keyEquivalent: "").target = self
+        menu.addItem(withTitle: MenuBarLabels.feature, action: #selector(toggleMenuBar), keyEquivalent: "").target = self
+        menu.addItem(withTitle: MenuBarLabels.options + "…", action: #selector(showMenuBarSettings), keyEquivalent: "").target = self
         return menu
     }
 
@@ -253,7 +253,7 @@ import Combine
             wsRoot.submenu = wsMenu
             menu.addItem(wsRoot)
         }
-        add("展开菜单栏图标", #selector(toggleMenuBar), symbol: "menubar.rectangle")
+        add(MenuBarLabels.feature, #selector(toggleMenuBar), symbol: "menubar.rectangle")
 
         section("输入")
         add(model.wantsGestures && !model.trusted ? "触控板手势（等待授权）" : "触控板手势", #selector(toggleGestures),

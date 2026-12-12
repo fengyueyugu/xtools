@@ -14,14 +14,14 @@ struct MenuBarSettingsView: View {
                     Label("XTools 菜单栏入口", systemImage: "menubar.rectangle").font(.headline)
                     Spacer()
                     if preferences.presence == .obscured || preferences.presence == .registered {
-                        Button("展开菜单栏") {
+                        Button(MenuBarLabels.feature) {
                             if let display = preferences.displays.first(where: { $0.id == preferences.selectedDisplay })
                                 ?? preferences.displays.first { preview(display) }
                         }
                     } else {
                         Button("恢复图标") { preferences.restoreEntry?() }
                     }
-                    Button("打开系统设置") {
+                    Button(MenuBarLabels.systemSettings) {
                         if let url = URL(string: "x-apple.systempreferences:com.apple.ControlCenter-Settings.extension") {
                             NSWorkspace.shared.open(url)
                         }
@@ -42,7 +42,7 @@ struct MenuBarSettingsView: View {
                     Text("系统设置 → 菜单栏 → 允许在菜单栏中显示，确认已开启 XTools。")
                         .font(.caption).workbenchSecondaryText()
                 }
-                Text("也可右键点击 Dock 中的 XTools，选择「展开菜单栏图标」，或在下方设置全局快捷键。")
+                Text("也可右键点击 Dock 中的 XTools，选择「\(MenuBarLabels.feature)」，或在下方设置全局快捷键。")
                     .font(.caption).workbenchSecondaryText().fixedSize(horizontal: false, vertical: true)
             }
             .padding(15)

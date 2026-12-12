@@ -36,6 +36,13 @@ extension MenuBarDisplay {
     }
 }
 
+// Keep the tool, its options and the link to macOS settings distinct.
+enum MenuBarLabels {
+    static let feature = "展开隐藏图标"
+    static let options = "配置「\(feature)」"
+    static let systemSettings = "打开系统菜单栏设置"
+}
+
 enum MenuBarScope: String, CaseIterable, Codable {
     case hidden, all
 
@@ -69,8 +76,8 @@ enum StatusItemPresence: Equatable {
         switch self {
         case .registered: "XTools 图标已注册。左键展开图标，右键打开工具菜单。"
         case .hidden: "XTools 图标已隐藏。需要时可恢复图标或在系统设置中允许显示。"
-        case .unconfirmed: "系统未返回图标位置。可启用顶部备用按钮，或直接展开菜单栏。"
-        case .obscured: "菜单栏空间不足，XTools 图标已被挤出。可在系统设置中减少常驻图标，腾出空间后自动切回。"
+        case .unconfirmed: "系统未返回图标位置。可启用顶部备用按钮，或从 Dock 展开隐藏图标。"
+        case .obscured: "菜单栏空间不足，XTools 图标已被挤出。可暂时减少常驻图标，等 XTools 出现后，按住 ⌘ 将它拖到靠近时钟的位置。"
         }
     }
 }

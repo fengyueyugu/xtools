@@ -7,7 +7,7 @@ private extension ToolPage {
         case .overview: ""
         case .settings: "快捷操作、启动选项与可携带配置。"
         case .windowGather: "把应用汇聚到不同桌面，按布局平铺或在顶部浮动栏切换。"
-        case .menuBar: "为每块显示器选择图标范围与双箭头联动。"
+        case .menuBar: "找回被刘海挡住或挤出菜单栏的图标，点一下就能使用。"
         case .gestures: "为触控板手势绑定快捷键，按应用分别生效。"
         case .shortcuts: "查询任意组合键的归属与冲突，或打开当前应用速查。"
         case .finder: "把文件操作放进 Finder 的上下文菜单。"
@@ -231,7 +231,7 @@ struct ControlCenter: View {
             MenuBarSettingsView(preferences: model.menuBarPreferences, trusted: model.trusted,
                                 authorize: model.requestAccessibility, preview: { model.previewMenuBar?($0) })
             SettingsCard(title: "全局快捷键") {
-                ToolCommandHotKeyRow(hotKeys: model.toolCommandHotKeys, title: "展开菜单栏",
+                ToolCommandHotKeyRow(hotKeys: model.toolCommandHotKeys, title: MenuBarLabels.feature,
                                      caption: "在任意应用中打开或收起图标面板", symbol: "menubar.rectangle",
                                      command: .toggleMenuBar)
             }

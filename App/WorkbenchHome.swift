@@ -138,7 +138,7 @@ struct WorkbenchHome: View {
             HStack(spacing: 16) {
                 link("当前应用速查", "command.square") { model.onShowFrontAppShortcuts?() }
                 link("测试手势", "hand.tap") { model.showTest() }
-                link("展开菜单栏", "menubar.rectangle") { model.toggleMenuBar?() }
+                link(MenuBarLabels.feature, "menubar.rectangle") { model.toggleMenuBar?() }
                 Spacer(minLength: 0)
                 Button { model.page = .settings } label: { Image(systemName: "slider.horizontal.3") }
                     .buttonStyle(.plain).help("自定工作台")
