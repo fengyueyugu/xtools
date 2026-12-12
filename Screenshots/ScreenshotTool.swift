@@ -139,8 +139,10 @@ enum CaptureOutput {
     private var areaEditor: AreaCaptureEditor?
     private var scrolling: ScrollingCaptureSession?
     private var requestedScreenAccess = false
-    var onNeedsAttention: (() -> Void)?
-    var onStageCaptureToShelf: ((CaptureResult) -> Void)?
+    enum Attention { case capture, recording, recognition }
+    var onNeedsAttention: ((Attention) -> Void)?
+    var onRevision: ((CaptureResult) -> Void)?
+    var onStageCaptureToShelf: ((CaptureResult, String?) async throws -> Void)?
     let ocrController = CaptureOCRController()
     let shortRecording = ShortRecordingController()
     private var shortRecordingPanel: ShortRecordingPanel?
@@ -155,7 +157,11 @@ enum CaptureOutput {
         pinnedChanged: { [weak self] in self?.pinnedCount = $0 },
         reportError: { [weak self] in self?.status = $0 },
         edit: { [weak self] result, screen in self?.editPin(result, on: screen) },
-        stageToShelf: { [weak self] result in self?.onStageCaptureToShelf?(result) }
+        recognizeText: { [weak self] in self?.recognizeResult($0) },
+        stageToShelf: { [weak self] result in
+            guard let stage = self?.onStageCaptureToShelf else { throw CancellationError() }
+            try await stage(result, nil)
+        }
     )
 
     init(prefs: UserDefaults = .standard, pasteboard: @escaping () -> NSPasteboard = { .general },
@@ -278,6 +284,7 @@ enum CaptureOutput {
     }
 
     func cancel() {
+        ocrController.cancel()
         work?.cancel()
         areaEditor?.cancel()
         scrolling?.cancel()
@@ -393,6 +400,8 @@ enum CaptureOutput {
             let next = CaptureResult(id: result.id, image: image, mode: result.mode, format: result.format,
                                      file: nil, displayID: result.displayID, editDocument: draft, isEdited: true)
             try self.presentation.updatePin(next)
+            if self.ocrController.activeRequest?.source == .result(next.id) { self.ocrController.cancel() }
+            self.onRevision?(next)
             if self.recent?.id == result.id { self.recent = next }
             updated = next
         }
@@ -435,7 +444,7 @@ enum CaptureOutput {
         guard CGPreflightScreenCaptureAccess() else {
             status = "需要屏幕录制权限才能录制视频。"
             needsPermission = true
-            onNeedsAttention?()
+            onNeedsAttention?(.recording)
             return
         }
         needsPermission = false
@@ -466,7 +475,7 @@ enum CaptureOutput {
         guard CGPreflightScreenCaptureAccess() else {
             status = "需要屏幕录制权限才能框选取字。"
             needsPermission = true
-            onNeedsAttention?()
+            onNeedsAttention?(.recognition)
             return
         }
         let previousApp = NSWorkspace.shared.frontmostApplication
@@ -508,6 +517,11 @@ enum CaptureOutput {
                 currentGenerationProvider: { [weak self] in self?.ocrController.currentGeneration ?? 0 }
             )
         }
+        ocrPreview?.onUserCancel = { [weak self] in
+            self?.ocrController.cancel()
+            self?.status = "已关闭取字"
+        }
+        ocrPreview?.onRetry = { [weak self] in self?.captureTextArea() }
         ocrController.onBeginRecognizing = { [weak self] req in
             self?.status = "正在本机识别文字…"
             self?.ocrPreview?.presentLoading(request: req, previousApp: previousApp)
@@ -534,7 +548,7 @@ enum CaptureOutput {
         guard CGPreflightScreenCaptureAccess() else {
             status = "需要屏幕录制权限才能截图。"
             needsPermission = true
-            onNeedsAttention?()
+            onNeedsAttention?(.capture)
             return
         }
         let options = CaptureOptions(mode: captureMode, format: format, delay: delay, sound: sound, shadow: shadow, cursor: cursor)
@@ -640,7 +654,7 @@ enum CaptureOutput {
                     }
                     if hidden.isEmpty && (needsPermission || options.mode == .display) {
                         returnToPreviousApp = false
-                        onNeedsAttention?()
+                        onNeedsAttention?(.capture)
                     }
                     return
                 }
@@ -659,7 +673,7 @@ enum CaptureOutput {
                 status = needsPermission ? "请在系统设置中允许当前安装的 XTools 录制屏幕。" : error.localizedDescription
                 if hidden.isEmpty {
                     returnToPreviousApp = false
-                    onNeedsAttention?()
+                    onNeedsAttention?(.capture)
                 }
             }
         }

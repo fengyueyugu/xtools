@@ -46,7 +46,12 @@ final class CaptureOCRPreview: NSObject, NSWindowDelegate {
     private var statusLabel: NSTextField?
     private var spinner: NSProgressIndicator?
     private var copyButton: NSButton?
+    private var retryButton: NSButton?
+    var onRetry: (() -> Void)?
     private var activeGeneration: UInt64?
+    private var dismissedGeneration: UInt64?
+    var onUserCancel: (() -> Void)?
+    private var loadingHint: Task<Void, Never>?
     private var draftText: String = ""
     private var headlessOpen = false
     private var previousApp: NSRunningApplication?
@@ -65,7 +70,8 @@ final class CaptureOCRPreview: NSObject, NSWindowDelegate {
     }
 
     func presentLoading(request: OCRRequest, previousApp: NSRunningApplication? = nil) {
-        guard request.generation == currentGenerationProvider() else { return }
+        guard request.generation == currentGenerationProvider(), request.generation != dismissedGeneration else { return }
+        loadingHint?.cancel()
         ensurePanel(previousApp: previousApp, generation: request.generation)
         draftText = ""
         if NSApp.activationPolicy() == .prohibited {
@@ -82,11 +88,21 @@ final class CaptureOCRPreview: NSObject, NSWindowDelegate {
         copyButton?.isEnabled = false
         spinner?.isHidden = false
         spinner?.startAnimation(nil)
+        loadingHint = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(1))
+                self?.headerSubtitle?.stringValue = "仍在本机识别，可按 Esc 取消"
+                try await Task.sleep(for: .seconds(4))
+                self?.headerSubtitle?.stringValue = "这次识别较慢，取消后可以重新框选"
+                self?.retryButton?.isHidden = false
+            } catch {}
+        }
         bringToFront(focusTextView: false)
     }
 
     func present(request: OCRRequest, lines: [CaptureTextLine], previousApp: NSRunningApplication? = nil) {
-        guard request.generation == currentGenerationProvider() else { return }
+        guard request.generation == currentGenerationProvider(), request.generation != dismissedGeneration else { return }
+        loadingHint?.cancel()
         let initialText = CaptureTextRecognition.joinLines(lines)
         ensurePanel(previousApp: previousApp ?? self.previousApp, generation: request.generation)
         draftText = initialText
@@ -98,6 +114,7 @@ final class CaptureOCRPreview: NSObject, NSWindowDelegate {
 
         spinner?.stopAnimation(nil)
         spinner?.isHidden = true
+        retryButton?.isHidden = true
         headerTitle?.stringValue = "识别结果"
         headerSubtitle?.stringValue = "可直接编辑，按 ↩ 复制并返回原应用"
         textView?.isEditable = true
@@ -110,7 +127,8 @@ final class CaptureOCRPreview: NSObject, NSWindowDelegate {
     }
 
     func presentFailure(request: OCRRequest, message: String, previousApp: NSRunningApplication? = nil) {
-        guard request.generation == currentGenerationProvider() else { return }
+        guard request.generation == currentGenerationProvider(), request.generation != dismissedGeneration else { return }
+        loadingHint?.cancel()
         ensurePanel(previousApp: previousApp ?? self.previousApp, generation: request.generation)
         draftText = ""
 
@@ -121,6 +139,7 @@ final class CaptureOCRPreview: NSObject, NSWindowDelegate {
 
         spinner?.stopAnimation(nil)
         spinner?.isHidden = true
+        retryButton?.isHidden = false
         headerTitle?.stringValue = "未识别到文字"
         headerSubtitle?.stringValue = "可重新框选更清晰的区域"
         textView?.isEditable = false
@@ -217,6 +236,13 @@ final class CaptureOCRPreview: NSObject, NSWindowDelegate {
         editorBox.addSubview(scroll)
         root.addSubview(editorBox)
 
+        let retry = NSButton(title: "重新框选", target: self, action: #selector(retryClick))
+        retry.frame = NSRect(x: rect.width - 117, y: rect.height - 50, width: 98, height: 28)
+        retry.autoresizingMask = [.minXMargin, .minYMargin]
+        retry.isHidden = true
+        retryButton = retry
+        root.addSubview(retry)
+
         // Footer bar
         let spin = NSProgressIndicator(frame: NSRect(x: 18, y: 20, width: 16, height: 16))
         spin.style = .spinning
@@ -290,6 +316,10 @@ final class CaptureOCRPreview: NSObject, NSWindowDelegate {
     }
 
     func dismiss(restoreFocus: Bool) {
+        loadingHint?.cancel()
+        loadingHint = nil
+        retryButton = nil
+        if let activeGeneration { dismissedGeneration = activeGeneration }
         let targetApp = previousApp
         previousApp = nil
         activeGeneration = nil
@@ -316,7 +346,20 @@ final class CaptureOCRPreview: NSObject, NSWindowDelegate {
     }
 
     @objc private func handleCancel() {
+        guard activeGeneration != nil else { return }
         dismiss(restoreFocus: true)
+        onUserCancel?()
+    }
+
+    @objc private func retryClick() {
+        handleCancel()
+        onRetry?()
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        guard activeGeneration != nil, !NSApp.isActive else { return }
+        dismiss(restoreFocus: false)
+        onUserCancel?()
     }
 
     @objc private func handleCopy() {
@@ -324,7 +367,7 @@ final class CaptureOCRPreview: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        dismiss(restoreFocus: true)
+        handleCancel()
     }
 }
 

@@ -18,7 +18,7 @@ import SwiftUI
     private let background: (CaptureResult) -> Void
     private let edit: (CaptureResult, NSScreen?) -> Void
     private let recognizeText: ((CaptureResult) -> Void)?
-    private let stageToShelf: ((CaptureResult) -> Void)?
+    private let stageToShelf: ((CaptureResult) async throws -> Void)?
     private let pinnedChanged: (Int) -> Void
     private let reportError: (String) -> Void
     private var card: NSPanel?
@@ -41,7 +41,7 @@ import SwiftUI
          pinnedChanged: @escaping (Int) -> Void, reportError: @escaping (String) -> Void,
          edit: @escaping (CaptureResult, NSScreen?) -> Void = { _, _ in },
          recognizeText: ((CaptureResult) -> Void)? = nil,
-         stageToShelf: ((CaptureResult) -> Void)? = nil) {
+         stageToShelf: ((CaptureResult) async throws -> Void)? = nil) {
         self.copy = copy
         self.save = save
         self.reveal = reveal
@@ -147,8 +147,18 @@ import SwiftUI
             cardView.recognizeText = { [weak self] in self?.recognizeText?(result) }
             cardView.stageToShelf = { [weak self, weak cardView] in
                 guard let self, let stage = self.stageToShelf else { return }
-                stage(result)
-                cardView?.show("已放到临时架")
+                self.pauseTimer()
+                cardView?.show("正在放入临时架…")
+                Task { @MainActor [weak self, weak cardView] in
+                    defer { if let self, self.cardResult?.revision == result.revision, !self.hovering { self.scheduleTimer() } }
+                    do {
+                        try await stage(result)
+                        cardView?.show("已放到临时架")
+                    } catch {
+                        cardView?.show(error.localizedDescription)
+                        self?.reportError(error.localizedDescription)
+                    }
+                }
             }
             cardView.dismiss = { [weak self] in self?.dismissCard() }
             let window = CapturePassivePanel(contentRect: cardView.bounds, styleMask: [.borderless, .nonactivatingPanel],
@@ -434,7 +444,8 @@ import SwiftUI
         let actions: [(String, Selector, CGFloat)] = [
             ("复制", #selector(copyClick), 56), (offersFinder ? "Finder" : "保存", #selector(saveClick), 60),
             ("背景…", #selector(backgroundClick), 66),
-            ("钉图", #selector(pinClick), 56), ("临时架", #selector(stageToShelfClick), 64)
+            ("钉图", #selector(pinClick), 53), ("取字", #selector(recognizeTextClick), 53),
+            ("临时架", #selector(stageToShelfClick), 64)
         ]
         var left: CGFloat = 12
         for (label, selector, width) in actions {

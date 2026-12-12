@@ -37,6 +37,24 @@ struct VersionUpdatePanel: View {
         Self.releases.filter { $0.id.compare(version, options: .numeric) != .orderedDescending }
     }
 
+    private var statusIcon: String {
+        switch updater.phase {
+        case .upToDate: "checkmark.circle.fill"
+        case .offline: "wifi.slash"
+        case .failed: "exclamationmark.triangle.fill"
+        case .updateAvailable, .readyToInstall: "arrow.down.circle.fill"
+        default: "info.circle"
+        }
+    }
+
+    private var statusColor: Color {
+        switch updater.phase {
+        case .upToDate: WorkbenchColors.success(for: scheme)
+        case .failed, .offline: WorkbenchColors.attention(for: scheme)
+        default: .secondary
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 13) {
@@ -57,19 +75,23 @@ struct VersionUpdatePanel: View {
                     }
                 }
                 .workbenchActionButton(primary: true)
-                .disabled(updater.phase == .checking)
+                .disabled(updater.phase == .checking || !updater.canCheck)
             }
             if updater.phase != .idle {
-                Label(updater.phase.label, systemImage: "info.circle.fill")
+                Label(updater.phase.label, systemImage: statusIcon)
                     .font(.callout.weight(.medium))
-                    .foregroundStyle(WorkbenchColors.success(for: scheme))
+                    .foregroundStyle(statusColor)
+                if let checked = updater.lastChecked {
+                    Text("上次成功检查 " + checked.formatted(date: .abbreviated, time: .shortened))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
-            HStack(spacing: 18) {
-                Toggle("自动检查更新", isOn: $updater.automaticChecksEnabled).toggleStyle(.checkbox)
-                Toggle("空闲后自动安装更新", isOn: $updater.automaticallyUpdatesEnabled).toggleStyle(.checkbox)
+            if updater.canCheck {
+                Toggle("启动时检查更新", isOn: $updater.automaticChecksEnabled).toggleStyle(.checkbox).font(.callout)
             }
-            .font(.callout)
             if case .readyToInstall = updater.phase {
+                Toggle("空闲后自动安装更新", isOn: $updater.automaticallyUpdatesEnabled).toggleStyle(.checkbox)
+                    .font(.callout)
                 Button("立即安装并重新打开") {
                     _ = updater.installNow(forceIgnoreSessions: true)
                 }

@@ -51,6 +51,7 @@ final class CaptureOCRController: ObservableObject {
         generation &+= 1
         let req = OCRRequest(source: source, generation: generation)
         activeRequest = req
+        lastOutcome = nil
         isRecognizing = true
         errorMessage = nil
         onBeginRecognizing?(req)
@@ -89,6 +90,8 @@ final class CaptureOCRController: ObservableObject {
         activeTask?.cancel()
         activeTask = nil
         activeRequest = nil
+        lastOutcome = nil
+        errorMessage = nil
         isRecognizing = false
         onDismissPreview?()
     }

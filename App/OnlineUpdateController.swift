@@ -4,6 +4,7 @@ import Foundation
 enum OnlineUpdatePhase: Equatable, Sendable {
     case idle
     case checking
+    case unavailable
     case upToDate(version: String)
     case updateAvailable(version: String, build: Int)
     case downloading(version: String)
@@ -15,6 +16,7 @@ enum OnlineUpdatePhase: Equatable, Sendable {
     var label: String {
         switch self {
         case .idle: return "就绪"
+        case .unavailable: return "源码构建 · 未配置可用的更新渠道"
         case .checking: return "正在检查更新…"
         case .upToDate(let v): return "当前已是最新版本（v\(v)）"
         case .updateAvailable(let v, let b): return "发现新版本 v\(v)（#\(b)）"
@@ -58,6 +60,8 @@ final class OnlineUpdateController: ObservableObject {
     let currentBuild: Int
     let installPath: String
     let feedURL: String?
+    let canCheck: Bool
+    @Published private(set) var lastChecked: Date?
 
     private let defaults: UserDefaults
     private let readiness: UpdateReadiness
@@ -87,21 +91,26 @@ final class OnlineUpdateController: ObservableObject {
         self.readiness = readiness ?? UpdateReadiness { UpdateActivityState() }
         self.automaticChecksEnabled = (defaults.object(forKey: Self.autoCheckKey) as? Bool) ?? true
         self.automaticallyUpdatesEnabled = (defaults.object(forKey: Self.autoUpdateKey) as? Bool) ?? true
-        self.checkHandler = checkHandler ?? {
-            if feedURL == nil {
-                return OnlineUpdateCheckResult(kind: .upToDate)
-            }
-            return OnlineUpdateCheckResult(kind: .upToDate)
+        let url = feedURL.flatMap(URL.init(string:)).flatMap { candidate in
+            candidate.scheme == "https" && candidate.host != nil ? candidate : nil
         }
+        self.canCheck = checkHandler != nil || url != nil
+        self.checkHandler = checkHandler ?? {
+            guard let url else { return OnlineUpdateCheckResult(kind: .failed("未配置更新渠道")) }
+            return await ReleaseFeed.check(url)
+        }
+        if !canCheck { phase = .unavailable }
     }
 
     func start() {
         guard !started else { return }
         started = true
+        if canCheck, feedURL != nil, automaticChecksEnabled { checkNow() }
     }
 
     func checkNow() {
-        guard activeCheckTask == nil else { return }
+        guard canCheck else { phase = .unavailable; return }
+        guard activeCheckTask == nil, stagedBuild == nil else { return }
         phase = .checking
         let handler = checkHandler
         let currentVer = currentVersion
@@ -109,11 +118,13 @@ final class OnlineUpdateController: ObservableObject {
         activeCheckTask = Task { @MainActor [weak self] in
             defer { self?.activeCheckTask = nil }
             let result = await handler()
-            guard let self else { return }
+            guard let self, !Task.isCancelled, self.stagedBuild == nil else { return }
             switch result.kind {
             case .upToDate:
+                self.lastChecked = Date()
                 self.phase = .upToDate(version: currentVer)
             case .available(let ver, let bld):
+                self.lastChecked = Date()
                 if bld <= currentBld {
                     self.phase = .upToDate(version: currentVer)
                 } else {
@@ -167,8 +178,9 @@ final class OnlineUpdateController: ObservableObject {
               let block = immediateInstallBlock else {
             return false
         }
-        if !forceIgnoreSessions {
-            let reasons = readiness.currentBlockingReasons()
+        do {
+            // The install button itself focuses the workbench. Never override an active session.
+            let reasons = readiness.currentBlockingReasons(excludingWorkbenchFocus: forceIgnoreSessions)
             if !reasons.isEmpty {
                 phase = .readyToInstall(version: version, build: build, blockingReasons: reasons)
                 return false
@@ -195,5 +207,52 @@ final class OnlineUpdateController: ObservableObject {
         activeCheckTask = nil
         idlePollTimer?.invalidate()
         idlePollTimer = nil
+    }
+}
+
+// Metadata only. Installation continues to require a separately verified, staged update.
+enum ReleaseFeed {
+    static func check(_ url: URL) async -> OnlineUpdateCheckResult {
+        do {
+            let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
+            let (bytes, response) = try await URLSession.shared.bytes(for: request)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+                  http.url?.scheme == "https", http.url?.host == url.host else {
+                return .init(kind: .failed("无法获取指定渠道的版本信息"))
+            }
+            var data = Data()
+            for try await byte in bytes {
+                guard data.count < 1_048_576 else { return .init(kind: .failed("更新索引过大")) }
+                data.append(byte)
+            }
+            return parse(data)
+        } catch let error as URLError where [.notConnectedToInternet, .timedOut, .networkConnectionLost].contains(error.code) {
+            return .init(kind: .offline("请检查网络后重试"))
+        } catch {
+            return .init(kind: .failed("读取更新索引失败"))
+        }
+    }
+
+    static func parse(_ data: Data) -> OnlineUpdateCheckResult {
+        guard let xml = String(data: data, encoding: .utf8), !xml.contains("<!DOCTYPE"),
+              let document = try? XMLDocument(xmlString: xml, options: [.nodeLoadExternalEntitiesNever]),
+              let items = try? document.nodes(forXPath: "/rss/channel/item") as? [XMLElement],
+              !items.isEmpty else { return .init(kind: .failed("无法识别更新索引")) }
+        var newest: (String, Int)?
+        for item in items {
+            let fields = item.children ?? []
+            guard let raw = fields.first(where: { $0.localName == "version" })?.stringValue,
+                  let build = Int(raw), build > 0,
+                  let version = fields.first(where: { $0.localName == "shortVersionString" })?.stringValue,
+                  version.range(of: #"^[0-9]+(\.[0-9]+){1,3}$"#, options: .regularExpression) != nil,
+                  let attachment = item.elements(forName: "enclosure").first,
+                  let address = attachment.attribute(forName: "url")?.stringValue,
+                  URL(string: address)?.scheme == "https" else {
+                return .init(kind: .failed("渠道缺少有效版本或附件"))
+            }
+            if build > (newest?.1 ?? 0) { newest = (version, build) }
+        }
+        guard let newest else { return .init(kind: .failed("无可用版本信息")) }
+        return .init(kind: .available(version: newest.0, build: newest.1))
     }
 }

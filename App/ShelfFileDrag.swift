@@ -66,7 +66,7 @@ final class ShelfFileDrag {
 
     func begin(items: [ShelfItem]) throws -> ShelfDeliveryLease {
         pruneExpired()
-        guard !items.isEmpty else { throw ShelfDragError.noValidItems }
+        guard !items.isEmpty, !items.contains(where: { $0.superseded || $0.isInvalid }) else { throw ShelfDragError.noValidItems }
 
         let neededBytes = items.reduce(0) { $0 + $1.captureBytes }
         guard totalLeasedBytes + neededBytes <= maxLeaseBytes else {

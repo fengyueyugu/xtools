@@ -28,6 +28,39 @@ enum CaptureTextRecognitionError: LocalizedError, Equatable {
     }
 }
 
+// The worker queue is outside the Swift task. Drop queued pixels immediately on cancel.
+private final class RecognitionJob: @unchecked Sendable {
+    private let lock = NSLock()
+    private var image: CGImage?
+    private var request: VNRecognizeTextRequest?
+    private var cancelled = false
+
+    init(_ image: CGImage) { self.image = image }
+
+    func start(_ request: VNRecognizeTextRequest) -> CGImage? {
+        lock.lock()
+        defer { image = nil; lock.unlock() }
+        guard !cancelled else { return nil }
+        self.request = request
+        return image
+    }
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        image = nil
+        let running = request
+        lock.unlock()
+        running?.cancel()
+    }
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+}
+
 enum CaptureTextRecognition {
     private static let workerQueue = DispatchQueue(
         label: "xtools.ocr.vision.worker",
@@ -58,14 +91,15 @@ enum CaptureTextRecognition {
             throw CaptureTextRecognitionError.invalidImage
         }
 
+        let job = RecognitionJob(image)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 workerQueue.async {
-                    if Task.isCancelled {
+                    let request = VNRecognizeTextRequest()
+                    guard let image = job.start(request) else {
                         continuation.resume(throwing: CancellationError())
                         return
                     }
-                    let request = VNRecognizeTextRequest()
                     request.recognitionLevel = .accurate
                     request.usesLanguageCorrection = false
 
@@ -81,8 +115,9 @@ enum CaptureTextRecognition {
 
                     let handler = VNImageRequestHandler(cgImage: image, options: [:])
                     do {
+                        if job.isCancelled { throw CancellationError() }
                         try handler.perform([request])
-                        if Task.isCancelled {
+                        if job.isCancelled {
                             continuation.resume(throwing: CancellationError())
                             return
                         }
@@ -99,10 +134,11 @@ enum CaptureTextRecognition {
                         }
                         continuation.resume(returning: sortLines(rawLines))
                     } catch {
-                        continuation.resume(throwing: CaptureTextRecognitionError.recognitionFailed(error.localizedDescription))
+                        if job.isCancelled { continuation.resume(throwing: CancellationError()) }
+                        else { continuation.resume(throwing: CaptureTextRecognitionError.recognitionFailed(error.localizedDescription)) }
                     }
                 }
             }
-        } onCancel: {}
+        } onCancel: { job.cancel() }
     }
 }

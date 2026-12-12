@@ -58,20 +58,22 @@ import SwiftUI
         model.shelfItemCountProvider = { [weak self] in self?.shelfPanel.store.items.count ?? 0 }
         model.workbenchFocusedProvider = { [weak self] in self?.window?.isKeyWindow == true }
         model.onlineUpdater.start()
-        model.screenshots.onNeedsAttention = { [weak self] in
+        model.screenshots.onNeedsAttention = { [weak self] target in
             guard let self else { return }
-            if self.model.page == .screenshots && self.window?.isKeyWindow == true { return }
-            self.model.page = .screenshots
+            let page: ToolPage = switch target {
+            case .capture: .screenshots
+            case .recording: .recording
+            case .recognition: .ocr
+            }
+            if self.model.page == page && self.window?.isKeyWindow == true { return }
+            self.model.page = page
             self.showPanel()
         }
-        model.screenshots.onStageCaptureToShelf = { [weak self] result in
-            guard let self else { return }
-            do {
-                _ = try self.shelfPanel.store.addCapture(result)
-                self.shelfPanel.show(on: self.currentInteractionScreen())
-            } catch {
-                self.model.feedback = error.localizedDescription
-            }
+        model.screenshots.onRevision = { [weak self] in self?.shelfPanel.store.invalidateEarlierVersions(of: $0) }
+        model.screenshots.onStageCaptureToShelf = { [weak self] result, text in
+            guard let self else { throw CancellationError() }
+            try await self.shelfPanel.store.stage(result, text: text)
+            self.shelfPanel.show(on: self.currentInteractionScreen())
         }
         FinderIntegration.shared.onStageFiles = { [weak self] urls in
             guard let self else { return }

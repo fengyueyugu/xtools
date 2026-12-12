@@ -129,6 +129,8 @@ struct ConfigurationMigrationView: View {
 
     private func applyPreview() {
         guard let currentPreview = preview else { return }
+        model.isMigratingConfiguration = true
+        defer { model.isMigratingConfiguration = false }
         let tx = ConfigurationMigrationTransaction(adapters: makeAdapters())
         do {
             try tx.apply(currentPreview.incoming, modules: currentPreview.selectedModules)

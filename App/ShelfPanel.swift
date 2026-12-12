@@ -96,7 +96,7 @@ private enum ShelfThumbnailCache {
         let isImage: Bool
         switch item.source {
         case .capture:
-            isImage = true
+            isImage = !item.isNote
         case .finder:
             isImage = imageExtensions.contains(url.pathExtension.lowercased())
         }
@@ -131,7 +131,7 @@ private enum ShelfThumbnailCache {
 
     static func isImageItem(_ item: ShelfItem) -> Bool {
         switch item.source {
-        case .capture: return true
+        case .capture: return !item.isNote
         case .finder: return imageExtensions.contains(item.fileURL.pathExtension.lowercased())
         }
     }
@@ -320,6 +320,7 @@ private struct ShelfPanelView: View {
         }
         .padding(12)
         .frame(minWidth: 340, minHeight: 340)
+        .onReceive(store.$selection) { selectedIDs = $0 }
     }
 
     private func shelfRow(for item: ShelfItem) -> some View {
@@ -329,10 +330,14 @@ private struct ShelfPanelView: View {
             ZStack {
                 RoundedRectangle(cornerRadius: 6)
                     .fill(Color.primary.opacity(0.06))
-                Image(nsImage: thumb)
-                    .resizable()
-                    .scaledToFit()
-                    .padding(ShelfThumbnailCache.isImageItem(item) ? 1 : 4)
+                if item.superseded {
+                    Image(systemName: "lock.shield").foregroundStyle(.secondary)
+                } else {
+                    Image(nsImage: thumb)
+                        .resizable()
+                        .scaledToFit()
+                        .padding(ShelfThumbnailCache.isImageItem(item) ? 1 : 4)
+                }
             }
             .frame(width: 44, height: 44)
             .clipShape(RoundedRectangle(cornerRadius: 6))
@@ -344,7 +349,7 @@ private struct ShelfPanelView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if item.isInvalid {
-                    Text("源文件已失效")
+                    Text(item.superseded ? "已有新版，请重新入架" : "源文件已失效")
                         .font(.caption2)
                         .foregroundStyle(.orange)
                 } else {
@@ -386,6 +391,10 @@ private struct ShelfPanelView: View {
                 onBeginDrag: {
                     let ids = selectedIDs.contains(item.id) ? Array(selectedIDs) : [item.id]
                     let valid = store.validatedItems(ids: ids)
+                    if !valid.isEmpty, valid.count != ids.count {
+                        notice = "\(valid.count) 项可拖，\(ids.count - valid.count) 项已失效，请重新选择。"
+                        return nil
+                    }
                     guard !valid.isEmpty else {
                         notice = "所选项已失效，无法拖出。"
                         return nil
@@ -407,7 +416,7 @@ private struct ShelfPanelView: View {
         .contextMenu {
             Button("在 Finder 中显示") {
                 NSWorkspace.shared.activateFileViewerSelecting([item.fileURL])
-            }
+            }.disabled(item.isInvalid || item.superseded)
             Button("从临时架移除", role: .destructive) {
                 store.remove(ids: [item.id])
                 selectedIDs.remove(item.id)
@@ -418,6 +427,7 @@ private struct ShelfPanelView: View {
     private func subtitle(for item: ShelfItem) -> String {
         switch item.source {
         case .capture(_, _, let bytes):
+            if item.isNote { return "已校对文字 · UTF-8" }
             let kb = max(1, bytes / 1024)
             return "截图 · \(kb) KB"
         case .finder(let identity):

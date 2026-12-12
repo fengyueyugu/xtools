@@ -53,8 +53,10 @@ final class UpdateReadiness {
         self.stateProvider = stateProvider
     }
 
-    func currentBlockingReasons() -> [String] {
-        stateProvider().blockingReasons
+    func currentBlockingReasons(excludingWorkbenchFocus: Bool = false) -> [String] {
+        var current = stateProvider()
+        if excludingWorkbenchFocus { current.workbenchFocused = false }
+        return current.blockingReasons
     }
 
     /// Evaluates whether the app has stayed completely idle (including stateful sessions) for >= idleThresholdSeconds.

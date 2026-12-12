@@ -53,6 +53,7 @@ enum ToolPage: String, CaseIterable, Identifiable {
     let windowGather = WindowGatherController()
     let toolCommandDispatcher = ToolCommandDispatcher()
     var shelfItemCountProvider: (() -> Int)?
+    @Published var isMigratingConfiguration = false
     var workbenchFocusedProvider: (() -> Bool)?
     lazy var onlineUpdater: OnlineUpdateController = OnlineUpdateController(
         readiness: UpdateReadiness { [weak self] in
@@ -66,8 +67,8 @@ enum ToolPage: String, CaseIterable, Identifiable {
                 ocrPreviewOpen: self.screenshots.isOCRPreviewOpen,
                 shortRecordingActiveOrReview: self.screenshots.isRecordingOrReviewing,
                 finderTransferActive: FinderIntegration.shared.activeID != nil,
-                fanAuthorizationActive: false,
-                configMigrationActive: false,
+                fanAuthorizationActive: FanController.shared.busy || FanController.shared.mayStop,
+                configMigrationActive: self.isMigratingConfiguration,
                 workbenchFocused: self.workbenchFocusedProvider?() ?? false
             )
         }

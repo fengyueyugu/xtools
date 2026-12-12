@@ -2,6 +2,7 @@ import AppKit
 
 struct CaptureResult: Identifiable {
     let id: UUID
+    let revision: UUID
     let image: CGImage
     let mode: CaptureMode
     let format: String
@@ -11,9 +12,10 @@ struct CaptureResult: Identifiable {
     let isEdited: Bool
     private let fileIdentity: FileIdentity?
 
-    init(id: UUID = UUID(), image: CGImage, mode: CaptureMode, format: String, file: URL?, displayID: CGDirectDisplayID?,
+    init(id: UUID = UUID(), revision: UUID = UUID(), image: CGImage, mode: CaptureMode, format: String, file: URL?, displayID: CGDirectDisplayID?,
          editDocument: CaptureEditDocument? = nil, isEdited: Bool = false) {
         self.id = id
+        self.revision = revision
         self.image = image
         self.mode = mode
         self.format = format
@@ -30,7 +32,7 @@ struct CaptureResult: Identifiable {
     }
 
     func saving(to file: URL) -> Self {
-        Self(id: id, image: image, mode: mode, format: format, file: file, displayID: displayID,
+        Self(id: id, revision: revision, image: image, mode: mode, format: format, file: file, displayID: displayID,
              editDocument: editDocument, isEdited: isEdited)
     }
 

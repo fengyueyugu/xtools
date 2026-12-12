@@ -10,6 +10,7 @@ enum ShelfError: LocalizedError, Equatable {
     case imageBudgetExceeded(maxBytes: Int)
     case nonRegularFile(String)
     case emptyOrUnreadable(String)
+    case staleRevision
     case encodingFailed
     case storageFailed(String)
 
@@ -23,6 +24,7 @@ enum ShelfError: LocalizedError, Equatable {
             return "「\(name)」不是普通文件（不支持符号链接或目录）。"
         case .emptyOrUnreadable(let detail):
             return "无法读取文件：\(detail)"
+        case .staleRevision: return "成品已变化或被移除，请从最新截图重试。"
         case .encodingFailed:
             return "截图 PNG 编码失败。"
         case .storageFailed(let detail):
@@ -78,6 +80,13 @@ struct ShelfItem: Identifiable, Equatable, Sendable {
     let source: Source
     let addedAt: Date
     var isInvalid: Bool
+    var revision: UUID?
+    var superseded = false
+    var isNote: Bool { captureID != nil && fileURL.pathExtension == "txt" }
+    var captureID: UUID? {
+        if case .capture(let result, _, _) = source { return result }
+        return nil
+    }
 
     var fileURL: URL {
         switch source {
@@ -101,6 +110,9 @@ final class ShelfStore: ObservableObject {
 
     @Published private(set) var items: [ShelfItem] = []
     @Published var highlightedID: UUID?
+    @Published private(set) var selection: Set<UUID> = []
+    private var pending: [UUID: UUID] = [:]
+    var hasPendingWrites: Bool { !pending.isEmpty }
 
     let sessionDirectory: URL
     let maxItemsLimit: Int
@@ -120,47 +132,126 @@ final class ShelfStore: ObservableObject {
         self.maxImageBytesLimit = maxImageBytes
     }
 
+    // A pinned edit invalidates both the PNG and any text derived from the previous pixels.
+    func invalidateEarlierVersions(of result: CaptureResult) {
+        pending.removeValue(forKey: result.id)
+        for i in items.indices where items[i].captureID == result.id && items[i].revision != result.revision {
+            try? FileManager.default.removeItem(at: items[i].fileURL)
+            items[i].superseded = true
+            items[i].isInvalid = true
+        }
+    }
+
+    private func existing(_ result: CaptureResult) -> ShelfItem? {
+        items.first { $0.captureID == result.id && $0.revision == result.revision && !$0.isNote &&
+            !$0.superseded && FileManager.default.fileExists(atPath: $0.fileURL.path) }
+    }
+
+    // Synchronous path for headless callers. Interactive staging always goes through stage(_:text:).
     @discardableResult
     func addCapture(_ result: CaptureResult) throws -> ShelfItem {
-        if let existing = items.first(where: {
-            if case .capture(let rid, _, _) = $0.source { return rid == result.id }
-            return false
-        }) {
-            highlightedID = existing.id
-            return existing
+        if let same = existing(result) {
+            highlightedID = same.id
+            selection = [same.id]
+            return same
         }
+        let job = try prepare(result, text: nil)
+        defer { finish(job) }
+        let created = try job.write()
+        return try publish(created, job: job)
+    }
 
-        guard items.count + 1 <= maxItemsLimit else {
+    @discardableResult
+    func stage(_ result: CaptureResult, text: String? = nil) async throws -> ShelfItem {
+        if text == nil, let same = existing(result) {
+            highlightedID = same.id
+            selection = [same.id]
+            return same
+        }
+        let job = try prepare(result, text: text)
+        defer { finish(job) }
+        let created = try await Task.detached(priority: .userInitiated) { try job.write() }.value
+        return try publish(created, job: job)
+    }
+
+    private func prepare(_ result: CaptureResult, text: String?) throws -> WriteJob {
+        invalidateEarlierVersions(of: result)
+        let old = items.filter { $0.captureID == result.id }
+        if let text, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            throw ShelfError.emptyOrUnreadable("请先填写文字")
+        }
+        let count = text == nil ? 1 : 2
+        guard items.count - old.count + count <= maxItemsLimit else {
             throw ShelfError.itemLimitExceeded(maxItems: maxItemsLimit)
         }
+        let job = WriteJob(result: result, text: text, directory: sessionDirectory,
+                           limit: maxImageBytesLimit, old: old)
+        pending[result.id] = job.token
+        return job
+    }
 
-        let pngData = try encodePNG(result.image)
-        guard totalCaptureBytes + pngData.count <= maxImageBytesLimit else {
+    private func finish(_ job: WriteJob) {
+        if pending[job.result.id] == job.token { pending[job.result.id] = nil }
+    }
+
+    private func publish(_ created: [ShelfItem], job: WriteJob) throws -> ShelfItem {
+        var installed = false
+        defer { if !installed { for item in created { try? FileManager.default.removeItem(at: item.fileURL) } } }
+        guard pending[job.result.id] == job.token, !Task.isCancelled else { throw ShelfError.staleRevision }
+        let prior = items.filter { $0.captureID == job.result.id }
+        var next = items.filter { $0.captureID != job.result.id }
+        guard next.count + created.count <= maxItemsLimit else { throw ShelfError.itemLimitExceeded(maxItems: maxItemsLimit) }
+        let index = items.firstIndex { $0.captureID == job.result.id } ?? next.endIndex
+        next.insert(contentsOf: created, at: index)
+        guard next.reduce(0, { $0 + $1.captureBytes }) <= maxImageBytesLimit else {
             throw ShelfError.imageBudgetExceeded(maxBytes: maxImageBytesLimit)
         }
+        items = next
+        installed = true
+        highlightedID = created[0].id
+        selection = Set(created.map(\.id))
+        for old in prior { try? FileManager.default.removeItem(at: old.fileURL) }
+        return created[0]
+    }
 
-        try ensureSessionDirectory()
-        let itemID = UUID()
-        let fileName = "capture-\(itemID.uuidString.prefix(8)).png"
-        let dest = sessionDirectory.appendingPathComponent(fileName, isDirectory: false)
-        do {
-            try pngData.write(to: dest, options: .atomic)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: dest.path)
-        } catch {
-            try? FileManager.default.removeItem(at: dest)
-            throw ShelfError.storageFailed(error.localizedDescription)
+    private struct WriteJob: Sendable {
+        let token = UUID()
+        let result: CaptureResult
+        let text: String?
+        let directory: URL
+        let limit: Int
+        let old: [ShelfItem]
+
+        func write() throws -> [ShelfItem] {
+            let png = try CaptureRaster.encode(result.image, format: "png")
+            let note = text.map { Data($0.utf8) }
+            guard png.count + (note?.count ?? 0) <= limit else { throw ShelfError.imageBudgetExceeded(maxBytes: limit) }
+            let fm = FileManager.default
+            var paths: [URL] = []
+            do {
+                try fm.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                guard try fm.attributesOfItem(atPath: directory.path)[.type] as? FileAttributeType == .typeDirectory else {
+                    throw ShelfError.nonRegularFile(directory.lastPathComponent)
+                }
+                func file(_ bytes: Data, _ ext: String) throws -> ShelfItem {
+                    let name = "capture-\(token.uuidString.prefix(12)).\(ext)"
+                    let url = directory.appendingPathComponent(name)
+                    try bytes.write(to: url, options: .withoutOverwriting)
+                    paths.append(url)
+                    try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+                    let id = old.first { $0.isNote == (ext == "txt") }?.id ?? UUID()
+                    return ShelfItem(id: id, displayName: name,
+                        source: .capture(resultID: result.id, fileURL: url, byteSize: bytes.count),
+                        addedAt: Date(), isInvalid: false, revision: result.revision)
+                }
+                var created = [try file(png, "png")]
+                if let note { created.append(try file(note, "txt")) }
+                return created
+            } catch {
+                for path in paths { try? fm.removeItem(at: path) }
+                throw ShelfError.storageFailed(error.localizedDescription)
+            }
         }
-
-        let item = ShelfItem(
-            id: itemID,
-            displayName: fileName,
-            source: .capture(resultID: result.id, fileURL: dest, byteSize: pngData.count),
-            addedAt: Date(),
-            isInvalid: false
-        )
-        items.append(item)
-        highlightedID = item.id
-        return item
     }
 
     @discardableResult
@@ -197,6 +288,7 @@ final class ShelfStore: ObservableObject {
         if let last = stagedNew.last ?? existingMatches.last {
             highlightedID = last.id
         }
+        selection = Set((stagedNew + existingMatches).map(\.id))
         return stagedNew + existingMatches
     }
 
@@ -209,11 +301,11 @@ final class ShelfStore: ObservableObject {
             let ok: Bool
             switch items[idx].source {
             case .capture(_, let url, _):
-                ok = FileManager.default.fileExists(atPath: url.path)
+                ok = !items[idx].superseded && FileManager.default.fileExists(atPath: url.path)
             case .finder(let identity):
                 ok = identity.isStillValid()
             }
-            items[idx].isInvalid = !ok
+            if items[idx].isInvalid == ok { items[idx].isInvalid = !ok }
             if ok {
                 valid.append(items[idx])
             }
@@ -223,6 +315,10 @@ final class ShelfStore: ObservableObject {
 
     func remove(ids: Set<UUID>) {
         let removed = items.filter { ids.contains($0.id) }
+        for item in removed {
+            if let id = item.captureID { pending.removeValue(forKey: id) }
+        }
+        selection.subtract(ids)
         items.removeAll { ids.contains($0.id) }
         for item in removed {
             if case .capture(_, let url, _) = item.source {
@@ -232,6 +328,7 @@ final class ShelfStore: ObservableObject {
     }
 
     func clear() {
+        pending.removeAll()
         let all = Set(items.map(\.id))
         remove(ids: all)
     }
@@ -239,29 +336,5 @@ final class ShelfStore: ObservableObject {
     func cleanupSession() {
         clear()
         try? FileManager.default.removeItem(at: sessionDirectory)
-    }
-
-    private func ensureSessionDirectory() throws {
-        let fm = FileManager.default
-        if !fm.fileExists(atPath: sessionDirectory.path) {
-            do {
-                try fm.createDirectory(at: sessionDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-                try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: sessionDirectory.path)
-            } catch {
-                throw ShelfError.storageFailed(error.localizedDescription)
-            }
-        }
-    }
-
-    private func encodePNG(_ image: CGImage) throws -> Data {
-        let data = NSMutableData()
-        guard let dest = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else {
-            throw ShelfError.encodingFailed
-        }
-        CGImageDestinationAddImage(dest, image, nil)
-        guard CGImageDestinationFinalize(dest) else {
-            throw ShelfError.encodingFailed
-        }
-        return data as Data
     }
 }
