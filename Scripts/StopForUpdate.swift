@@ -3,8 +3,21 @@ import ApplicationServices
 
 let installed = URL(fileURLWithPath: CommandLine.arguments[1]).standardizedFileURL
 let allowedIDs = ["com.dockerun.xtools", "com.dockerun.xtools.staging", "com.dockerun.xtools.dev", "local.xtools.app"]
-let processes = allowedIDs.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0) }
-    .filter { $0.bundleURL?.standardizedFileURL == installed }
+// A child of the application being stopped can keep a stale AppKit
+// NSRunningApplication even after launchd has reaped the parent. Signal 0
+// checks existence without sending a signal. Only ESRCH proves absence.
+func exists(_ pid: pid_t) -> Bool {
+    guard pid > 0 else { return false }
+    return Darwin.kill(pid, 0) == 0 || errno != ESRCH
+}
+
+func runningCopies() -> [NSRunningApplication] {
+    allowedIDs.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0) }
+        .filter { $0.bundleURL?.standardizedFileURL == installed && exists($0.processIdentifier) }
+}
+
+let processes = runningCopies()
+let originalPIDs = processes.map(\.processIdentifier)
 if CommandLine.arguments.contains("--require-closed") {
     if !processes.isEmpty {
         FileHandle.standardError.write(Data("请先保存内容，并完全退出旧版 XTools。\n".utf8))
@@ -67,10 +80,10 @@ for process in processes {
     _ = process.terminate()
 }
 let deadline = Date().addingTimeInterval(5)
-while processes.contains(where: { !$0.isTerminated }) && Date() < deadline {
+while originalPIDs.contains(where: exists) && Date() < deadline {
     RunLoop.current.run(until: Date().addingTimeInterval(0.1))
 }
-if processes.contains(where: { !$0.isTerminated }) {
+if originalPIDs.contains(where: exists) || !runningCopies().isEmpty {
     FileHandle.standardError.write(Data("请退出正在运行的 XTools 后重试安装。\n".utf8))
     exit(1)
 }
