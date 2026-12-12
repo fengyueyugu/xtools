@@ -393,7 +393,7 @@ try checkRepeatedAndScrollingCapture()
 
 @MainActor private func checkEditorWindow() async throws {
     guard let screen = NSScreen.main else { throw AreaCaptureError.displayChanged }
-    let rect = NSRect(x: screen.visibleFrame.midX - 270, y: screen.visibleFrame.midY - 130, width: 540, height: 260)
+    let rect = NSRect(x: floor(screen.visibleFrame.midX - 270), y: floor(screen.visibleFrame.midY - 130), width: 540, height: 260)
     let start = CGPoint(x: rect.minX + 55, y: rect.minY + 80)
     let end = CGPoint(x: rect.maxX - 50, y: rect.maxY - 20)
     let board = NSPasteboard.withUniqueName()
