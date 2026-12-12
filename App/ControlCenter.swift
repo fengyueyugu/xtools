@@ -72,17 +72,18 @@ struct ControlCenter: View {
                 }
             }.scrollIndicators(.automatic)
             Divider().padding(.vertical, 8)
-            nav(.settings)
+            HStack(spacing: 2) {
+                nav(.settings)
+                WorkbenchVersionButton(version: model.version, updater: model.onlineUpdater) {
+                    showingVersionHistory = true
+                }
+            }
             HStack(spacing: 8) {
                 Text("外观").font(.callout)
                 Spacer(minLength: 4)
                 AppearancePicker().frame(width: 104)
             }
             .padding(.horizontal, 7).padding(.top, 10)
-            SidebarVersionButton(version: model.version, updater: model.onlineUpdater) {
-                showingVersionHistory = true
-            }
-            .padding(.top, 8)
         }
         .padding(12).frame(width: 190)
         .modifier(WorkbenchSurface(radius: 24, tint: accent.opacity(0.06)))
@@ -175,8 +176,9 @@ struct ControlCenter: View {
             HStack(spacing: 11) {
                 Image(systemName: page.icon).font(.system(size: 14, weight: .medium)).frame(width: 20)
                 Text(page.title).font(.system(size: 13, weight: model.page == page ? .semibold : .medium))
-                Spacer()
-            }.padding(.horizontal, 11).frame(height: 30)
+                    .lineLimit(1).fixedSize()
+            }.padding(.leading, 11).padding(.trailing, 4)
+                .frame(maxWidth: .infinity, alignment: .leading).frame(height: 30)
                 .background {
                     if model.page == page {
                         Capsule().fill(accent.opacity(scheme == .dark ? 0.22 : 0.12))
@@ -267,7 +269,7 @@ struct ControlCenter: View {
     }
 }
 
-private struct SidebarVersionButton: View {
+private struct WorkbenchVersionButton: View {
     let version: String
     @ObservedObject var updater: OnlineUpdateController
     let show: () -> Void
@@ -276,21 +278,23 @@ private struct SidebarVersionButton: View {
     var body: some View {
         let hasUpdate = updater.phase.hasNewVersion
         Button(action: show) {
-            HStack(spacing: 6) {
+            ZStack(alignment: .topTrailing) {
                 Text("v" + version)
-                    .font(.system(size: 12, weight: .medium, design: .monospaced))
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.85)
                     .workbenchSecondaryText()
+                    .frame(width: 52, height: 32, alignment: .trailing)
+                    .offset(y: hasUpdate ? 6 : 0)
                 if hasUpdate {
                     Text("new")
-                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .font(.system(size: 9, weight: .bold, design: .rounded))
                         .foregroundStyle(Color(nsColor: .windowBackgroundColor))
                         .padding(.horizontal, 5).padding(.vertical, 1)
                         .background(WorkbenchColors.accent(for: scheme), in: Capsule())
-                        .offset(y: -2)
                 }
             }
-            .padding(.horizontal, 7)
-            .frame(minWidth: 92, minHeight: 26, alignment: .leading)
+            .padding(.trailing, 7).padding(.leading, 3)
             .contentShape(Rectangle())
         }
         .buttonStyle(WorkbenchPress())
