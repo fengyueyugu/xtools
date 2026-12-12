@@ -2,6 +2,12 @@ import SwiftUI
 
 struct PermissionPanel: View {
     @ObservedObject var model: ToolModel
+    @ObservedObject private var screenshots: ScreenshotTool
+
+    init(model: ToolModel) {
+        self.model = model
+        self.screenshots = model.screenshots
+    }
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -12,11 +18,13 @@ struct PermissionPanel: View {
                 Button("完成") { dismiss() }
                     .keyboardShortcut(.defaultAction).workbenchGlassButton(prominent: true)
             }
-            row("辅助功能", detail: "菜单栏、手势动作、优先录入和划词复制", allowed: model.trusted, alreadyAsked: model.accessPromptIssued,
+            row("辅助功能", detail: "手势、窗口控制、划词和展开其他应用的菜单栏图标", allowed: model.trusted,
+                alreadyAsked: model.accessPromptIssued, path: "辅助功能",
                 request: model.requestAccessibility, settings: model.openAccessibilitySettings)
             Divider()
-            row("屏幕录制", detail: "读取框选范围、窗口或主屏幕的像素", allowed: model.screenAllowed,
-                request: { model.screenshots.requestScreenPermission(); model.refresh() }, settings: model.screenshots.openScreenSettings)
+            row("截图与录屏", detail: "框选截图、短录屏及从屏幕取字", allowed: model.screenAllowed,
+                alreadyAsked: screenshots.requestedScreenAccess, path: "屏幕与系统音频录制（或屏幕录制）",
+                request: { screenshots.requestScreenPermission(); model.refreshOnActivation() }, settings: screenshots.openScreenSettings)
             Divider()
             VStack(alignment: .leading, spacing: 7) {
                 Text("当前运行副本").font(.headline)
@@ -35,22 +43,36 @@ struct PermissionPanel: View {
                 Spacer()
                 Button("重新检查", action: model.refresh).workbenchGlassButton()
             }
-        }.padding(26).frame(width: 487)
+        }.padding(24).frame(width: 540)
             .background { WorkbenchBackdrop().ignoresSafeArea() }
             .onAppear { model.refresh() }
     }
 
-    private func row(_ title: String, detail: String, allowed: Bool, alreadyAsked: Bool = false, request: @escaping () -> Void, settings: @escaping () -> Void) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: allowed ? "checkmark.circle.fill" : "circle.dashed")
-                .foregroundStyle(allowed ? Color.teal : .secondary)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title + (allowed ? " · 已授权" : " · 待授权")).font(.headline)
-                Text(detail).font(.caption).workbenchSecondaryText()
+    private func row(_ title: String, detail: String, allowed: Bool, alreadyAsked: Bool, path: String,
+                     request: @escaping () -> Void, settings: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 10) {
+                Label(title + (allowed ? " · 已授权" : " · 待授权"),
+                      systemImage: allowed ? "checkmark.circle.fill" : "lock.circle")
+                    .font(.headline).foregroundStyle(allowed ? Color.teal : .primary)
+                Spacer()
+                if !allowed {
+                    Button(alreadyAsked ? "重新申请" : "申请" + title, action: request)
+                        .workbenchGlassButton(prominent: true)
+                        .accessibilityLabel((alreadyAsked ? "重新申请" : "申请") + title)
+                }
+                Button("打开系统设置", action: settings).workbenchGlassButton()
+                    .accessibilityLabel("打开" + title + "系统设置")
             }
-            Spacer()
-            Button(allowed || alreadyAsked ? "系统设置" : "申请" + title, action: allowed || alreadyAsked ? settings : request)
-                .workbenchGlassButton()
+            Text(detail).font(.callout).workbenchSecondaryText()
+            if !allowed {
+                Text("如未出现弹窗，请到「系统设置 → 隐私与安全性 → \(path)」打开 XTools。返回后会自动检查。")
+                    .font(.caption).workbenchSecondaryText().fixedSize(horizontal: false, vertical: true)
+                if model.identity.isAdHoc {
+                    Text("此副本为临时签名。若升级后开关已开但未生效，请核对下方路径，仅移除这一项的旧副本，再点「重新申请」。")
+                        .font(.caption).workbenchSecondaryText().fixedSize(horizontal: false, vertical: true)
+                }
+            }
         }
     }
 }

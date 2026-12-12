@@ -103,23 +103,22 @@ struct ControlCenter: View {
                     get: { page == .gestures ? model.wantsGestures : model.wantsSelection },
                     set: { model.enable(page, $0) })).labelsHidden().toggleStyle(.switch)
             } else if model.page == .overview {
-                let ready = model.trusted && model.screenAllowed
-                let tone = ready ? WorkbenchColors.success(for: scheme) : WorkbenchColors.attention(for: scheme)
                 Button {
                     model.refresh()
                     model.showingPermissions = true
                 } label: {
-                    Label(ready ? "截图与辅助功能就绪" :
-                        (model.screenAllowed ? "截图可用 · 辅助功能待授权" : "截图与录屏待授权"),
-                          systemImage: ready ? "checkmark.shield.fill" : "lock.shield")
-                        .font(.callout.weight(.semibold))
-                        .foregroundStyle(tone)
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(tone.opacity(scheme == .dark ? 0.14 : 0.10), in: Capsule())
-                        .overlay { Capsule().strokeBorder(tone.opacity(0.32)) }
-                        .contentShape(Capsule())
+                    HStack(spacing: 10) {
+                        permissionStatus(model.permissionStatus.capture, granted: model.screenAllowed)
+                        Divider().frame(height: 13)
+                        permissionStatus(model.permissionStatus.accessibility, granted: model.trusted)
+                    }
+                    .padding(.horizontal, 11).padding(.vertical, 6)
+                    .background(.primary.opacity(0.045), in: Capsule())
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(WorkbenchPress())
+                .help("权限与签名")
+                .accessibilityLabel("权限与签名，" + model.permissionStatus.capture + "，" + model.permissionStatus.accessibility)
             }
             Button { model.showActions?() } label: {
                 Label("快捷操作", systemImage: "command").font(.callout.weight(.medium))
@@ -127,6 +126,16 @@ struct ControlCenter: View {
             .keyboardShortcut("k", modifiers: .command)
             .help("搜索和执行快捷操作（⌘K）")
         }.padding(.horizontal, 19).padding(.vertical, 9)
+    }
+
+    private func permissionStatus(_ text: String, granted: Bool) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: granted ? "checkmark.circle.fill" : "lock.circle")
+            Text(text).lineLimit(1)
+        }
+        .font(.callout.weight(.medium))
+        .foregroundStyle(granted ? WorkbenchColors.success(for: scheme) : WorkbenchColors.attention(for: scheme))
+        .fixedSize()
     }
 
     private var workspaceContent: some View {

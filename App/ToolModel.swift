@@ -43,6 +43,22 @@ enum ToolPage: String, CaseIterable, Identifiable {
     }
 }
 
+struct PermissionProbe {
+    var accessibility: () -> Bool = { AXIsProcessTrusted() }
+    var screen: () -> Bool = { CGPreflightScreenCaptureAccess() }
+    var prompt: () -> Void = {
+        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+    }
+}
+
+struct PermissionStatus {
+    let trusted: Bool
+    let screenAllowed: Bool
+    var accessibility: String { trusted ? "辅助功能可用" : "辅助功能待授权" }
+    var capture: String { screenAllowed ? "截图与录屏可用" : "截图与录屏待授权" }
+}
+
 @MainActor final class ToolModel: ObservableObject {
     @Published var page: ToolPage = .overview
     @Published var highlightedShortcut: String?
@@ -147,6 +163,10 @@ enum ToolPage: String, CaseIterable, Identifiable {
     @Published private(set) var screenAllowed = false
     @Published private(set) var accessPromptIssued = false
     let identity = PermissionIdentity.current()
+    private let permissions: PermissionProbe
+    private var permissionRefresh: Task<Void, Never>?
+    var onTrustChange: (() -> Void)?
+    var permissionStatus: PermissionStatus { PermissionStatus(trusted: trusted, screenAllowed: screenAllowed) }
     @Published private(set) var gestureDetail = ""
     @Published private(set) var lastGestureAction: String?
     @Published private(set) var lastSelectionResult: String?
@@ -160,7 +180,8 @@ enum ToolPage: String, CaseIterable, Identifiable {
     private var gesturesRunning = false
     private var selectionRunning = false
 
-    init() {
+    init(permissions: PermissionProbe = .init()) {
+        self.permissions = permissions
         wantsGestures = settings.bool(forKey: "gestures.enabled")
         wantsSelection = settings.bool(forKey: "selection.enabled")
         selectionController.onOutcome = { [weak self] result in
@@ -258,8 +279,8 @@ enum ToolPage: String, CaseIterable, Identifiable {
 
     func refresh() {
         refreshAccess()
-        screenshots.refreshScreenPermission()
-        let screen = CGPreflightScreenCaptureAccess()
+        let screen = permissions.screen()
+        screenshots.refreshScreenPermission(allowed: screen)
         if screenAllowed != screen { screenAllowed = screen }
         let finder = FIFinderSyncController.isExtensionEnabled
         if finderEnabled != finder { finderEnabled = finder }
@@ -267,12 +288,28 @@ enum ToolPage: String, CaseIterable, Identifiable {
         if loginStatus != login { loginStatus = login }
     }
 
+    func refreshOnActivation() {
+        permissionRefresh?.cancel()
+        refresh()
+        // Settings can activate us just before the new grant becomes visible to the process.
+        guard !trusted || !screenAllowed else { return }
+        permissionRefresh = Task { [weak self] in
+            for delay in [300, 850] {
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+                guard let self else { return }
+                self.refresh()
+                if self.trusted && self.screenAllowed { return }
+            }
+        }
+    }
+
     func refreshAccess() {
-        let access = AXIsProcessTrusted()
+        let access = permissions.accessibility()
         if trusted != access {
             trusted = access
-            if access { accessPromptIssued = false }
+            onTrustChange?()
         }
+        if access && accessPromptIssued { accessPromptIssued = false }
         let allowGestures = wantsGestures && access
         if gesturesRunning != allowGestures {
             gesturesRunning = allowGestures
@@ -319,10 +356,10 @@ enum ToolPage: String, CaseIterable, Identifiable {
     func requestAccessibility() {
         refreshAccess()
         guard !trusted else { return }
-        if accessPromptIssued { openAccessibilitySettings(); return }
+        // This records UI history only. TCC may be reset without changing false to true.
         accessPromptIssued = true
-        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-        _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+        permissions.prompt()
+        refreshOnActivation()
     }
 
     func openAccessibilitySettings() {
@@ -345,6 +382,7 @@ enum ToolPage: String, CaseIterable, Identifiable {
     }
 
     func stop() {
+        permissionRefresh?.cancel()
         windowGather.stop()
         screenshots.cancel()
         gestureController.stop()

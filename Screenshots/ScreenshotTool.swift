@@ -162,7 +162,7 @@ enum CaptureOutput {
     private var process: Process?
     private var areaEditor: AreaCaptureEditor?
     private var scrolling: ScrollingCaptureSession?
-    private var requestedScreenAccess = false
+    @Published private(set) var requestedScreenAccess = false
     enum Attention { case capture, recording, recognition }
     var onNeedsAttention: ((Attention) -> Void)?
     var onRevision: ((CaptureResult) -> Void)?
@@ -327,8 +327,9 @@ enum CaptureOutput {
         if process?.isRunning == true { process?.terminate() }
     }
 
-    func refreshScreenPermission() {
-        if needsPermission && CGPreflightScreenCaptureAccess() {
+    func refreshScreenPermission(allowed: Bool) {
+        if allowed && requestedScreenAccess { requestedScreenAccess = false }
+        if needsPermission && allowed {
             needsPermission = false
             status = "屏幕录制已授权"
         }
@@ -340,14 +341,10 @@ enum CaptureOutput {
             status = "屏幕录制已授权"
             return
         }
-        if requestedScreenAccess {
-            openScreenSettings()
-        } else {
-            requestedScreenAccess = true
-            let allowed = CGRequestScreenCaptureAccess()
-            needsPermission = !allowed
-            status = allowed ? "屏幕录制已授权" : "请在系统设置中允许当前安装的 XTools 录制屏幕。"
-        }
+        let allowed = CGRequestScreenCaptureAccess()
+        requestedScreenAccess = !allowed
+        needsPermission = !allowed
+        status = allowed ? "屏幕录制已授权" : "请在系统设置中允许当前安装的 XTools 录制屏幕。"
     }
 
     func openScreenSettings() {

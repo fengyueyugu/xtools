@@ -9,6 +9,8 @@ struct PermissionIdentity {
     let shortHash: String
     let certificateFingerprint: String
 
+    var isAdHoc: Bool { certificateFingerprint.isEmpty && !shortHash.isEmpty }
+
     static func current() -> Self {
         let path = Bundle.main.bundleURL.path
         var code: SecStaticCode?

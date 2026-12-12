@@ -47,6 +47,7 @@ import Combine
         menuBarExpansion.openSettings = { [weak self] display in
             self?.openMenuBarSettings(display: display)
         }
+        model.onTrustChange = { [weak self] in self?.menuBarExpansion.preferencesChanged() }
         menuBarExpansion.requestAccessibility = { [weak self] in self?.model.requestAccessibility() }
         model.windowGather.onOpenWorkbench = { [weak self] display in
             guard let self else { return }
@@ -337,7 +338,7 @@ import Combine
         DispatchQueue.main.async { [weak self] in
             guard let self, self.launched, NSApp.isActive else { return }
             // System Settings may return to an already-key sheet; update both independent grants.
-            if self.window?.isVisible == true { self.model.refresh() }
+            self.model.refreshOnActivation()
             self.menuBarExpansion.preferencesChanged()
             if !wasUsingTool && !self.actions.visible && !self.frontAppShortcutPanel.isOpen && NSApp.modalWindow == nil && !self.model.showingPermissions { self.restoreWindow() }
         }
