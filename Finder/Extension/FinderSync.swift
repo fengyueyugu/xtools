@@ -21,20 +21,20 @@ final class XToolsFinderSync: FIFinderSync {
 
     override func menu(for kind: FIMenuKind) -> NSMenu? {
         guard kind != .toolbarItemMenu, let target = finder.targetedURL(), target.isFileURL else { return nil }
-        let hidden = FinderMenuPreferences.refresh()
-        let background = kind == .contextualMenuForContainer
+        return Self.commandMenu(background: kind == .contextualMenuForContainer,
+                                hidden: FinderMenuPreferences.refresh(), receiver: self)
+    }
+
+    static func commandMenu(background: Bool, hidden: Set<String>, receiver: AnyObject) -> NSMenu? {
         let menu = NSMenu()
-        let group = NSMenuItem(title: "XTools", action: nil, keyEquivalent: "")
-        let submenu = NSMenu()
-        submenu.autoenablesItems = false
+        menu.autoenablesItems = false
         func add(_ command: FinderCommand, _ selector: Selector) {
             guard !hidden.contains(command.rawValue) else { return }
-            let item = NSMenuItem(title: command.title, action: selector, keyEquivalent: "")
-            item.target = self
-            submenu.addItem(item)
+            let title = command.template == nil ? command.title : "新建" + command.title
+            let item = NSMenuItem(title: title, action: selector, keyEquivalent: "")
+            item.target = receiver
+            menu.addItem(item)
         }
-        let create = NSMenuItem(title: "新建文件", action: nil, keyEquivalent: "")
-        let templates = NSMenu()
         let formats: [(FinderCommand, Selector, Selector)] = [
             (.newText, #selector(createText(_:)), #selector(createTextHere(_:))),
             (.newMarkdown, #selector(createMarkdown(_:)), #selector(createMarkdownHere(_:))),
@@ -51,16 +51,10 @@ final class XToolsFinderSync: FIFinderSync {
             (.newJavaScript, #selector(createJavaScript(_:)), #selector(createJavaScriptHere(_:))),
             (.newSwift, #selector(createSwift(_:)), #selector(createSwiftHere(_:)))
         ]
-        for (command, selected, container) in formats where !hidden.contains(command.rawValue) {
-            let item = NSMenuItem(title: command.title, action: background ? container : selected, keyEquivalent: "")
-            item.target = self
-            templates.addItem(item)
+        for (command, selected, container) in formats {
+            add(command, background ? container : selected)
         }
-        if !templates.items.isEmpty {
-            create.submenu = templates
-            submenu.addItem(create)
-        }
-        let startOfActions = submenu.numberOfItems
+        let startOfActions = menu.numberOfItems
         add(.copyPaths, background ? #selector(copyContainer(_:)) : #selector(copyItems(_:)))
         add(.copyNames, background ? #selector(copyContainerName(_:)) : #selector(copyNames(_:)))
         add(.copyURLs, background ? #selector(copyContainerURL(_:)) : #selector(copyURLs(_:)))
@@ -71,16 +65,13 @@ final class XToolsFinderSync: FIFinderSync {
             add(.stageForShelf, #selector(stageForShelfItems(_:)))
         }
         add(.paste, background ? #selector(pasteInContainer(_:)) : #selector(pasteInItem(_:)))
-        if startOfActions > 0 && submenu.numberOfItems > startOfActions { submenu.insertItem(.separator(), at: startOfActions) }
-        let startOfOpen = submenu.numberOfItems
+        if startOfActions > 0 && menu.numberOfItems > startOfActions { menu.insertItem(.separator(), at: startOfActions) }
+        let startOfOpen = menu.numberOfItems
         add(.terminal, background ? #selector(terminalInContainer(_:)) : #selector(terminalInItem(_:)))
         add(.appleTerminal, background ? #selector(systemTerminalInContainer(_:)) : #selector(systemTerminalInItem(_:)))
         add(.openInCode, background ? #selector(codeInContainer(_:)) : #selector(codeInItem(_:)))
-        if startOfOpen > 0 && submenu.numberOfItems > startOfOpen { submenu.insertItem(.separator(), at: startOfOpen) }
-        guard !submenu.items.isEmpty else { return nil }
-        group.submenu = submenu
-        menu.addItem(group)
-        return menu
+        if startOfOpen > 0 && menu.numberOfItems > startOfOpen { menu.insertItem(.separator(), at: startOfOpen) }
+        return menu.items.isEmpty ? nil : menu
     }
 
     @objc private func createText(_ sender: Any?) { run(.newText) }

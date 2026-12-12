@@ -82,6 +82,9 @@ func runSH01() {
     let c2 = makeCaptureResult()
     let c3 = makeCaptureResult()
     _ = try! store.addCapture(c1)
+    expect(store.containsImage(c1), "staged pin is recognized by image and revision")
+    let edited = CaptureResult(id: c1.id, image: c1.image, mode: c1.mode, format: c1.format, file: nil, displayID: nil)
+    expect(!store.containsImage(edited), "edited pin must offer staging again")
     _ = try! store.addCapture(c1) // duplicate capture ID deduplicated
     expect(store.items.count == 2, "duplicate capture ID deduplicated")
     _ = try! store.addCapture(c2)

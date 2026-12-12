@@ -23,15 +23,10 @@ enum WindowGatherGeometry {
         return CGPoint(x: x.rounded(), y: y.rounded())
     }
 
-    static func defaultStageFrame(visibleAppKitFrame: CGRect, topInset: CGFloat = 62) -> CGRect {
-        let horizontalMargin = max(18, min(44, visibleAppKitFrame.width * 0.04))
-        let bottomMargin: CGFloat = 18
-        let usableTop = max(visibleAppKitFrame.minY + 240, visibleAppKitFrame.maxY - topInset)
-        let width = max(420, min(visibleAppKitFrame.width - horizontalMargin * 2, visibleAppKitFrame.width))
-        let height = max(300, min(usableTop - visibleAppKitFrame.minY - bottomMargin, visibleAppKitFrame.height - bottomMargin))
-        let x = visibleAppKitFrame.midX - width / 2
-        let y = max(visibleAppKitFrame.minY + bottomMargin, usableTop - height)
-        return CGRect(x: x.rounded(), y: y.rounded(), width: width.rounded(), height: height.rounded())
+    static func defaultStageFrame(visibleAppKitFrame: CGRect) -> CGRect {
+        // visibleFrame already accounts for the menu bar, camera housing and Dock.
+        // The switcher is an overlay and must not reserve a second strip of space.
+        visibleAppKitFrame
     }
 
     static func clampStageFrame(_ frame: CGRect, within visibleAppKitFrame: CGRect) -> CGRect {
@@ -253,23 +248,55 @@ enum WindowGatherAX {
             && abs(actual.width - intended.width) <= 8 && abs(actual.height - intended.height) <= 8
     }
 
+    // AppKit can animate AX position and size separately. Writing both at
+    // once interrupts the first animation and gives us a stale undo frame.
     @discardableResult
-    static func setFrame(_ frame: CGRect, on window: AXUIElement, prepareWindow: Bool = true) -> Bool {
+    static func placeFrame(_ target: CGRect, on window: AXUIElement, prepareWindow: Bool = true) async -> Bool {
+        guard !target.isEmpty, !Task.isCancelled else { return false }
         if prepareWindow { prepare(window) }
-        var targetSize = frame.size
-        var targetOrigin = frame.origin
-        guard let sizeVal = AXValueCreate(.cgSize, &targetSize),
-              let posVal = AXValueCreate(.cgPoint, &targetOrigin) else { return false }
-
-        // Pass 1: shrink if needed before moving across displays with different resolutions.
-        if let current = size(of: window), current.width > targetSize.width || current.height > targetSize.height {
-            AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, sizeVal)
+        let id = windowID(of: window)
+        // An AX read can report the requested end point while WindowServer
+        // still interpolates a previous frame. Inspect only this window.
+        func measured() -> CGRect? {
+            if let id, let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]],
+               let row = info.first(where: { $0[kCGWindowNumber as String] as? CGWindowID == id }),
+               let values = row[kCGWindowBounds as String] as? NSDictionary,
+               let bounds = CGRect(dictionaryRepresentation: values), !bounds.isEmpty { return bounds }
+            return frame(of: window)
         }
-        let posResult = AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, posVal)
-        let sizeResult = AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, sizeVal)
-        // Pass 2: re-apply origin in case the app adjusted origin after resizing.
-        AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, posVal)
-        return posResult == .success || sizeResult == .success
+        guard let original = measured() else { return false }
+        if original == target { return true }
+        var wrote = false
+        let shrink = original.width > target.width || original.height > target.height
+        for resizing in (shrink ? [true, false, true, false] : [false, true, false, true]) {
+            guard !Task.isCancelled, let current = measured() else { return wrote }
+            if current == target { break }
+            var origin = target.origin, size = target.size
+            let value: AXValue?
+            let attribute: String
+            if resizing {
+                if current.size == size { continue }
+                value = AXValueCreate(.cgSize, &size)
+                attribute = kAXSizeAttribute
+            } else {
+                if current.origin == origin { continue }
+                value = AXValueCreate(.cgPoint, &origin)
+                attribute = kAXPositionAttribute
+            }
+            guard let value, AXUIElementSetAttributeValue(window, attribute as CFString, value) == .success else { continue }
+            wrote = true
+            var last: CGRect?
+            var stable = 0
+            for _ in 0..<21 {
+                do { try await Task.sleep(for: .milliseconds(32)) } catch { return wrote }
+                guard let actual = measured() else { return wrote }
+                stable = last == actual ? stable + 1 : 0
+                let reached = resizing ? actual.size == size : actual.origin == origin
+                if (reached && stable >= 2) || stable >= 9 { break }
+                last = actual
+            }
+        }
+        return wrote
     }
 
     static func raise(_ window: AXUIElement) {

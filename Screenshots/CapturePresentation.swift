@@ -20,6 +20,8 @@ import SwiftUI
     private let edit: (CaptureResult, NSScreen?) -> Void
     private let recognizeText: ((CaptureResult) -> Void)?
     private let stageToShelf: ((CaptureResult) async throws -> Void)?
+    private let isOnShelf: ((CaptureResult) -> Bool)?
+    private var closingPins = Set<UUID>()
     private let pinnedChanged: (Int) -> Void
     private let reportError: (String) -> Void
     private var card: NSPanel?
@@ -45,6 +47,7 @@ import SwiftUI
          pinnedChanged: @escaping (Int) -> Void, reportError: @escaping (String) -> Void,
          edit: @escaping (CaptureResult, NSScreen?) -> Void = { _, _ in },
          recognizeText: ((CaptureResult) -> Void)? = nil,
+         isOnShelf: ((CaptureResult) -> Bool)? = nil,
          stageToShelf: ((CaptureResult) async throws -> Void)? = nil) {
         self.copy = copy
         self.copyCard = copyCard
@@ -54,6 +57,7 @@ import SwiftUI
         self.edit = edit
         self.recognizeText = recognizeText
         self.stageToShelf = stageToShelf
+        self.isOnShelf = isOnShelf
         self.pinnedChanged = pinnedChanged
         self.reportError = reportError
         super.init()
@@ -167,9 +171,9 @@ import SwiftUI
             cardView.recognizeText = { [weak self] in self?.recognizeText?(result) }
             cardView.stageToShelf = { [weak self, weak cardView] in
                 guard let self, let cardView, let stage = self.stageToShelf else { return }
-                self.perform(result, view: cardView, progress: "正在放入临时架…") {
+                self.perform(result, view: cardView, progress: "正在放入暂存架…") {
                     try await stage(result)
-                    return "已放到临时架"
+                    return "已放到暂存架"
                 }
             }
             cardView.dismiss = { [weak self] in self?.dismissCard() }
@@ -292,6 +296,7 @@ import SwiftUI
                 return false
             }
         }
+        view.requestClose = { [weak self] in self?.requestClose(id: id) }
         window.contentView = view
         let offset = CGFloat(pins.count) * 26
         window.setFrameTopLeftPoint(CGPoint(x: visible.maxX - window.frame.width - 20 - offset, y: visible.maxY - 26 - offset))
@@ -320,9 +325,44 @@ import SwiftUI
         if backgroundSource?.id == result.id { backgroundSource?.image = result.image }
     }
 
-    func closePins() {
-        let windows = pins.map(\.window)
-        windows.forEach { $0.close() }
+    private func requestClose(id: UUID) {
+        guard let pin = pins.first(where: { $0.result.id == id }), !closingPins.contains(id) else { return }
+        guard let stageToShelf, isOnShelf?(pin.result) != true else { pin.window.close(); return }
+        closingPins.insert(id)
+        defer { closingPins.remove(id) }
+        let alert = NSAlert()
+        alert.messageText = "关闭前放入暂存架？"
+        alert.informativeText = "暂存架会保留这张图和当前标注，直到退出 XTools。"
+        alert.addButton(withTitle: "放入暂存架")
+        alert.addButton(withTitle: "直接关闭")
+        alert.addButton(withTitle: "取消").keyEquivalent = "\u{1b}"
+        alert.window.level = .floating
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            Task { [weak self] in
+                guard let self, self.closingPins.insert(id).inserted else { return }
+                defer { self.closingPins.remove(id) }
+                do {
+                    try await stageToShelf(pin.result)
+                    if self.pins.contains(where: { $0.result.revision == pin.result.revision }) { pin.window.close() }
+                } catch {
+                    self.reportError(error.localizedDescription)
+                    let failure = NSAlert()
+                    failure.messageText = "暂存失败，已保留钉图"
+                    failure.informativeText = error.localizedDescription
+                    failure.runModal()
+                }
+            }
+        case .alertSecondButtonReturn: pin.window.close()
+        default: break
+        }
+    }
+
+    func closePins(asking: Bool = false) {
+        for pin in pins {
+            if asking { requestClose(id: pin.result.id) }
+            else { pin.window.close() }
+        }
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -471,7 +511,7 @@ import SwiftUI
         } else { material.addSubview(content) }
         dragView.frame = CGRect(x: 11, y: 48, width: 85, height: 64)
         content.addSubview(dragView)
-        let delivery = result.file != nil ? "已保存" : result.isEdited ? "已编辑" : "已复制"
+        let delivery = result.file != nil ? "已保存" : result.isEdited ? "已编辑" : result.isStagedOnly ? "截图成品" : "已复制"
         let title = NSTextField(labelWithString: result.mode.rawValue + " · " + delivery)
         title.font = .systemFont(ofSize: 14, weight: .semibold)
         title.frame = CGRect(x: 106, y: 87, width: 163, height: 21)
@@ -486,7 +526,7 @@ import SwiftUI
             ("复制", #selector(copyClick), 56), (offersFinder ? "Finder" : "保存", #selector(saveClick), 60),
             ("背景…", #selector(backgroundClick), 66),
             ("钉图", #selector(pinClick), 53), ("取字", #selector(recognizeTextClick), 53),
-            ("临时架", #selector(stageToShelfClick), 64)
+            ("暂存架", #selector(stageToShelfClick), 64)
         ]
         var left: CGFloat = 12
         for (label, selector, width) in actions {

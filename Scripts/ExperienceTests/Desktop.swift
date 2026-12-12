@@ -83,7 +83,7 @@ extension ExperienceTests {
               retry.items.first?.selectedPID == pid else { throw CocoaError(.fileReadUnknown) }
         _ = await controller.restoreWorkspace(retry)
         let adjusted = original.offsetBy(dx: 15, dy: 15)
-        guard WindowGatherAX.setFrame(adjusted, on: window) else { throw CocoaError(.fileWriteUnknown) }
+        guard await WindowGatherAX.placeFrame(adjusted, on: window) else { throw CocoaError(.fileWriteUnknown) }
         await controller.undoWorkspaceMove()
         guard let actual = WindowGatherAX.frame(of: window), WindowGatherAX.matches(actual, intended: adjusted) else {
             print("Manual adjustment was overwritten")

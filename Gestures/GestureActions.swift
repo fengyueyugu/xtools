@@ -19,7 +19,11 @@ final class GestureActions {
         let window: ElementResult
         let time: Double
     }
-    private var armed: [Int: Target] = [:]
+    private struct PairKey: Hashable {
+        let device: Int
+        let gesture: TrackpadGesture
+    }
+    private var armed: [PairKey: Target] = [:]
 
     func invalidate() {
         lock.withLock {
@@ -37,144 +41,88 @@ final class GestureActions {
         guard gesture != .none else { return }
         let front = NSWorkspace.shared.frontmostApplication
         let bundle = front?.bundleIdentifier ?? ""
-        let trigger = gesture == .firstFourTap ? TrackpadGesture.fourDoubleTap : gesture
-        guard let binding = GestureBindingStore.shared.rule(for: trigger, bundle: bundle) else { return }
         let destination = front?.localizedName ?? bundle
-        if binding.action == .ignore {
-            if gesture != .firstFourTap { report("\(destination) · 命中应用排除，已忽略\(trigger.label)") }
-            return
+        let store = GestureBindingStore.shared
+        func enabled(_ kind: TrackpadGesture) -> Bool {
+            guard let rule = store.rule(for: kind, bundle: bundle) else { return false }
+            return rule.action != .ignore
         }
+        // The helper knows all configured patterns but only the host knows the
+        // active app's scope. Never delay a single when its double isn't bound.
+        let pair = gesture.doubleTap.flatMap { enabled($0) ? $0 : nil }
+        let first = gesture == .firstFourTap || pair != nil
+        let trigger: TrackpadGesture
+        if gesture == .firstFourTap { trigger = .fourDoubleTap }
+        else if let single = gesture.singleTap, !enabled(gesture) { trigger = single }
+        else { trigger = gesture }
+        let binding = store.rule(for: trigger, bundle: bundle)
+        guard pair != nil || binding != nil else { return }
+        guard AXIsProcessTrusted() else { invalidate(); report("需要辅助功能授权"); return }
+        guard let front, front.processIdentifier != getpid() else { invalidate(); return }
+        let pid = front.processIdentifier
+        let key = PairKey(device: device, gesture: pair ?? trigger)
+        guard let token = reserve() else { report("动作队列繁忙，本次已取消"); return }
+        queue.async {
+            defer { self.lock.withLock { self.outstanding -= 1 } }
+            if let issue = self.currentIssue(pid: pid, stamp: timestamp, token: token) {
+                self.report(issue)
+                return
+            }
+            if first {
+                let target = Target(pid: pid, window: Self.focusedWindow(pid), time: timestamp)
+                self.lock.withLock { if self.generation == token { self.armed[key] = target } }
+                guard pair != nil, let binding, binding.action != .ignore else { return }
+                let delay = max(0, timestamp + interval - ProcessInfo.processInfo.systemUptime) + 0.025
+                self.queue.asyncAfter(deadline: .now() + delay) { [weak self] in
+                    guard let self else { return }
+                    let pending = self.lock.withLock { () -> Target? in
+                        guard self.generation == token, self.armed[key]?.time == timestamp else { return nil }
+                        return self.armed.removeValue(forKey: key)
+                    }
+                    guard let pending, self.sameWindow(pending, pid: pid) else { return }
+                    self.perform(binding, bundle: bundle, destination: destination, pid: pid,
+                                 stamp: timestamp + interval, token: token)
+                }
+                return
+            }
+            guard let binding else { return }
+            if trigger == .fourDoubleTap || trigger.singleTap != nil {
+                let target = self.lock.withLock { self.armed.removeValue(forKey: key) }
+                guard let target, timestamp >= target.time, timestamp - target.time <= interval + 0.40,
+                      self.sameWindow(target, pid: pid) else { return }
+            }
+            self.perform(binding, bundle: bundle, destination: destination, pid: pid, stamp: timestamp, token: token)
+        }
+    }
+
+    private func sameWindow(_ target: Target, pid: pid_t) -> Bool {
+        guard target.pid == pid else { return false }
+        switch (target.window, Self.focusedWindow(pid)) {
+        case let (.success(a), .success(b)) where CFEqual(a, b): return true
+        case (.failure(let error), _), (_, .failure(let error)): report(Self.windowIssue(error))
+        default: report("两次轻点之间窗口已变化，本次已取消")
+        }
+        return false
+    }
+
+    private func perform(_ binding: GestureBinding, bundle: String, destination: String,
+                         pid: pid_t, stamp: Double, token: Int) {
+        if let issue = currentIssue(pid: pid, stamp: stamp, token: token) { report(issue); return }
+        if binding.action == .ignore { report("\(destination) · 已忽略\(binding.trigger.label)"); return }
         if case .toolCommand(let command) = binding.action {
-            guard AXIsProcessTrusted() else {
-                invalidate()
-                if gesture != .firstFourTap { report("需要辅助功能授权") }
-                return
-            }
-            guard let front,
-                  front.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
-                invalidate()
-                if gesture != .firstFourTap { report("前台没有可操作的目标") }
-                return
-            }
-            let pid = front.processIdentifier
-            guard let token = reserve() else { report("动作队列繁忙，本次已取消"); return }
-            let scopeLabel = binding.scope.label
-            queue.async {
-                defer { self.lock.withLock { self.outstanding -= 1 } }
-                if gesture == .firstFourTap {
-                    self.lock.withLock {
-                        if self.generation == token { self.armed[device] = nil }
-                    }
-                    guard self.currentIssue(pid: pid, stamp: timestamp, token: token) == nil else { return }
-                    let target = Target(pid: pid, window: Self.focusedWindow(pid), time: timestamp)
-                    self.lock.withLock {
-                        if self.generation == token { self.armed[device] = target }
-                    }
-                    return
-                }
-                let target: Target? = self.lock.withLock {
-                    guard self.generation == token, gesture == .fourDoubleTap else { return nil }
-                    return self.armed.removeValue(forKey: device)
-                }
-                if let issue = self.currentIssue(pid: pid, stamp: timestamp, token: token) {
-                    self.report(issue)
-                    return
-                }
-                if gesture == .fourDoubleTap {
-                    guard let target, target.pid == pid,
-                          timestamp >= target.time, timestamp - target.time <= interval + 0.40 else {
-                        self.report("双击目标或时间已变化，本次已取消")
-                        return
-                    }
-                    switch (target.window, Self.focusedWindow(pid)) {
-                    case let (.success(first), .success(current)) where CFEqual(first, current): break
-                    case (.failure(let error), _), (_, .failure(let error)):
-                        self.report(Self.windowIssue(error))
-                        return
-                    default:
-                        self.report("两次轻点之间窗口已变化，本次已取消")
-                        return
-                    }
-                }
-                DispatchQueue.main.async {
-                    if let issue = self.currentIssue(pid: pid, stamp: timestamp, token: token) {
-                        self.report(issue)
-                        return
-                    }
-                    self.onToolCommand?(command, "\(destination) · \(scopeLabel)规则 · 触发 \(command.label)")
-                }
+            DispatchQueue.main.async {
+                if let issue = self.currentIssue(pid: pid, stamp: stamp, token: token) { self.report(issue); return }
+                self.onToolCommand?(command, "\(destination) · \(binding.scope.label)规则 · 触发 \(command.label)")
             }
             return
         }
         guard let shortcut = binding.action.shortcut(for: bundle) else { return }
-        guard AXIsProcessTrusted() else {
-            invalidate()
-            if gesture != .firstFourTap { report("需要辅助功能授权") }
-            return
-        }
-        guard let front,
-              front.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
-            invalidate()
-            if gesture != .firstFourTap { report("前台没有可操作的目标") }
-            return
-        }
-        let receipt = "\(destination) · \(binding.scope.label)规则 · 已发送 \(shortcut.displayName)"
-        let pid = front.processIdentifier
-        guard let token = reserve() else { report("动作队列繁忙，本次已取消"); return }
-
-        queue.async {
-            defer { self.lock.withLock { self.outstanding -= 1 } }
-            if gesture == .firstFourTap {
-                self.lock.withLock {
-                    if self.generation == token { self.armed[device] = nil }
-                }
-                guard self.currentIssue(pid: pid, stamp: timestamp, token: token) == nil else { return }
-                let target = Target(pid: pid, window: Self.focusedWindow(pid), time: timestamp)
-                self.lock.withLock {
-                    if self.generation == token { self.armed[device] = target }
-                }
-                return
-            }
-
-            let target: Target? = self.lock.withLock {
-                guard self.generation == token, gesture == .fourDoubleTap else { return nil }
-                return self.armed.removeValue(forKey: device)
-            }
-            if let issue = self.currentIssue(pid: pid, stamp: timestamp, token: token) {
-                self.report(issue)
-                return
-            }
-
-            if gesture == .fourDoubleTap {
-                guard let target, target.pid == pid,
-                      timestamp >= target.time, timestamp - target.time <= interval + 0.40 else {
-                    self.report("双击目标或时间已变化，本次已取消")
-                    return
-                }
-                switch (target.window, Self.focusedWindow(pid)) {
-                case let (.success(first), .success(current)) where CFEqual(first, current): break
-                case (.failure(let error), _), (_, .failure(let error)):
-                    self.report(Self.windowIssue(error))
-                    return
-                default:
-                    self.report("两次轻点之间窗口已变化，本次已取消")
-                    return
-                }
-            }
-            guard CGPreflightPostEventAccess() else { self.report("系统未授权发送快捷键"); return }
-            guard let events = shortcut.makeKeyEvents() else {
-                self.report("创建快捷键事件失败")
-                return
-            }
-            if let issue = self.currentIssue(pid: pid, stamp: timestamp, token: token) {
-                self.report(issue)
-                return
-            }
-            events.down.postToPid(pid)
-            events.up.postToPid(pid)
-            self.report(receipt)
-
-        }
+        guard CGPreflightPostEventAccess() else { report("系统未授权发送快捷键"); return }
+        guard let events = shortcut.makeKeyEvents() else { report("创建快捷键事件失败"); return }
+        if let issue = currentIssue(pid: pid, stamp: stamp, token: token) { report(issue); return }
+        events.down.postToPid(pid)
+        events.up.postToPid(pid)
+        report("\(destination) · \(binding.scope.label)规则 · 已发送 \(shortcut.displayName)")
     }
 
     private func reserve() -> Int? {

@@ -1,6 +1,6 @@
 import AppKit
 
-enum CaptureDestination { case clipboard, file }
+enum CaptureDestination { case clipboard, file, pin, shelf }
 
 @MainActor private final class CaptureScreenPanel: NSPanel {
     override var canBecomeKey: Bool { true }
@@ -68,7 +68,7 @@ enum CaptureDestination { case clipboard, file }
     private let deliver: (CGImage, CaptureEditDocument, CaptureDestination) async throws -> Void
     private let initialSelection: CGRect?
     private let initialDocument: CaptureEditDocument?
-    private let choosesScrollRegion: Bool
+    fileprivate let choosesScrollRegion: Bool
     var editsPin: Bool { initialDocument != nil }
     var editingText: Bool { textField != nil }
     var draggingCorner: CaptureGeometry.Corner? { resizeDrag?.corner }
@@ -657,6 +657,8 @@ enum CaptureDestination { case clipboard, file }
     @objc private func cancelButton() { cancel() }
     @objc private func copyButton() { complete(.clipboard) }
     @objc private func saveButton() { complete(.file) }
+    @objc private func pinButton() { complete(.pin) }
+    @objc private func shelfButton() { complete(.shelf) }
 
     func escape() {
         if exporting { cancel(); return }
@@ -845,7 +847,8 @@ enum CaptureDestination { case clipboard, file }
             })
         guard let panel, let canvas = panel.contentView else { return }
         let stack = NSStackView()
-        stack.orientation = .horizontal; stack.alignment = .centerY; stack.spacing = 3
+        let compact = panel.frame.width < 650
+        stack.orientation = .horizontal; stack.alignment = .centerY; stack.spacing = compact ? 1 : 3
         stack.edgeInsets = NSEdgeInsets(top: 5, left: 6, bottom: 5, right: 6)
         func control(_ label: String, _ glyph: CaptureGlyph?, _ selector: Selector, text: String = "", width: CGFloat = 27) -> CaptureHUDButton {
             let button = hudButton(label, glyph: glyph, action: selector, title: text)
@@ -892,6 +895,10 @@ enum CaptureDestination { case clipboard, file }
             format.setAccessibilityValue(formatTitle)
             formatButton = format
             _ = control("保存到设置的目录 (⌘S)", nil, #selector(saveButton), text: "保存", width: 38)
+            let pin = control("钉图 (⌘P)", nil, #selector(pinButton), text: compact ? "" : "钉图", width: compact ? 27 : 56)
+            pin.image = NSImage(systemSymbolName: "pin", accessibilityDescription: nil)
+            let shelf = control("放入暂存架 (⌘J)", nil, #selector(shelfButton), text: compact ? "" : "暂存架", width: compact ? 27 : 69)
+            shelf.image = NSImage(systemSymbolName: "tray.and.arrow.down", accessibilityDescription: nil)
             let copy = control("复制到剪贴板 (Return)", nil, #selector(copyButton), text: "复制", width: 43)
             stylePrimary(copy)
         }
@@ -1036,6 +1043,8 @@ extension AreaCaptureEditor: NSTextFieldDelegate {
         }
         switch key {
         case "c" where !editor.editsPin: editor.complete(.clipboard)
+        case "p" where !editor.editsPin && !editor.choosesScrollRegion: editor.complete(.pin)
+        case "j" where !editor.editsPin && !editor.choosesScrollRegion: editor.complete(.shelf)
         case "s": editor.complete(.file)
         case "z": editor.undo()
         default: return super.performKeyEquivalent(with: event)

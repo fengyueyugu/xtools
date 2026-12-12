@@ -7,7 +7,7 @@ struct WorkbenchPreferences: View {
 
     var body: some View {
         SettingsCard(title: "工作台") {
-            toggle("最近任务", "显示本次运行的截图、临时架和未完成的剪辑。", $showTasks)
+            toggle("最近任务", "显示本次运行的截图、暂存架和未完成的剪辑。", $showTasks)
             SettingsDivider()
             toggle("截图缩略图", "关闭时只显示尺寸，不在首页展示图片内容。", $showPreview)
             SettingsDivider()
@@ -94,7 +94,7 @@ struct WorkbenchHome: View {
                         .onDisappear { preview = nil }
                         SettingsDivider()
                     }
-                    row("临时架", model.shelfCount == 0 ? "从截图或 Finder 放入，拖到其他应用" : "\(model.shelfCount) 项材料 · 可多选拖出",
+                    row("暂存架", model.shelfCount == 0 ? "从截图或 Finder 放入，拖到其他应用" : "\(model.shelfCount) 项材料 · 可多选拖出",
                         model.shelfCount == 0 ? "tray" : "tray.full") {
                         Button("打开") { model.onOpenShelf?() }
                     }

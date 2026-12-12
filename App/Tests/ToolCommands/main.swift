@@ -212,8 +212,9 @@ func runHK05() {
     dispatcher.onRestoreWorkspace = { _ in counts[.restoreWorkspace, default: 0] += 1; return .dispatched("ws") }
     dispatcher.onShowFrontAppShortcuts = { counts[.showFrontAppShortcuts, default: 0] += 1; return .dispatched("qs") }
     dispatcher.onToggleMenuBar = { counts[.toggleMenuBar, default: 0] += 1; return .dispatched("menu") }
+    dispatcher.onQuickTool = { kind in counts[kind, default: 0] += 1; return .dispatched("tool") }
 
-    let cmds: [XToolsCommand] = [.recognizeRegion, .repeatCapture, .restoreWorkspace(UUID()), .showFrontAppShortcuts, .toggleMenuBar]
+    let cmds = XToolsCommandKind.allCases.map { $0 == .restoreWorkspace ? XToolsCommand.restoreWorkspace(UUID()) : XToolsCommand(kind: $0) }
     for cmd in cmds {
         for _ in 0..<5 {
             _ = dispatcher.dispatch(cmd, context: ToolCommandContext(source: .gesture, isPreviewMode: false, isFrontmostValid: true, isSecureInputEnabled: false))

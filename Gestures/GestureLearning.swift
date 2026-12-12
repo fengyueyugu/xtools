@@ -30,6 +30,7 @@ struct GestureLesson: Identifiable {
 
     mutating func observe(_ gesture: TrackpadGesture, began: TimeInterval, completedAt: TimeInterval? = nil) {
         guard phase == .practicing else { return }
+        if gesture.doubleTap == target { return }
         if gesture == .firstFourTap {
             firstFourInPractice = began >= practiceStarted
             return
@@ -66,6 +67,9 @@ extension TrackpadGesture {
         case .leftTap: .tip(left: true)
         case .rightTap: .tip(left: false)
         case .twoTap: .tap(2, twice: false)
+        case .twoDoubleTap: .tap(2, twice: true)
+        case .threeDoubleTap: .tap(3, twice: true)
+        case .fiveDoubleTap: .tap(5, twice: true)
         case .threeTap: .tap(3, twice: false)
         case .fourDoubleTap: .tap(4, twice: true)
         case .fiveTap: .tap(5, twice: false)
@@ -92,8 +96,8 @@ extension TrackpadGesture {
         switch motion {
         case .tip(let left):
             return "一指留在板上，另一指在它的" + (left ? "左" : "右") + "侧轻点并抬起。"
-        case .tap(_, twice: true):
-            return "四指一起轻点并全部抬起，随即再轻点一次。"
+        case .tap(let fingers, twice: true):
+            return "\(fingers) 指一起轻点并全部抬起，在原处再轻点一次。"
         case .tap(let fingers, twice: false):
             return "\(fingers) 指同时轻点，然后一起抬起。"
         case .swipe(let fingers, let direction):

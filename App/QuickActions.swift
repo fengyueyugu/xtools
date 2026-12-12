@@ -110,7 +110,7 @@ private struct QuickActionList: View {
                                     target: .recording, run: tool.startShortRecording))
         }
         if app?.bundleIdentifier == "com.apple.finder" {
-            list.append(QuickAction("files", "选择文件放入临时架…", "folder.badge.plus", run: selectFiles))
+            list.append(QuickAction("files", "选择文件放入暂存架…", "folder.badge.plus", run: selectFiles))
         }
         if !tool.busy, let recent = tool.recent {
             list.append(QuickAction("proof", "上次截图取字并校对", "doc.text.viewfinder") { tool.recognizeResult(recent) })
@@ -124,7 +124,7 @@ private struct QuickActionList: View {
         if let app, !app.isTerminated {
             list.append(command(.showFrontAppShortcuts, title: (app.localizedName ?? "前台应用") + " 快捷键速查", icon: "command.square"))
         }
-        list.append(QuickAction("shelf", "打开临时架 · \(model.shelfCount) 项", "tray") { model.onOpenShelf?() })
+        list.append(QuickAction("shelf", "打开暂存架 · \(model.shelfCount) 项", "tray") { model.onOpenShelf?() })
         if !tool.busy {
             if tool.lastRegion != nil { list.append(command(.repeatCapture, title: "重复上次选区", icon: "arrow.counterclockwise")) }
             if state == .idle {

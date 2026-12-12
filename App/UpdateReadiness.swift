@@ -19,7 +19,7 @@ struct UpdateActivityState: Equatable, Sendable {
         if windowGatherBusy { reasons.append("正在汇聚或恢复窗口") }
         if windowGatherHasActiveGroups { reasons.append("存在活跃窗口汇聚分组") }
         if pinnedScreenshotCount > 0 { reasons.append("存在 \(pinnedScreenshotCount) 张钉图") }
-        if shelfItemCount > 0 { reasons.append("临时架尚有 \(shelfItemCount) 项未清空") }
+        if shelfItemCount > 0 { reasons.append("暂存架尚有 \(shelfItemCount) 项未清空") }
         if ocrPreviewOpen { reasons.append("OCR 识别预览尚未关闭") }
         if shortRecordingActiveOrReview { reasons.append("短录屏正在录制或预览") }
         if finderTransferActive { reasons.append("Finder 文件传输正在进行") }

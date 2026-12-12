@@ -4,10 +4,16 @@ use super::{Contact, Frame, Gesture};
 pub(super) struct MultiFinger {
     pub(super) mask: u32,
     stroke: Option<Stroke>,
+    previous: Option<(Gesture, f64, f64, f64)>,
 }
 
 impl MultiFinger {
-    pub(super) fn observe(&mut self, frame: &Frame<'_>, primary: Gesture) -> Gesture {
+    pub(super) fn observe(
+        &mut self,
+        frame: &Frame<'_>,
+        primary: Gesture,
+        interval: f64,
+    ) -> Gesture {
         if self.mask == 0 {
             return Gesture::None;
         }
@@ -17,6 +23,34 @@ impl MultiFinger {
             };
             stroke.sample(frame);
             let found = stroke.finish(frame.timestamp);
+            let previous = self.previous.take();
+            let pair = match found {
+                Gesture::TwoTap => Gesture::TwoDoubleTap,
+                Gesture::ThreeTap => Gesture::ThreeDoubleTap,
+                Gesture::FiveTap => Gesture::FiveDoubleTap,
+                _ => Gesture::None,
+            };
+            if pair != Gesture::None && self.mask & (1 << pair as u32) != 0 {
+                let points = &stroke.paths[..stroke.count];
+                let x = points.iter().map(|p| p.x).sum::<f64>() / stroke.count as f64;
+                let y = points.iter().map(|p| p.y).sum::<f64>() / stroke.count as f64;
+                if let Some((_, up, _, _)) = previous.filter(|(last, _, px, py)| {
+                    *last == found && (x - px).powi(2) + (y - py).powi(2) <= 0.14_f64.powi(2)
+                }) {
+                    // A momentary loss of every contact is not a second tap.
+                    if stroke.start - up < 0.032 {
+                        self.previous = previous;
+                        return Gesture::None;
+                    }
+                    if frame.timestamp - up <= interval {
+                        return pair;
+                    }
+                }
+                // Swift resolves the single only after the double-tap deadline
+                // when a double is actually assigned in the foreground app.
+                self.previous = Some((found, frame.timestamp, x, y));
+                return found;
+            }
             return if self.mask & (1 << found as u32) != 0 {
                 found
             } else {
@@ -28,6 +62,7 @@ impl MultiFinger {
             ..Stroke::default()
         });
         if primary != Gesture::None {
+            self.previous = None;
             stroke.rejected = true;
         }
         stroke.sample(frame);
@@ -44,6 +79,7 @@ struct Path {
     dy: f64,
     max_distance_sq: f64,
     ended: bool,
+    last_seen: f64,
 }
 
 impl Path {
@@ -77,7 +113,18 @@ impl Stroke {
         self.peak = self.peak.max(frame.down_count);
         for path in &mut self.paths[..self.count] {
             match frame.sample(path.id) {
-                Some(p) if p.down == 1 && !path.ended => path.update(p),
+                Some(p)
+                    if p.down == 1
+                        && (!path.ended
+                            || (frame.timestamp - path.last_seen <= 0.038
+                                && (p.x - path.x - path.dx).powi(2)
+                                    + (p.y - path.y - path.dy).powi(2)
+                                    <= 0.035_f64.powi(2))) =>
+                {
+                    path.ended = false;
+                    path.last_seen = frame.timestamp;
+                    path.update(p);
+                }
                 Some(p) if p.down == 1 => {
                     self.rejected = true;
                     return;
@@ -87,6 +134,20 @@ impl Stroke {
         }
         for contact in frame.down_contacts() {
             if self.paths[..self.count].iter().any(|p| p.id == contact.id) {
+                continue;
+            }
+            // Some controllers replace a path ID on a single missed sample.
+            // Only reconnect a nearby finger that is actually absent.
+            if let Some(path) = self.paths[..self.count].iter_mut().find(|p| {
+                p.ended
+                    && frame.timestamp - p.last_seen <= 0.038
+                    && (contact.x - p.x - p.dx).powi(2) + (contact.y - p.y - p.dy).powi(2)
+                        <= 0.035_f64.powi(2)
+            }) {
+                path.id = contact.id;
+                path.ended = false;
+                path.last_seen = frame.timestamp;
+                path.update(contact);
                 continue;
             }
             if self.count == 5
@@ -100,6 +161,7 @@ impl Stroke {
                 id: contact.id,
                 x: contact.x,
                 y: contact.y,
+                last_seen: frame.timestamp,
                 ..Path::default()
             };
             self.count += 1;
@@ -111,8 +173,8 @@ impl Stroke {
             return Gesture::None;
         }
         let paths = &self.paths[..self.count];
-        if (0.012..=0.230).contains(&(time - self.start))
-            && paths.iter().all(|p| p.max_distance_sq <= 0.035_f64.powi(2))
+        if (0.012..=0.270).contains(&(time - self.start))
+            && paths.iter().all(|p| p.max_distance_sq <= 0.040_f64.powi(2))
         {
             return match self.count {
                 2 => Gesture::TwoTap,

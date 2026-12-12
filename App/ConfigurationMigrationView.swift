@@ -11,7 +11,7 @@ struct ConfigurationMigrationView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("配置导出与迁移预览").font(.headline)
-            Text("导出与导入包含 5 类可携带设置：项目工作区模板、触控板手势、全局快捷键、截图选项与 Finder 右键菜单（含「放到临时架」）。")
+            Text("导出与导入包含 5 类可携带设置：项目工作区模板、触控板手势、全局快捷键、截图选项与 Finder 右键菜单（含「放到暂存架」）。")
                 .font(.callout).foregroundStyle(.secondary)
             Text("不包含项：菜单栏图标布局、划词复制偏好、在线更新开关、截图保存目录绝对路径、屏幕 UUID 与系统授权。")
                 .font(.caption).foregroundStyle(.secondary)

@@ -17,6 +17,7 @@ import Combine
     private let notices = ActionFeedback()
     private var shelfObservation: AnyCancellable?
     private var captureObservation: AnyCancellable?
+    private var workbenchDismissedForCapture = false
     private lazy var frontAppShortcutPanel = FrontAppShortcutPanel { [weak self] chord in
         guard let self else { return }
         self.model.query(chord)
@@ -38,7 +39,18 @@ import Combine
             }
         }
         captureObservation = model.screenshots.$busy.removeDuplicates().sink { [weak self] busy in
-            self?.statusItem.setCapturing(busy)
+            guard let self else { return }
+            self.statusItem.setCapturing(busy)
+            self.shelfPanel.setCaptureHidden(busy || self.model.screenshots.shortRecording.state == .recording)
+        }
+        model.screenshots.onBeginScreenOperation = { [weak self] in
+            guard let self else { return }
+            self.workbenchDismissedForCapture = true
+            self.actions.close()
+            self.frontAppShortcutPanel.close(restoreFocus: false)
+            self.menuBarExpansion.close()
+            self.notices.close()
+            self.window?.orderOut(nil)
         }
         let menu = NSMenu(title: "XTools")
         menu.delegate = self
@@ -100,6 +112,12 @@ import Combine
             self.showPanel()
         }
         model.screenshots.onRevision = { [weak self] in self?.shelfPanel.store.invalidateEarlierVersions(of: $0) }
+        model.screenshots.isOnShelf = { [weak self] in self?.shelfPanel.store.containsImage($0) == true }
+        shelfPanel.onPin = { [weak self] itemID in
+            guard let self else { throw CancellationError() }
+            let image = try await self.shelfPanel.store.imageForPin(id: itemID)
+            try await self.model.screenshots.pinImage(image)
+        }
         model.screenshots.onStageCaptureToShelf = { [weak self] result, text in
             guard let self else { throw CancellationError() }
             try await self.shelfPanel.store.stage(result, text: text)
@@ -153,6 +171,7 @@ import Combine
         recordingItem?.title = state.actionTitle
         recordingItem?.isEnabled = state != .finalizing
         let active = state == .recording
+        shelfPanel.setCaptureHidden(model.screenshots.busy || active || state == .preparing)
         statusItem.setRecording(active, showIndicator: UserDefaults.standard.object(forKey: "recording.menuIndicator") as? Bool != false)
     }
 
@@ -166,7 +185,7 @@ import Combine
         commands.addItem(withTitle: MenuBarLabels.feature, action: #selector(toggleMenuBar), keyEquivalent: "").target = self
         commands.addItem(withTitle: MenuBarLabels.options + "…", action: #selector(showMenuBarSettings), keyEquivalent: "").target = self
         commands.addItem(withTitle: "当前应用快捷键…", action: #selector(showFrontAppShortcuts), keyEquivalent: "").target = self
-        commands.addItem(withTitle: "临时架…", action: #selector(showShelf), keyEquivalent: "").target = self
+        commands.addItem(withTitle: "暂存架…", action: #selector(showShelf), keyEquivalent: "").target = self
         commands.addItem(withTitle: "屏幕 OCR…", action: #selector(captureTextArea), keyEquivalent: "").target = self
         let record = commands.addItem(withTitle: "开始录制", action: #selector(startShortRecording), keyEquivalent: "")
         record.target = self
@@ -230,7 +249,7 @@ import Combine
         }
         if shots.pinnedCount > 0 { add("关闭全部钉图", #selector(closeCapturePins), symbol: "pin.slash") }
         let shelfCount = shelfPanel.store.items.count
-        add(shelfCount > 0 ? "临时架（\(shelfCount)）" : "临时架", #selector(showShelf), symbol: "tray.full")
+        add(shelfCount > 0 ? "暂存架（\(shelfCount)）" : "暂存架", #selector(showShelf), symbol: "tray.full")
 
         section("录制视频")
         if shots.isRecordingOrReviewing || !shots.busy {
@@ -297,6 +316,7 @@ import Combine
     }
 
     private func presentPanel(on targetScreen: NSScreen?) {
+        workbenchDismissedForCapture = false
         let resolvedScreen = targetScreen ?? currentInteractionScreen()
         if window == nil {
             let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1048, height: 710),
@@ -345,7 +365,7 @@ import Combine
             self.model.refreshOnActivation()
             self.statusItem.refresh()
             self.menuBarExpansion.preferencesChanged()
-            if !wasUsingTool && !self.actions.visible && !self.frontAppShortcutPanel.isOpen && NSApp.modalWindow == nil && !self.model.showingPermissions { self.restoreWindow() }
+            if !self.workbenchDismissedForCapture && !wasUsingTool && !self.actions.visible && !self.frontAppShortcutPanel.isOpen && NSApp.modalWindow == nil && !self.model.showingPermissions { self.restoreWindow() }
         }
     }
 
@@ -471,7 +491,7 @@ import Combine
                 let picker = NSOpenPanel()
                 picker.allowsMultipleSelection = true
                 picker.canChooseDirectories = false
-                picker.prompt = "放入临时架"
+                picker.prompt = "放入暂存架"
                 guard picker.runModal() == .OK else { return }
                 do {
                     _ = try self.shelfPanel.store.addFinderFiles(picker.urls)
@@ -514,7 +534,7 @@ import Combine
     @objc private func startShortRecording() { model.screenshots.startShortRecording() }
     @objc private func captureScrollingArea() { model.screenshots.captureScrollingArea() }
     @objc private func showRecentCapture() { model.screenshots.showRecentResult() }
-    @objc private func closeCapturePins() { model.screenshots.closePins() }
+    @objc private func closeCapturePins() { model.screenshots.closePins(asking: true) }
     @objc private func showFinder() { model.page = .finder; showPanel() }
     @objc private func showShelf() { shelfPanel.show(on: currentInteractionScreen()) }
     @objc private func quit() { NSApp.terminate(nil) }

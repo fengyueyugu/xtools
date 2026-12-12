@@ -43,7 +43,10 @@ func checkDemonstrationCadence() throws {
               let gesture = TrackpadGesture(rawValue: value), gesture.isFinal else { return nil }
         return gesture
     }
-    precondition(run.terminationStatus == 0 && gestures == TrackpadGesture.selectable,
+    let expected = TrackpadGesture.selectable.flatMap { gesture in
+        gesture.singleTap.map { [$0, gesture] } ?? [gesture]
+    }
+    precondition(run.terminationStatus == 0 && gestures == expected,
                  "Demonstration velocities and contact durations must reproduce their intended gestures; decoded \(gestures)")
-    print("All 22 demonstrations produce their advertised gesture through the hardware decoder and Rust recognizer")
+    print("All 25 demonstrations produce their advertised gesture through the hardware decoder and Rust recognizer")
 }

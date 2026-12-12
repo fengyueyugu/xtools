@@ -22,18 +22,22 @@ import Foundation
                              displayID: nil, editDocument: draft, isEdited: true)
     }
 
-    static func shelf() throws {
+    static func shelf() async throws {
         let store = ShelfStore(maxItems: 1)
         let drag = ShelfFileDrag()
         defer { store.cleanupSession(); drag.cleanupAllLeases() }
         let original = try sample()
         let first = try store.addCapture(original)
+        let restored = try await store.imageForPin(id: first.id)
+        check(restored.id == original.id && restored.revision == original.revision && store.containsImage(restored),
+              "从暂存架重新钉图保留标识与修订号")
         let originalBytes = try Data(contentsOf: first.fileURL)
         let accepted = try drag.begin(items: store.validatedItems())
         drag.complete(leaseID: accepted.id, accepted: true)
         let newer = try masked(original)
         let expected = try CaptureRaster.encode(newer.image, format: "png")
         let second = try store.addCapture(newer)
+        check(!store.containsImage(restored) && store.containsImage(newer), "仅当前修订版免去关闭提示")
         let latest = try drag.begin(items: store.validatedItems())
         check(second.id == first.id && store.items.count == 1, "修订替换不占额外位置")
         check(try Data(contentsOf: latest.urls[0]) == expected && expected != originalBytes, "遮盖后交付新版")
@@ -132,7 +136,7 @@ import Foundation
             timer.delay = 3
             check(timer.waitNanoseconds - options.waitNanoseconds == 3_000_000_000, "保留用户倒计时")
         }
-        try shelf()
+        try await shelf()
         try await pairAndFeed()
         try await cancellation()
         try await update()

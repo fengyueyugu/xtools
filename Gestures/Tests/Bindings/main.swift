@@ -40,7 +40,7 @@ let corrupt = GestureBindingStore(defaults: settings)
 precondition(corrupt.bindings.isEmpty && corrupt.loadIssue != nil)
 precondition(corrupt.save(browserOverride))
 precondition(settings.data(forKey: GestureBindingStore.preferenceKey + ".recovery") == Data([0xff]))
-precondition(TrackpadGesture.selectable.count == 22)
+precondition(TrackpadGesture.selectable.count == 25)
 print("Gesture binding storage, scope precedence, native ⌘W event pair, enabled-mask and recovery passed")
 
 // Load an explicit per-app exclusion through the persisted schema. A disabled exclusion inherits.
@@ -79,7 +79,7 @@ precondition(GestureBindingStore(defaults: exclusionsDefaults).rule(for: .fourDo
 // Every learnable item has a real recognizer ID and a demonstration; only post-demo
 // completed recognitions advance. Pointer rendering and partial contact frames cannot pass a lesson.
 let allGestures = TrackpadGesture.selectable
-precondition(allGestures.count == 22 && Set(allGestures).count == 22)
+precondition(allGestures.count == 25 && Set(allGestures).count == 25)
 for target in allGestures {
     precondition(target.motion != nil && !target.instruction.isEmpty)
     precondition(target.demoTouches(at: 0.58).contains { $0.strength > 0 })
@@ -93,7 +93,7 @@ for target in allGestures {
     precondition(lesson.phase == .practicing && lesson.streak == 0)
     lesson.observe(target, began: 11.1)
     precondition(lesson.streak == 1)
-    let other: TrackpadGesture = target == .twoTap ? .threeTap : .twoTap
+    let other: TrackpadGesture = target == .twoTap || target == .twoDoubleTap ? .threeTap : .twoTap
     lesson.observe(other, began: 11.4)
     precondition(lesson.mismatch == other && lesson.streak == 0)
     for i in 1...3 {
@@ -140,7 +140,7 @@ preview.adopt()
 precondition(adopted?.trigger == .threeDown && preview.lesson?.phase == .passed)
 preview.startLesson(nil)
 precondition(preview.lesson == nil)
-print("All 22 demonstrations, three consecutive practice matches, retry and adoption passed")
+print("All 25 demonstrations, three consecutive practice matches, retry and adoption passed")
 try checkDemonstrationCadence()
 
 // A specific app inherits a suggested action but saves into its own scope. An exact

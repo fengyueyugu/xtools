@@ -67,7 +67,7 @@ private struct AssistantView: View {
             if let issue = updater.sourceIssue {
                 Text(issue).foregroundStyle(.orange).font(.callout).fixedSize(horizontal: false, vertical: true)
             }
-            Text("从 GitHub 下载源码并验证签名，在此 Mac 编译、备份并替换旧版。请先保存录屏和临时架内容，完全退出旧版 XTools。临时签名升级后可能需要重新授权。")
+            Text("从 GitHub 下载源码并验证签名，在此 Mac 编译、备份并替换旧版。请先保存录屏和暂存架内容，完全退出旧版 XTools。临时签名升级后可能需要重新授权。")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Spacer()
             HStack {

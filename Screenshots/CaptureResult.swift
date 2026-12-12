@@ -11,6 +11,7 @@ struct CaptureResult: Identifiable {
     let displayID: CGDirectDisplayID?
     private(set) var editDocument: CaptureEditDocument?
     let isEdited: Bool
+    var isStagedOnly = false
     private let fileIdentity: FileIdentity?
 
     init(id: UUID = UUID(), revision: UUID = UUID(), encodedPNG: Data? = nil, image: CGImage, mode: CaptureMode, format: String, file: URL?, displayID: CGDirectDisplayID?,

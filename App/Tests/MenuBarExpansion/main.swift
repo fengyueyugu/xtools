@@ -108,3 +108,14 @@ MainActor.assumeIsolated {
     precondition(restored.settings(for: external.id) == MenuBarDisplaySettings())
 }
 print("Per-display hidden items, ambiguous slots, overflow geometry and settings migration passed")
+
+// A single owner can publish partial, overlapping lists via both APIs.
+func entry(_ pid: pid_t, _ id: String, _ proxy: pid_t) -> MenuBarItem {
+    MenuBarItem(element: AXUIElementCreateApplication(proxy), owner: pid, identifier: id,
+                title: id, frame: nil, action: kAXPressAction)
+}
+let merged = MenuBarItems.merge(direct: [entry(31, "first", 1001), entry(31, "second", 1002)],
+                                hosted: [entry(31, "second", 1003), entry(31, "third", 1004)])
+precondition(merged.compactMap(\.identifier) == ["first", "second", "third"])
+precondition(merged[1].alternate != nil && merged[0].alternate == nil)
+print("Menu host union and one-to-one deduplication passed")

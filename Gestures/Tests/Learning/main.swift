@@ -67,7 +67,7 @@ MainActor.assumeIsolated {
         }
         guard let content = window.contentView, let picker = lessonPicker(in: content),
               picker.itemArray.map(\.title) == ["自由测试"] + TrackpadGesture.selectable.map(\.label) else {
-            finish(1, "FAIL: the learning menu does not expose all 22 selectable gestures")
+            finish(1, "FAIL: the learning menu does not expose all 25 selectable gestures")
         }
         let choices = TrackpadGesture.selectable.map(Optional.some) + [nil, TrackpadGesture.fourDoubleTap]
         for choice in choices {
@@ -112,7 +112,7 @@ MainActor.assumeIsolated {
                 content.layoutSubtreeIfNeeded()
                 if let button = recorder(in: content), button.value == GestureShortcutPreset.closeWindow.chord,
                    route.pending == nil, store.bindings == original {
-                    finish(0, "Native menu has 22 working choices; demonstration → three captured-trace replays → existing ⌘W editor sheet passed")
+                    finish(0, "Native menu has 25 working choices; demonstration → three captured-trace replays → existing ⌘W editor sheet passed")
                 }
             }
             try? await Task.sleep(nanoseconds: 40_000_000)

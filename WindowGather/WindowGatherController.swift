@@ -637,7 +637,7 @@ struct WindowGatherIssue: Identifiable {
             if self.placementIssues.isEmpty {
                 self.onGatheringCompleted?()
                 if let first = placed.first(where: { $0.pid == group.activePID }) ?? placed.first {
-                    self.focusWindow(first, in: group, on: destination)
+                    await self.focusWindow(first, in: group, on: destination)
                 }
             }
         }
@@ -668,7 +668,12 @@ struct WindowGatherIssue: Identifiable {
               let item = group.apps.first(where: { $0.pid == pid }),
               let display = display(for: group.location.displayID) else { return }
         if isVisible(group) {
-            focusWindow(item, in: group, on: display)
+            isBusy = true
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                defer { self.isBusy = false }
+                await self.focusWindow(item, in: group, on: display)
+            }
         } else {
             isBusy = true
             Task { @MainActor [weak self] in
@@ -676,12 +681,12 @@ struct WindowGatherIssue: Identifiable {
                 defer { self.isBusy = false; self.layoutSwitcherWindow() }
                 guard await self.visit(group.location, on: display),
                       let current = self.group(id: groupID), current.apps.contains(where: { $0.pid == pid }) else { return }
-                self.focusWindow(item, in: current, on: display)
+                await self.focusWindow(item, in: current, on: display)
             }
         }
     }
 
-    private func focusWindow(_ item: GatheredAppItem, in original: WindowGatherGroup, on display: MenuBarDisplay) {
+    private func focusWindow(_ item: GatheredAppItem, in original: WindowGatherGroup, on display: MenuBarDisplay) async {
         guard AXIsProcessTrusted(), var group = group(id: original.id),
               let app = NSRunningApplication(processIdentifier: item.pid), !app.isTerminated else { return }
         let observed = WindowGatherAX.serverWindows(for: [item.pid])[item.pid, default: []]
@@ -695,8 +700,9 @@ struct WindowGatherIssue: Identifiable {
         let actual = WindowGatherAX.frame(of: window.element)
         if actual.map({ !WindowGatherAX.matches($0, intended: frame) }) ?? true
             || WindowGatherAX.isMinimized(window.element) || WindowGatherAX.isFullscreen(window.element) {
-            WindowGatherAX.setFrame(frame, on: window.element)
+            await WindowGatherAX.placeFrame(frame, on: window.element)
         }
+        guard !Task.isCancelled, self.group(id: group.id) != nil, !app.isTerminated else { return }
         WindowGatherAX.bringApplicationToFront(pid: item.pid)
         WindowGatherAX.raise(window.element)
         app.activate()
@@ -715,8 +721,18 @@ struct WindowGatherIssue: Identifiable {
     }
 
     func setMode(_ mode: WindowGatherMode, in groupID: UUID) {
-        guard !isBusy, AXIsProcessTrusted(), var group = group(id: groupID), group.mode != mode, isVisible(group),
+        guard !isBusy, AXIsProcessTrusted(), let group = group(id: groupID), group.mode != mode, isVisible(group),
               let display = display(for: group.location.displayID) else { return }
+        isBusy = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isBusy = false }
+            await self.applyMode(mode, in: groupID, display: display)
+        }
+    }
+
+    private func applyMode(_ mode: WindowGatherMode, in groupID: UUID, display: MenuBarDisplay) async {
+        guard var group = group(id: groupID), isVisible(group) else { return }
         group.mode = mode
         groupStore.submit(group)
         let stage = stageAXFrame(for: group, on: display)
@@ -727,14 +743,14 @@ struct WindowGatherIssue: Identifiable {
                                                              candidates: observed[item.pid, default: []]),
                   group.location.spaceID.map({ WindowGatherPlacement.belongs(window.item, to: $0, on: display) }) ?? true else { continue }
             let frame = group.frame(for: item.pid, in: stage)
-            WindowGatherAX.setFrame(frame, on: window.element)
+            await WindowGatherAX.placeFrame(frame, on: window.element)
             if let actual = WindowGatherAX.frame(of: window.element), !WindowGatherAX.matches(actual, intended: frame) {
                 constrained.append(item.name)
             }
         }
         restoreRegionFronts(group)
         if let pid = group.activePID, let item = group.apps.first(where: { $0.pid == pid }) {
-            focusWindow(item, in: group, on: display)
+            await focusWindow(item, in: group, on: display)
         }
         statusNotice = constrained.isEmpty ? group.name + "已切换为" + mode.rawValue + "。"
             : constrained.joined(separator: "、") + "受窗口尺寸限制。"
@@ -1049,7 +1065,7 @@ extension WindowGatherController {
             let ok = await Task.detached(priority: .userInitiated) {
                 let windows = WindowGatherAX.serverWindows(for: [movement.pid])
                 guard windows[movement.pid]?.contains(where: { $0.id == movement.windowID && $0.onScreen }) == true else { return false }
-                return movement.undo()
+                return await movement.undo()
             }.value
             if ok { moved.insert(movement.pid) }
         }

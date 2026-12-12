@@ -17,9 +17,9 @@ enum ShelfError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .itemLimitExceeded(let maxItems):
-            return "临时架最多容纳 \(maxItems) 项，请先清理后再添加。"
+            return "暂存架最多容纳 \(maxItems) 项，请先清理后再添加。"
         case .imageBudgetExceeded(let maxBytes):
-            return "临时架图片总大小超过上限（\(maxBytes / (1024 * 1024)) MiB）。"
+            return "暂存架图片总大小超过上限（\(maxBytes / (1024 * 1024)) MiB）。"
         case .nonRegularFile(let name):
             return "「\(name)」不是普通文件（不支持符号链接或目录）。"
         case .emptyOrUnreadable(let detail):
@@ -28,7 +28,7 @@ enum ShelfError: LocalizedError, Equatable {
         case .encodingFailed:
             return "截图 PNG 编码失败。"
         case .storageFailed(let detail):
-            return "临时架写入失败：\(detail)"
+            return "暂存架写入失败：\(detail)"
         }
     }
 }
@@ -170,6 +170,38 @@ final class ShelfStore: ObservableObject {
     private func existing(_ result: CaptureResult) -> ShelfItem? {
         items.first { $0.captureID == result.id && $0.revision == result.revision && !$0.isNote &&
             $0.isCurrent }
+    }
+
+    func containsImage(_ result: CaptureResult) -> Bool {
+        if existing(result) != nil { return true }
+        // A Finder image keeps its own shelf identity until the pin is edited.
+        return items.contains { item in
+            guard item.captureID == nil, item.id == result.id, result.revision == item.id, item.isCurrent,
+                  let date = try? item.fileURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            else { return false }
+            return date.timeIntervalSince1970 == item.fileModification
+        }
+    }
+
+    func imageForPin(id: UUID) async throws -> CaptureResult {
+        guard let item = validatedItems(ids: [id]).first, !item.isNote else { throw ShelfError.staleRevision }
+        let image = try await CaptureWorker.shared.run {
+            guard item.isCurrent,
+                  let source = CGImageSourceCreateWithURL(item.fileURL as CFURL, nil),
+                  let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int,
+                  w > 0, h > 0, w <= 36_000_000 / h else { throw ShelfError.emptyOrUnreadable("图片无效或尺寸过大") }
+            let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: max(w, h)]
+            guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+                else { throw ShelfError.emptyOrUnreadable("无法解码图片") }
+            return image
+        }
+        try Task.checkCancellation()
+        guard validatedItems(ids: [id]).first == item else { throw ShelfError.staleRevision }
+        return CaptureResult(id: item.captureID ?? item.id, revision: item.revision ?? item.id, image: image,
+                             mode: .area, format: "png", file: nil, displayID: nil)
     }
 
     // Synchronous path for headless callers. Interactive staging always goes through stage(_:text:).

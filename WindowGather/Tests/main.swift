@@ -38,17 +38,21 @@ let leftOrigin = WindowGatherGeometry.centeredWindowOrigin(windowSize: panelSize
 check(leftOrigin.x == (-2560 + (2560 - 1048) / 2), "panel must center horizontally on left external display")
 check(leftOrigin.y == (120 + (1415 - 710) / 2).rounded(), "panel must center vertically on left external display")
 
-// Default stage frame leaves clearance at top for switcher bar and stays inside visibleFrame.
+// The switcher floats over the stage. No second inset for the menu bar or Dock.
 let builtInVisible = CGRect(x: 0, y: 40, width: 1512, height: 904)
 let stage = WindowGatherGeometry.defaultStageFrame(visibleAppKitFrame: builtInVisible)
 check(builtInVisible.contains(stage), "default stage frame must stay inside visibleFrame")
-check(builtInVisible.maxY - stage.maxY >= 60, "default stage frame must leave room for top switcher bar")
+check(stage == builtInVisible, "full desktop touches every edge of the available area")
+let air = CGRect(x: 0, y: 65, width: 1470, height: 858)
+let airAX = WindowGatherGeometry.appKitToAX(WindowGatherGeometry.defaultStageFrame(visibleAppKitFrame: air), primaryHeight: 956)
+check(airAX == CGRect(x: 0, y: 33, width: 1470, height: 858), "MacBook Air menu bar and Dock accounted for exactly once")
+check(WindowGatherGeometry.defaultStageFrame(visibleAppKitFrame: leftVisible) == leftVisible, "secondary display keeps origin")
 
 // Switcher bar centers at top of target display.
 let bar = WindowGatherGeometry.switcherBarFrame(visibleAppKitFrame: builtInVisible, barSize: CGSize(width: 360, height: 48))
 check(abs(bar.midX - builtInVisible.midX) <= 1, "switcher bar must be horizontally centered")
 check(bar.maxY == builtInVisible.maxY - 8, "switcher bar must sit 8pt below visibleFrame top")
-check(bar.minY > stage.maxY, "switcher bar must not overlap default stage frame")
+check(stage.contains(bar), "floating switcher must stay within the stage")
 
 // Clamp stage frame when coming from a larger external display.
 let oversized = CGRect(x: -100, y: 0, width: 2200, height: 1300)

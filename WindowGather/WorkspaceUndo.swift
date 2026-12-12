@@ -28,7 +28,7 @@ struct WorkspaceWindowMove: Sendable {
         return app.launchDate
     }
 
-    func undo() -> Bool {
+    func undo() async -> Bool {
         guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
               let window = WindowGatherAX.windows(for: pid).first(where: { WindowGatherAX.windowID(of: $0) == windowID }),
               let actual = WindowGatherAX.frame(of: window),
@@ -36,7 +36,7 @@ struct WorkspaceWindowMove: Sendable {
                       id: WindowGatherAX.windowID(of: window), frame: actual, minimized: WindowGatherAX.isMinimized(window),
                       fullscreen: WindowGatherAX.isFullscreen(window)) else { return false }
         guard actual != original else { return true }
-        guard WindowGatherAX.setFrame(original, on: window, prepareWindow: false),
+        guard await WindowGatherAX.placeFrame(original, on: window, prepareWindow: false),
               let restored = WindowGatherAX.frame(of: window) else { return false }
         return WindowGatherAX.matches(restored, intended: original)
     }

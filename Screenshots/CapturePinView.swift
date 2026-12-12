@@ -16,6 +16,7 @@ import AppKit
     private let editButton = PinButton()
     private let copyButton = PinButton()
     private let closeButton = PinButton()
+    var requestClose: (() -> Void)?
     private var pointerTracking: NSTrackingArea?
     private var resize: Resize?
     private var feedback: Task<Void, Never>?
@@ -171,7 +172,9 @@ import AppKit
         return true
     }
 
-    @objc private func closeAction() { window?.close() }
+    @objc private func closeAction() {
+        if let requestClose { requestClose() } else { window?.close() }
+    }
     @objc private func editAction() { editImage() }
 
     func updateImage(_ source: CGImage) {

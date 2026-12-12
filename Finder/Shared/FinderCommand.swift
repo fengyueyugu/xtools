@@ -64,7 +64,7 @@ enum FinderCommand: String, Codable, CaseIterable, Identifiable {
         case .openInCode: return "用 VS Code 打开"
         case .copyTo: return "复制到…"
         case .moveTo: return "移动到…"
-        case .stageForShelf: return "放到临时架"
+        case .stageForShelf: return "放到暂存架"
         default:
             guard let template else { return rawValue }
             return "\(template.name) (.\(template.ext))"

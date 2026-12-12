@@ -82,7 +82,7 @@ final class FinderIntegration: NSObject, ObservableObject {
             let folder = try FinderActions.directory(for: first)
             transfer(cutFiles, to: folder, copy: false, generation: generation)
         case .stageForShelf:
-            guard let onStageFiles else { throw FinderError("临时架尚未就绪。") }
+            guard let onStageFiles else { throw FinderError("暂存架尚未就绪。") }
             onStageFiles(urls)
         default:
             throw FinderError("不支持的 Finder 操作。")

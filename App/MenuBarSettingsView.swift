@@ -139,7 +139,7 @@ struct MenuBarSettingsView: View {
                         }))
                         .toggleStyle(.switch).labelsHidden().accessibilityLabel(title)
                 }
-                Text("系统双箭头仅在菜单栏空间不足时出现，与 XTools 图标内的双箭头独立。按住 ⌥ 点击使用系统展开。")
+                Text("接管后点击 « 会先列出全部图标，可切换为仅看隐藏项。按住 ⌥ 点击仍使用系统展开。")
                     .font(.caption).workbenchSecondaryText()
                 if trusted && preferences.settings(for: display.id).replacesSystemOverflow && !preferences.systemOverflowInputActive {
                     Text("当前双箭头使用 macOS 展开。可用「在此屏幕预览」打开 XTools 面板。")

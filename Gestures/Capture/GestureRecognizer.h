@@ -23,6 +23,7 @@ typedef enum : uint32_t {
     PadGestureFourLeft, PadGestureFourRight, PadGestureFourUp, PadGestureFourDown,
     PadGestureFiveLeft, PadGestureFiveRight, PadGestureFiveUp, PadGestureFiveDown,
     PadGestureTwoTap, PadGestureTwoLeft, PadGestureTwoRight, PadGestureTwoUp, PadGestureTwoDown,
+    PadGestureTwoDoubleTap = 24, PadGestureThreeDoubleTap, PadGestureFiveDoubleTap,
 } PadGesture;
 
 PadRecognizer * _Nonnull pad_recognizer_create(void);

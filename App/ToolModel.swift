@@ -79,6 +79,7 @@ struct PermissionStatus {
         case .actions: return .settings
         case .frontApp: return .shortcuts
         case .menuBar: return .menuBar
+        case .shelf: return .overview
         case .recognition: return .ocr
         case .repeatArea: return .screenshots
         case .workspace: return .windowGather
@@ -243,6 +244,20 @@ struct PermissionStatus {
             guard !self.screenshots.busy else { return .busy("请先完成当前屏幕操作。") }
             toggle()
             return .dispatched("已切换菜单栏面板")
+        }
+        toolCommandDispatcher.onQuickTool = { [weak self] kind in
+            guard let self else { return .blocked("工具尚未就绪") }
+            guard !self.screenshots.busy || (kind == .toggleRecording && self.screenshots.shortRecording.state == .recording)
+                else { return .busy("请先完成当前屏幕操作。") }
+            switch kind {
+            case .captureArea: self.screenshots.captureArea()
+            case .scrollCapture: self.screenshots.captureScrollingArea()
+            case .toggleRecording: self.screenshots.startShortRecording()
+            case .openShelf: self.onOpenShelf?()
+            case .quickActions: self.showActions?()
+            default: return .blocked("此操作不受支持。")
+            }
+            return .dispatched(XToolsCommand(kind: kind).label)
         }
         windowGather.affectedBindingsForWorkspace = { [weak self] templateID in
             var affected: [String] = []

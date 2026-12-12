@@ -171,10 +171,10 @@ struct GestureBindingEditor: View {
             Form {
                 Picker("触控板手势", selection: $draft.trigger) {
                     Section("轻点") {
-                        ForEach(TrackpadGesture.selectable.filter { $0.rawValue <= 6 || $0 == .twoTap }) { Text($0.label).tag($0) }
+                        ForEach(TrackpadGesture.selectable.filter { $0.rawValue <= 6 || $0 == .twoTap || $0.singleTap != nil }) { Text($0.label).tag($0) }
                     }
                     Section("滑动") {
-                        ForEach(TrackpadGesture.selectable.filter { $0.rawValue > 6 && $0 != .twoTap }) { Text($0.label).tag($0) }
+                        ForEach(TrackpadGesture.selectable.filter { $0.rawValue > 6 && $0 != .twoTap && $0.singleTap == nil }) { Text($0.label).tag($0) }
                     }
                 }
                 LabeledContent("生效范围") {
@@ -257,11 +257,9 @@ struct GestureBindingEditor: View {
                 }
             }
         )) {
-            Text("框选取字 (OCR)").tag(XToolsCommandKind.recognizeRegion)
-            Text("重复上次截图").tag(XToolsCommandKind.repeatCapture)
-            Text("恢复工作区").tag(XToolsCommandKind.restoreWorkspace)
-            Text("当前应用快捷键速查").tag(XToolsCommandKind.showFrontAppShortcuts)
-            Text(XToolsCommand.toggleMenuBar.label).tag(XToolsCommandKind.toggleMenuBar)
+            ForEach(XToolsCommandKind.allCases, id: \.self) { kind in
+                Text(XToolsCommand(kind: kind).label).tag(kind)
+            }
         }
         if draft.toolCommand.kind == .restoreWorkspace {
             let templates = Self.loadWorkspaceChoices()

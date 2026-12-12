@@ -465,7 +465,8 @@ try checkRepeatedAndScrollingCapture()
     let border = button("边框形状", in: canvas)!
     let firstCopy = button("复制到剪贴板 (Return)", in: canvas)!
     let toolbarRect = panel.convertToScreen(canvas.convert(firstCopy.bounds, from: firstCopy))
-    precondition(toolbarRect.maxY < editor.selection.minY && rect.contains(toolbarRect))
+    precondition(toolbarRect.maxY < editor.selection.minY && rect.contains(toolbarRect),
+                 "Toolbar copy button \(toolbarRect) outside \(rect) or overlapping \(editor.selection)")
     border.performClick(nil)
     button("矩形", in: canvas)!.performClick(nil)
     drag(CGPoint(x: start.x+12, y: start.y+15), CGPoint(x:start.x+115, y:start.y+58))
@@ -801,6 +802,28 @@ try checkRepeatedAndScrollingCapture()
     }
     tool.closePins()
     precondition(tool.pinnedCount == 0 && !pin.isVisible)
+
+    let unchanged = board.changeCount
+    var staged: CaptureResult?
+    var started = 0
+    tool.onBeginScreenOperation = { started += 1 }
+    tool.onStageCaptureToShelf = { result, _ in staged = result }
+    tool.isOnShelf = { result in staged?.revision == result.revision }
+    tool.captureArea()
+    let shelfCanvas = try await selectArea()
+    try await press("暂存架", in: shelfCanvas)
+    try await wait("Direct staging did not complete") { !tool.busy }
+    precondition(staged != nil && staged?.revision == tool.recent?.revision)
+    precondition(board.changeCount == unchanged && tool.recent?.file == nil)
+    tool.captureArea()
+    let direct = try await selectArea()
+    try await press("钉图", in: direct)
+    try await wait("Direct pin did not complete") { !tool.busy && tool.pinnedCount == 1 }
+    precondition(board.changeCount == unchanged && tool.recent?.file == nil && started == 2)
+    staged = tool.recent
+    tool.closePins(asking: true)
+    precondition(tool.pinnedCount == 0)
+    print("Direct pin, direct shelf, unchanged pasteboard and no duplicate close prompt passed")
 
     long = true
     frameIndex = 0

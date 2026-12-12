@@ -7,6 +7,8 @@ struct FinderMenuSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
+            Text("勾选的操作直接显示在 Finder 右键菜单里。只保留常用类型，可以缩短菜单。")
+                .font(.callout).foregroundStyle(.secondary)
             group("新建文件类型", commands: FinderCommand.allCases.filter { $0.template != nil })
             Divider()
             group("右键操作", commands: FinderCommand.allCases.filter { $0.template == nil })

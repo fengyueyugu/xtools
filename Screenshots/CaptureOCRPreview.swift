@@ -357,7 +357,7 @@ final class CaptureOCRPreview: NSObject, NSWindowDelegate {
         stage.keyEquivalent = "\r"
         stage.keyEquivalentModifierMask = [.command]
         stage.isEnabled = false
-        stage.toolTip = "将成品和校对后的文字作为两个文件放入临时架（⌘↩）"
+        stage.toolTip = "将成品和校对后的文字作为两个文件放入暂存架（⌘↩）"
         root.addSubview(stage)
         stageButton = stage
 

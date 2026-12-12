@@ -8,10 +8,12 @@ enum TrackpadGesture: Int, CaseIterable, Codable, Identifiable {
     case fourLeft, fourRight, fourUp, fourDown
     case fiveLeft, fiveRight, fiveUp, fiveDown
     case twoTap, twoLeft, twoRight, twoUp, twoDown
+    // Append only: raw values are persisted and shared with the C/Rust decoder.
+    case twoDoubleTap = 24, threeDoubleTap, fiveDoubleTap
 
     var id: Self { self }
     static let selectable: [Self] = [.leftTap, .rightTap, .fourDoubleTap,
-        .twoTap, .threeTap, .fiveTap,
+        .twoTap, .twoDoubleTap, .threeTap, .threeDoubleTap, .fiveTap, .fiveDoubleTap,
         .twoLeft, .twoRight, .twoUp, .twoDown,
         .threeLeft, .threeRight, .threeUp, .threeDown,
         .fourLeft, .fourRight, .fourUp, .fourDown,
@@ -20,6 +22,24 @@ enum TrackpadGesture: Int, CaseIterable, Codable, Identifiable {
     var mask: UInt32 { rawValue >= 5 ? UInt32(1) << rawValue : 0 }
     static let previewMask = selectable.reduce(UInt32(0)) { $0 | $1.mask }
 
+    var doubleTap: Self? {
+        switch self {
+        case .twoTap: .twoDoubleTap
+        case .threeTap: .threeDoubleTap
+        case .fiveTap: .fiveDoubleTap
+        default: nil
+        }
+    }
+
+    var singleTap: Self? {
+        switch self {
+        case .twoDoubleTap: .twoTap
+        case .threeDoubleTap: .threeTap
+        case .fiveDoubleTap: .fiveTap
+        default: nil
+        }
+    }
+
     var label: String {
         switch self {
         case .none: "等待手势"
@@ -27,6 +47,9 @@ enum TrackpadGesture: Int, CaseIterable, Codable, Identifiable {
         case .leftTap: "双指 · 左侧轻点"
         case .rightTap: "双指 · 右侧轻点"
         case .fourDoubleTap: "四指轻点双击"
+        case .twoDoubleTap: "双指轻点双击"
+        case .threeDoubleTap: "三指轻点双击"
+        case .fiveDoubleTap: "五指轻点双击"
         case .twoTap: "双指轻点"
         case .threeTap: "三指轻点"
         case .fiveTap: "五指轻点"
@@ -92,6 +115,8 @@ enum GestureShortcutPreset: String, CaseIterable, Identifiable {
     case newWindow, newTab, closeWindow, reopenTab, save, printDocument
     case find, findNext, findPrevious, addressBar, reload
     case minimize, fullScreen
+    case pastePlain, bold, italic, underline, duplicate, saveAs, openDocument, preferences
+    case goBack, goForward, zoomIn, zoomOut, resetZoom, downloads, hideApp, nextWindow
 
     enum Group: String, CaseIterable { case edit = "文本编辑", document = "窗口与文稿", navigation = "查找与导航" }
     var id: Self { self }
@@ -117,6 +142,22 @@ enum GestureShortcutPreset: String, CaseIterable, Identifiable {
         case .reload: (.navigation, "刷新", 15, .command)
         case .minimize: (.document, "最小化窗口", 46, .command)
         case .fullScreen: (.document, "切换全屏", 3, [.control, .command])
+        case .pastePlain: (.edit, "粘贴并匹配样式", 9, [.option, .shift, .command])
+        case .bold: (.edit, "加粗", 11, .command)
+        case .italic: (.edit, "斜体", 34, .command)
+        case .underline: (.edit, "下划线", 32, .command)
+        case .duplicate: (.document, "复制副本", 2, .command)
+        case .saveAs: (.document, "另存为", 1, [.command, .shift])
+        case .openDocument: (.document, "打开文件", 31, .command)
+        case .preferences: (.document, "应用设置", 43, .command)
+        case .hideApp: (.document, "隐藏当前应用", 4, .command)
+        case .nextWindow: (.document, "切换同一应用的窗口", 50, .command)
+        case .goBack: (.navigation, "后退", 33, .command)
+        case .goForward: (.navigation, "前进", 30, .command)
+        case .zoomIn: (.navigation, "放大", 24, .command)
+        case .zoomOut: (.navigation, "缩小", 27, .command)
+        case .resetZoom: (.navigation, "实际大小", 29, .command)
+        case .downloads: (.navigation, "浏览器下载列表", 38, [.command, .shift])
         }
     }
 
@@ -136,6 +177,7 @@ enum XToolsCommandKind: String, Codable, CaseIterable, Hashable, Sendable {
     case restoreWorkspace
     case showFrontAppShortcuts
     case toggleMenuBar
+    case captureArea, scrollCapture, toggleRecording, openShelf, quickActions
 }
 
 struct XToolsCommand: Hashable, Codable, Sendable {
@@ -159,7 +201,8 @@ struct XToolsCommand: Hashable, Codable, Sendable {
         switch kind {
         case .restoreWorkspace:
             return workspaceID != nil
-        case .recognizeRegion, .repeatCapture, .showFrontAppShortcuts, .toggleMenuBar:
+        case .recognizeRegion, .repeatCapture, .showFrontAppShortcuts, .toggleMenuBar,
+             .captureArea, .scrollCapture, .toggleRecording, .openShelf, .quickActions:
             return workspaceID == nil
         }
     }
@@ -171,6 +214,11 @@ struct XToolsCommand: Hashable, Codable, Sendable {
         case .restoreWorkspace: return "恢复工作区"
         case .showFrontAppShortcuts: return "当前应用快捷键速查"
         case .toggleMenuBar: return "展开或收起状态栏图标"
+        case .captureArea: return "框选截图"
+        case .scrollCapture: return "滚动长截图"
+        case .toggleRecording: return "开始或停止录屏"
+        case .openShelf: return "打开暂存架"
+        case .quickActions: return "呼出快捷操作"
         }
     }
 }

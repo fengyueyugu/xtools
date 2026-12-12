@@ -39,6 +39,9 @@ enum Gesture {
     TwoRight = 21,
     TwoUp = 22,
     TwoDown = 23,
+    TwoDoubleTap = 24,
+    ThreeDoubleTap = 25,
+    FiveDoubleTap = 26,
 }
 
 #[derive(Default)]
@@ -89,7 +92,7 @@ impl Recognizer {
         } else {
             tip_gesture
         };
-        let extra = self.extra.observe(&frame, primary);
+        let extra = self.extra.observe(&frame, primary, self.four.interval);
         if primary == Gesture::None {
             extra
         } else {

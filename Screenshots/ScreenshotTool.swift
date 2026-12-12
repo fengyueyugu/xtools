@@ -165,6 +165,8 @@ enum CaptureOutput {
     @Published private(set) var requestedScreenAccess = false
     enum Attention { case capture, recording, recognition }
     var onNeedsAttention: ((Attention) -> Void)?
+    var onBeginScreenOperation: (() -> Void)?
+    var isOnShelf: ((CaptureResult) -> Bool)?
     var onRevision: ((CaptureResult) -> Void)?
     var onStageCaptureToShelf: ((CaptureResult, String?) async throws -> Void)?
     let ocrController = CaptureOCRController()
@@ -190,6 +192,7 @@ enum CaptureOutput {
         reportError: { [weak self] in self?.status = $0 },
         edit: { [weak self] result, screen in self?.editPin(result, on: screen) },
         recognizeText: { [weak self] in self?.recognizeResult($0) },
+        isOnShelf: { [weak self] result in self?.isOnShelf?(result) ?? false },
         stageToShelf: { [weak self] result in
             guard let stage = self?.onStageCaptureToShelf else { throw CancellationError() }
             try await stage(result, nil)
@@ -356,7 +359,20 @@ enum CaptureOutput {
         presentation.showCard(for: recent)
     }
 
-    func closePins() { presentation.closePins() }
+    func closePins(asking: Bool = false) { presentation.closePins(asking: asking) }
+
+    func pinImage(_ result: CaptureResult) async throws {
+        let preview = try await CaptureWorker.shared.run { try CaptureRaster.preview(result.image, maxSide: 1920) }
+        try Task.checkCancellation()
+        try presentation.pin(result, preview: preview)
+    }
+
+    private func beginScreenOperation() {
+        busy = true
+        onBeginScreenOperation?()
+        ocrController.cancel()
+        presentation.suspendForCapture()
+    }
 
     func clearRecent() {
         guard !busy else { return }
@@ -364,7 +380,7 @@ enum CaptureOutput {
         presentation.dismissCard()
         recent = nil
         lastRegion = nil
-        status = "上次截图和选区已清除。钉图、临时架与已保存文件不会删除。"
+        status = "上次截图和选区已清除。钉图、暂存架与已保存文件不会删除。"
     }
 
     func showSavedCapture() {
@@ -506,11 +522,9 @@ enum CaptureOutput {
             return
         }
         needsPermission = false
-        busy = true
+        beginScreenOperation()
         shortRecording.beginSelecting()
         status = "请框选单屏录制区域…"
-        ocrController.cancel()
-        presentation.suspendForCapture()
         work = Task { [self] in
             defer {
                 busy = false
@@ -543,10 +557,8 @@ enum CaptureOutput {
         let previousApp = NSWorkspace.shared.frontmostApplication
         ensureOCRPreviewWired(previousApp: previousApp)
         needsPermission = false
-        busy = true
+        beginScreenOperation()
         status = "请框选要识别文字的区域…"
-        ocrController.cancel()
-        presentation.suspendForCapture()
         work = Task { [self] in
             defer {
                 busy = false
@@ -633,14 +645,13 @@ enum CaptureOutput {
         let previousApp = NSWorkspace.shared.frontmostApplication
         let hidden = NSApp.windows.filter { $0.isVisible && $0.canBecomeMain && $0.styleMask.contains(.titled) }
         needsPermission = false
-        busy = true
+        beginScreenOperation()
         status = options.delay == 0 ? "准备截屏…" : "\(options.delay) 秒后截屏…"
-        ocrController.cancel()
-        presentation.suspendForCapture()
         hidden.forEach { $0.orderOut(nil) }
         work = Task { [self] in
             var returnToPreviousApp = true
             var delivered: CaptureResult?
+            var destinationUsed: CaptureDestination?
             let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("xtools-" + UUID().uuidString, isDirectory: true)
             let workspace = NSWorkspace.shared.notificationCenter
             let sleepObserver = workspace.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
@@ -654,11 +665,14 @@ enum CaptureOutput {
                 areaEditor = nil
                 scrolling = nil
                 work = nil
-                for window in hidden.reversed() { window.orderFront(nil) }
+                if onBeginScreenOperation == nil {
+                    for window in hidden.reversed() { window.orderFront(nil) }
+                }
                 if returnToPreviousApp, previousApp?.processIdentifier != ProcessInfo.processInfo.processIdentifier, NSApp.isActive {
                     previousApp?.activate()
                 }
-                presentation.resumeAfterCapture(showing: showsResultCard ? delivered : nil, replaced: delivered != nil)
+                let direct = destinationUsed == .pin || destinationUsed == .shelf
+                presentation.resumeAfterCapture(showing: showsResultCard && !direct ? delivered : nil, replaced: delivered != nil)
             }
             do {
                 if options.waitNanoseconds > 0 { try await Task.sleep(nanoseconds: options.waitNanoseconds) }
@@ -671,12 +685,26 @@ enum CaptureOutput {
                     let deliver: (CGImage, CaptureRegion, CaptureDestination, String, CaptureEditDocument?) async throws -> Void = {
                         [weak self] image, region, destination, format, document in
                         guard let self, self.work?.isCancelled == false else { throw CancellationError() }
-                        let board = destination == .clipboard ? self.pasteboard() : nil
-                        let (file, png) = try await CaptureOutput.deliverAsync(image, format: format, folder: folder, board: board)
                         let screen = CaptureDisplay.containingMost(of: region.rect, in: region.displays)
+                        var result = CaptureResult(image: image, mode: captureMode, format: format, file: nil,
+                                                   displayID: screen, editDocument: document)
+                        result.isStagedOnly = true
+                        switch destination {
+                        case .pin:
+                            try await self.pinImage(result)
+                            delivered = result
+                        case .shelf:
+                            guard let stage = self.onStageCaptureToShelf else { throw CocoaError(.featureUnsupported) }
+                            try await stage(result, nil)
+                            delivered = result
+                        case .clipboard, .file:
+                            let board = destination == .clipboard ? self.pasteboard() : nil
+                            let (file, png) = try await CaptureOutput.deliverAsync(image, format: format, folder: folder, board: board)
+                            delivered = CaptureResult(encodedPNG: png, image: image, mode: captureMode, format: format, file: file,
+                                                      displayID: screen, editDocument: document)
+                        }
+                        destinationUsed = destination
                         self.lastRegion = region
-                        delivered = CaptureResult(encodedPNG: png, image: image, mode: captureMode, format: format, file: file, displayID: screen,
-                                                  editDocument: document)
                         if options.sound {
                             let url = URL(fileURLWithPath: "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system/Screen Capture.aif")
                             NSSound(contentsOf: url, byReference: true)?.play()
@@ -709,7 +737,11 @@ enum CaptureOutput {
                         scrolling = session
                         try await session.run()
                     }
-                    if let delivered { accept(delivered) }
+                    if let delivered {
+                        accept(delivered)
+                        if destinationUsed == .pin { status = "已钉图" }
+                        if destinationUsed == .shelf { status = "已放入暂存架" }
+                    }
                     return
                 }
                 try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
@@ -780,7 +812,7 @@ struct ScreenshotSettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             SettingsHero(symbol: "camera.viewfinder", tint: FeatureTint.capture, title: "屏幕截图",
-                         caption: "框选后直接标注，复制、保存、钉在屏幕上或放入临时架。",
+                         caption: "框选后直接标注，复制、保存、钉在屏幕上或放入暂存架。",
                          shortcut: tool.hotKey?.displayName) {
                 Button(action: tool.capture) {
                     Label("开始截图", systemImage: "camera.viewfinder").padding(.horizontal, 4)
@@ -886,13 +918,13 @@ struct ScreenshotSettingsView: View {
 
             if tool.recent != nil || tool.lastRegion != nil {
                 SettingsCard(title: "当前会话") {
-                    SettingsRow(title: "上次截图与选区", caption: "清除后不影响钉图、临时架或已保存文件。", symbol: "photo") {
+                    SettingsRow(title: "上次截图与选区", caption: "清除后不影响钉图、暂存架或已保存文件。", symbol: "photo") {
                         Button("清除", action: tool.clearRecent).disabled(tool.busy)
                     }
                 }
             }
             SettingsCard(title: "反馈") {
-                SettingsRow(title: "截图后显示结果卡", caption: "可拖动缩略图到其他应用，或继续钉图、放入临时架。") {
+                SettingsRow(title: "截图后显示结果卡", caption: "可拖动缩略图到其他应用，或继续钉图、放入暂存架。") {
                     Toggle("", isOn: $tool.showsResultCard).labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
                 SettingsDivider()
@@ -932,10 +964,10 @@ struct ScreenshotSettingsView: View {
                         .disabled(tool.busy)
                 }
                 if tool.pinnedCount > 0 {
-                    Button(action: tool.closePins) { Label("关闭 \(tool.pinnedCount) 张钉图", systemImage: "pin.slash") }
+                    Button(action: { tool.closePins(asking: true) }) { Label("关闭 \(tool.pinnedCount) 张钉图", systemImage: "pin.slash") }
                 }
                 if let openShelf {
-                    Button(action: openShelf) { Label("临时架", systemImage: "tray.full") }
+                    Button(action: openShelf) { Label("暂存架", systemImage: "tray.full") }
                 }
             }
             .buttonStyle(.borderless)

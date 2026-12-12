@@ -37,6 +37,7 @@ struct MenuBarExpansionLayout {
     private var panel: MenuBarPanelWindow?
     private var placement: Placement?
     private var reader: Task<MenuBarItems.Snapshot, Never>?
+    private var activating: Task<Selection, Never>?
     private var generation = 0
     private var localMonitor: Any?
     private var globalMonitor: Any?
@@ -61,7 +62,7 @@ struct MenuBarExpansionLayout {
             reader?.cancel()
             state.phase = .permission
         }
-        state.scope = preferences.settings(for: placement.display.id).scope
+        if placement.statusItemArea == nil { state.scope = preferences.settings(for: placement.display.id).scope }
         layoutPanel()
     }
 
@@ -120,6 +121,8 @@ struct MenuBarExpansionLayout {
 
     func close() {
         generation &+= 1
+        activating?.cancel()
+        activating = nil
         reader?.cancel()
         reader = nil
         panel?.orderOut(nil)
@@ -141,7 +144,9 @@ struct MenuBarExpansionLayout {
         close()
         self.placement = placement
         state.displayName = placement.display.name
-        state.scope = preferences.settings(for: placement.display.id).scope
+        // The chevron is an entry point to the whole bar, even when a
+        // previous preview used the hidden-only filter.
+        state.scope = placement.statusItemArea == nil ? preferences.settings(for: placement.display.id).scope : .all
         state.notice = notice
         state.phase = AXIsProcessTrusted() ? .loading : .permission
         let window = panel ?? makePanel()
@@ -170,9 +175,16 @@ struct MenuBarExpansionLayout {
             guard let self, self.generation == request else { return }
             self.reader = nil
             if AXIsProcessTrusted() {
-                self.state.phase = .items(found.items.enumerated().map {
-                    MenuBarPanelEntry(id: $0.offset, item: $0.element, hidden: found.hidden.contains($0.offset),
-                                      app: appByPID[$0.element.owner])
+                let anonymous = Dictionary(grouping: found.items.filter { $0.title == nil }, by: \.owner)
+                var index: [pid_t: Int] = [:]
+                self.state.phase = .items(found.items.enumerated().map { offset, value in
+                    var ordinal: Int?
+                    if value.title == nil, (anonymous[value.owner]?.count ?? 0) > 1 {
+                        index[value.owner, default: 0] += 1
+                        ordinal = index[value.owner]
+                    }
+                    return MenuBarPanelEntry(id: offset, item: value, hidden: found.hidden.contains(offset),
+                                             app: appByPID[value.owner], ordinal: ordinal)
                 })
             } else {
                 self.state.phase = .permission
@@ -196,6 +208,8 @@ struct MenuBarExpansionLayout {
             select: { [weak self] in self?.select($0) },
             changeScope: { [weak self] scope in
                 guard let self, let display = self.placement?.display else { return }
+                self.state.scope = scope
+                self.layoutPanel()
                 self.preferences.setScope(scope, for: display.id)
             },
             settings: { [weak self] in
@@ -264,21 +278,29 @@ struct MenuBarExpansionLayout {
         close()
         let request = generation
         let item = entry.item
-        let display = placement.display.bounds
+        let display = placement.display
+        let agent = NSRunningApplication.runningApplications(withBundleIdentifier: MenuBarItems.agentBundleID).first?.processIdentifier
         let selection = Task.detached(priority: .userInitiated) {
-            let commands = MenuBarItems.commandsForHiddenItem(item, on: display)
+            guard let active = MenuBarItems.resolve(item, on: display, agent: agent), !Task.isCancelled else {
+                return Selection.activated(false)
+            }
+            let commands = MenuBarItems.commandsForHiddenItem(active, on: display.statusArea)
             if commands.contains(where: { $0.title != nil }) { return Selection.mirrored(commands) }
-            return Selection.activated(item.activate())
+            let revealed = await MenuBarItems.revealHidden(active, on: display, agent: agent)
+            guard !Task.isCancelled else { return Selection.activated(false) }
+            return Selection.activated((revealed ?? active).activate())
         }
+        activating = selection
         Task { [weak self] in
             let result = await selection.value
             guard let self, self.generation == request else { return }
+            self.activating = nil
             switch result {
             case .mirrored(let commands):
                 let menu = self.makeMenu(commands, title: entry.title)
                 menu.popUp(positioning: nil, at: point, in: nil)
             case .activated(false):
-                self.show(at: placement, notice: "暂时无法打开「\(entry.title)」。")
+                self.show(at: placement, notice: "「\(entry.title)」未响应，已刷新。可按住 ⌥ 点击系统双箭头使用原生菜单。")
             case .activated(true):
                 break
             }
@@ -319,7 +341,11 @@ private struct MenuBarPanelEntry: Identifiable {
     private static let systemSymbols = [
         "battery": "battery.75percent", "wifi": "wifi", "clock": "clock", "bluetooth": "dot.radiowaves.left.and.right",
         "sound": "speaker.wave.2", "display": "display", "displays": "display", "controlcenter": "switch.2",
-        "focusmode": "moon", "timemachine": "clock.arrow.circlepath", "airplay": "rectangle.on.rectangle"
+        "focusmode": "moon", "timemachine": "clock.arrow.circlepath", "airplay": "rectangle.on.rectangle",
+        "audiovideo": "video.fill", "airdrop": "airdrop", "spotlight": "magnifyingglass",
+        "nowplaying": "play.circle", "musicrecognition": "shazam.logo", "vpn": "network.badge.shield.half.filled",
+        "keyboardbrightness": "light.max", "screenmirroring": "rectangle.on.rectangle",
+        "user": "person.crop.circle", "textinput": "keyboard", "accessibility": "accessibility"
     ]
 
     let id: Int
@@ -329,18 +355,25 @@ private struct MenuBarPanelEntry: Identifiable {
     let help: String
     let icon: NSImage
 
-    init(id: Int, item: MenuBarItem, hidden: Bool, app: NSRunningApplication?) {
+    init(id: Int, item: MenuBarItem, hidden: Bool, app: NSRunningApplication?, ordinal: Int?) {
         self.id = id
         self.item = item
         self.hidden = hidden
-        let owner = app?.localizedName ?? "菜单栏项目"
-        title = item.title ?? owner
+        let owner = app?.localizedName ?? "状态栏图标"
         let identifier = item.identifier ?? ""
-        let isSystemExtra = identifier.hasPrefix("com.apple.menuextra.")
-        help = isSystemExtra || owner == title ? title : "\(owner) · \(title)"
-        let symbol = isSystemExtra ? Self.systemSymbols[String(identifier.split(separator: ".").last ?? "")] : nil
-        let fallback = NSImage(systemSymbolName: symbol ?? "menubar.rectangle", accessibilityDescription: nil) ?? NSImage()
-        icon = isSystemExtra ? fallback : app?.icon ?? fallback
+        let key = String(identifier.split(separator: ".").last ?? "").lowercased()
+        let system = identifier.lowercased().hasPrefix("com.apple.menuextra.")
+        let input = app?.bundleURL?.path.contains("/Input Methods/") == true || owner.contains("拼音") || owner == "TextInputMenuAgent"
+        let search = item.title == "搜索" || item.title == "Spotlight"
+        let shortNames = ["wifi": "Wi-Fi", "audiovideo": "音视频", "battery": "电池", "controlcenter": "控制中心"]
+        let name = owner == "TextInputMenuAgent" ? "输入法" : owner
+        let fallback = ordinal.map { name + " · " + String($0) } ?? name
+        title = system ? shortNames[key] ?? item.title ?? fallback : item.title ?? fallback
+        help = system || owner == title ? item.title ?? title : "\(owner) · \(title)"
+        let symbol = input ? "keyboard" : search ? "magnifyingglass" : (system ? Self.systemSymbols[key] : nil)
+        let source = item.iconData.flatMap { NSImage(data: $0) }
+        let native = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+        icon = source ?? native ?? app?.icon ?? NSImage(systemSymbolName: "app.dashed", accessibilityDescription: nil) ?? NSImage()
     }
 }
 
@@ -381,9 +414,9 @@ private struct MenuBarExpansionView: View {
                 Spacer()
                 if case .items = state.phase {
                     Picker("图标显示范围", selection: Binding(get: { state.scope }, set: changeScope)) {
-                        Text("不可见").tag(MenuBarScope.hidden)
+                    Text("隐藏").tag(MenuBarScope.hidden)
                         Text("全部").tag(MenuBarScope.all)
-                    }.pickerStyle(.segmented).labelsHidden().frame(width: 111)
+                    }.pickerStyle(.segmented).labelsHidden().frame(width: 125)
                 }
                 Button(action: settings) { Image(systemName: "gearshape") }
                     .workbenchGlassButton().help(MenuBarLabels.options).accessibilityLabel(MenuBarLabels.options)

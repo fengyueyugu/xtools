@@ -172,7 +172,10 @@ import ApplicationServices
                 }
                 before = original
             }
-            let didWrite = proxy.map { WindowGatherAX.setFrame(slot, on: $0, prepareWindow: policy != .currentDesktopOnly) } ?? false
+            let didWrite: Bool
+            if let proxy {
+                didWrite = await WindowGatherAX.placeFrame(slot, on: proxy, prepareWindow: policy != .currentDesktopOnly)
+            } else { didWrite = false }
             let actual = proxy.flatMap(WindowGatherAX.frame(of:)) ?? serverWindow(for: item)?.frame
             guard let actual else {
                 result.issues[pid] = "系统暂未返回窗口位置"
@@ -251,14 +254,14 @@ import ApplicationServices
             let bounds = transit.bounds.insetBy(dx: 40, dy: 40)
             let parked = CGRect(x: bounds.minX, y: bounds.minY, width: min(original.width, bounds.width),
                                 height: min(original.height, bounds.height))
-            WindowGatherAX.setFrame(parked, on: window.element)
+            await WindowGatherAX.placeFrame(parked, on: window.element)
             guard await waitForSpace(transitSpace, window: window) else {
-                WindowGatherAX.setFrame(original, on: window.element)
+                await WindowGatherAX.placeFrame(original, on: window.element)
                 return
             }
         }
-        WindowGatherAX.setFrame(slot, on: window.element)
-        if !(await waitForSpace(space, window: window, on: display)) { WindowGatherAX.setFrame(original, on: window.element) }
+        await WindowGatherAX.placeFrame(slot, on: window.element)
+        if !(await waitForSpace(space, window: window, on: display)) { await WindowGatherAX.placeFrame(original, on: window.element) }
     }
 
     private static func waitForSpace(_ space: Int, window: Window, on display: MenuBarDisplay? = nil) async -> Bool {

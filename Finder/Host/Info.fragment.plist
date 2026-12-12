@@ -79,6 +79,8 @@
 		<dict>
 			<key>CFBundleURLName</key>
 			<string>XTools Finder</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>xtools-finder</string>

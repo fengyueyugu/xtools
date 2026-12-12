@@ -216,6 +216,8 @@ enum ScrollAreaError: LocalizedError {
 
     @objc private func copyComposite() { output(.clipboard) }
     @objc private func saveComposite() { output(.file) }
+    @objc private func pinComposite() { output(.pin) }
+    @objc private func stageComposite() { output(.shelf) }
 
     private func output(_ destination: CaptureDestination) {
         guard work == nil else { return }
@@ -273,7 +275,7 @@ enum ScrollAreaError: LocalizedError {
     }
 
     private func show() {
-        let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 278, height: 315),
+        let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 278, height: 353),
                             styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.title = "滚动长截图"
         panel.isReleasedWhenClosed = false
@@ -281,7 +283,7 @@ enum ScrollAreaError: LocalizedError {
         panel.becomesKeyOnlyIfNeeded = true
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        let view = NSView(frame: CGRect(x: 0, y: 0, width: 278, height: 315))
+        let view = NSView(frame: CGRect(x: 0, y: 0, width: 278, height: 353))
         let guide = NSTextField(wrappingLabelWithString: "手动向下滚动，每次保留至少三分之一重叠。框选时避开固定底栏。")
         guide.font = .systemFont(ofSize: 12)
         guide.textColor = .secondaryLabelColor
@@ -305,17 +307,19 @@ enum ScrollAreaError: LocalizedError {
         state.frame = CGRect(x: 14, y: 51, width: 191, height: 49)
         state.font = .systemFont(ofSize: 12, weight: .medium)
         view.addSubview(state)
-        let actions: [(String, Selector, CGFloat, CGFloat)] = [
-            ("采集下一段", #selector(next), 10, 98), ("复制", #selector(copyComposite), 108, 51),
-            ("保存", #selector(saveComposite), 159, 51), ("取消", #selector(cancel), 210, 58)
+        for subview in view.subviews { subview.frame.origin.y += 38 }
+        let actions: [(String, Selector, CGFloat, CGFloat, CGFloat)] = [
+            ("采集下一段", #selector(next), 10, 146, 52), ("取消", #selector(cancel), 160, 108, 52),
+            ("保存", #selector(saveComposite), 10, 58, 14), ("钉图", #selector(pinComposite), 68, 58, 14),
+            ("暂存架", #selector(stageComposite), 126, 77, 14), ("复制", #selector(copyComposite), 203, 65, 14)
         ]
-        for (name, action, x, width) in actions {
+        for (name, action, x, width, y) in actions {
             let button = NSButton(title: name, target: self, action: action)
             button.bezelStyle = .rounded
-            button.frame = CGRect(x: x, y: 14, width: width, height: 32)
+            button.frame = CGRect(x: x, y: y, width: width, height: 32)
             view.addSubview(button)
             if action == #selector(next) { nextButton = button }
-            if action == #selector(copyComposite) || action == #selector(saveComposite) { outputButtons.append(button) }
+            if y == 14 { outputButtons.append(button) }
         }
         panel.contentView = view
         if let screen = NSScreen.screens.first(where: { $0.frame.contains(CGPoint(x: region.rect.midX, y: region.rect.midY)) })

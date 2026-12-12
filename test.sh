@@ -16,6 +16,8 @@ xcrun swiftc -swift-version 5 -warnings-as-errors WindowGather/WindowGatherModel
 build/check-window-gather
 xcrun swiftc -swift-version 5 -warnings-as-errors Finder/Shared/*.swift Finder/Tests/main.swift -o build/check-finder
 build/check-finder
+xcrun swiftc -swift-version 5 -warnings-as-errors Finder/Shared/*.swift Finder/Extension/FinderSync.swift Finder/Tests/Menu/main.swift -o build/check-finder-menu
+build/check-finder-menu
 bash Finder/Tests/bridge-smoke.sh
 xcrun swiftc -swift-version 5 -warnings-as-errors App/GlassAppearance.swift Finder/Shared/*.swift Finder/Host/*.swift Finder/Tests/Destinations/main.swift -o build/check-finder-destinations
 build/check-finder-destinations

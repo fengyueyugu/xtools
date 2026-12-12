@@ -238,7 +238,9 @@ struct GestureTestView: View {
                     Text("仅预览动作")
                 }.font(.callout).workbenchSecondaryText()
             }
-            if model.lesson == nil || model.lesson?.target == .fourDoubleTap {
+            if model.lesson?.target.singleTap != nil || (model.lesson == nil && model.last.singleTap != nil) {
+                Text("两次轻点保持相同的手指数，中间完全抬起，在原位置完成第二次轻点。").font(.caption).workbenchSecondaryText()
+            } else if model.lesson == nil || model.lesson?.target == .fourDoubleTap {
                 Text(model.progressText).font(.caption).workbenchSecondaryText()
             }
             Divider()

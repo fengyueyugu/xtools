@@ -1,8 +1,60 @@
 use super::{Contact, Gesture, Recognizer};
 use Gesture::{FirstFourTap, FourDoubleTap, None, TipLeft, TipRight};
 
+fn tap_n(r: &mut Recognizer, n: u32, time: f64, shift: f64) -> Gesture {
+    let points = (0..n)
+        .map(|i| contact(i + 1, 0.19 + f64::from(i) * 0.09 + shift, 0.52))
+        .collect::<Vec<_>>();
+    r.observe(&points[..1], time);
+    r.observe(&points, time + 0.02);
+    r.observe(&points[..1], time + 0.075);
+    r.observe(&[], time + 0.09)
+}
+
+#[test]
+fn light_tap_pairs_require_matching_count_location_and_deadline() {
+    for (n, single, double) in [
+        (2, Gesture::TwoTap, Gesture::TwoDoubleTap),
+        (3, Gesture::ThreeTap, Gesture::ThreeDoubleTap),
+        (5, Gesture::FiveTap, Gesture::FiveDoubleTap),
+    ] {
+        let mut r = Recognizer::default();
+        r.extra.mask = 1 << double as u32;
+        assert_eq!(tap_n(&mut r, n, 0.0, 0.0), single);
+        assert_eq!(tap_n(&mut r, n, 0.20, 0.025), double);
+        assert_eq!(tap_n(&mut r, n, 0.4, 0.0), single);
+        assert_eq!(tap_n(&mut r, n, 0.65, 0.25), single);
+        assert_eq!(tap_n(&mut r, n, 1.4, 0.25), single);
+        assert_eq!(tap_n(&mut r, n, 1.50, 0.25), None);
+        r.reject_input(false);
+        assert_eq!(tap_n(&mut r, n, 1.70, 0.25), single);
+        tap_n(&mut r, if n == 2 { 3 } else { 2 }, 1.9, 0.25);
+        assert_eq!(tap_n(&mut r, n, 2.1, 0.25), single);
+        r.extra.mask = 1 << single as u32;
+        assert_eq!(tap_n(&mut r, n, 3.0, 0.0), single);
+        assert_eq!(tap_n(&mut r, n, 3.2, 0.0), single);
+    }
+}
+
 fn contact(id: u32, x: f64, y: f64) -> Contact {
     Contact { id, down: 1, x, y }
+}
+
+#[test]
+fn three_finger_pair_survives_one_missing_frame_and_a_new_path_id() {
+    let mut r = Recognizer::default();
+    r.extra.mask = 1 << Gesture::ThreeDoubleTap as u32;
+    let mut down = [
+        contact(1, 0.19, 0.5),
+        contact(2, 0.28, 0.5),
+        contact(3, 0.37, 0.5),
+    ];
+    r.observe(&down, 0.0);
+    r.observe(&down[..2], 0.012);
+    down[2].id = 91;
+    r.observe(&down, 0.022);
+    assert_eq!(r.observe(&[], 0.071), Gesture::ThreeTap);
+    assert_eq!(tap_n(&mut r, 3, 0.21, 0.0), Gesture::ThreeDoubleTap);
 }
 
 const ANCHOR: Contact = Contact {

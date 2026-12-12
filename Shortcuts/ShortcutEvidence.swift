@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 enum ShortcutReviewTarget: Hashable {
-    case gesture(UUID), screenshots, recording, actions, recognition, repeatArea, frontApp, menuBar, workspace(UUID?)
+    case gesture(UUID), screenshots, recording, actions, recognition, repeatArea, frontApp, menuBar, shelf, workspace(UUID?)
 
     var row: String {
         switch self {
@@ -14,6 +14,7 @@ enum ShortcutReviewTarget: Hashable {
         case .repeatArea: "command.repeatCapture"
         case .frontApp: "command.showFrontAppShortcuts"
         case .menuBar: "command.toggleMenuBar"
+        case .shelf: "command.openShelf"
         case .workspace(let id): "command." + (id?.uuidString ?? "restoreWorkspace")
         }
     }
@@ -28,6 +29,7 @@ enum ShortcutReviewTarget: Hashable {
         case .repeatArea: "重复上次选区"
         case .frontApp: "当前应用速查"
         case .menuBar: "状态栏图标"
+        case .shelf: "暂存架"
         case .workspace: "恢复工作区"
         }
     }

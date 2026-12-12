@@ -3,9 +3,24 @@ import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 import QuickLook
+import QuartzCore
+
+private extension Notification.Name {
+    static let shelfPreview = Notification.Name("XTools.Shelf.PreviewSelected")
+}
 
 private final class ShelfFloatingPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    var collapse: (() -> Void)?
+    override func miniaturize(_ sender: Any?) { collapse?() }
+    override func performMiniaturize(_ sender: Any?) { collapse?() }
+
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, event.keyCode == 49,
+           event.modifierFlags.intersection([.command, .option, .shift, .control]).isEmpty {
+            if !event.isARepeat { NotificationCenter.default.post(name: .shelfPreview, object: self) }
+            return
+        }
         if event.type == .leftMouseDown,
            let closeButton = standardWindowButton(.closeButton),
            !closeButton.isHidden {
@@ -24,8 +39,15 @@ final class ShelfPanel: NSObject, NSWindowDelegate {
     let store: ShelfStore
     let drag: ShelfFileDrag
     private var panel: NSPanel?
+    private var tab: NSPanel?
+    private var collapsed = false
+    private var captureHidden = false
+    private var focusAfterCapture = false
+    private var transition = 0
+    private var restoreFrame: CGRect?
+    var onPin: ((UUID) async throws -> Void)?
 
-    var isOpen: Bool { panel?.isVisible == true }
+    var isOpen: Bool { panel?.isVisible == true || tab?.isVisible == true }
 
     init(store: ShelfStore? = nil, drag: ShelfFileDrag? = nil) {
         self.store = store ?? ShelfStore()
@@ -38,30 +60,125 @@ final class ShelfPanel: NSObject, NSWindowDelegate {
             let rect = NSRect(x: 0, y: 0, width: 360, height: 420)
             let p = ShelfFloatingPanel(
                 contentRect: rect,
-                styleMask: [.titled, .closable, .resizable, .utilityWindow, .nonactivatingPanel],
+                styleMask: [.titled, .closable, .miniaturizable, .resizable, .utilityWindow, .nonactivatingPanel],
                 backing: .buffered,
                 defer: false
             )
-            p.title = "临时架"
+            p.title = "暂存架"
+            p.animationBehavior = .none
+            p.minSize = NSSize(width: 360, height: 370)
             p.level = .floating
             p.isReleasedWhenClosed = false
             p.hidesOnDeactivate = false
             p.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
             p.delegate = self
-            p.contentView = NSHostingView(rootView: ShelfPanelView(store: store, drag: drag))
+            p.collapse = { [weak self] in self?.collapse() }
+            p.contentView = NSHostingView(rootView: ShelfPanelView(store: store, drag: drag,
+                onCollapse: { [weak self] in self?.collapse() },
+                onPin: { [weak self] id in
+                    guard let action = self?.onPin else { throw CancellationError() }
+                    try await action(id)
+                }))
+            p.contentView?.wantsLayer = true
             panel = p
         }
+        if captureHidden { focusAfterCapture = true }
         _ = store.validatedItems()
-        repositionIfNeeded(preferredScreen: screen)
-        if NSApp.activationPolicy() != .prohibited {
-            panel?.orderFrontRegardless()
+        if collapsed { expand(); return }
+        if panel?.isVisible != true { repositionIfNeeded(preferredScreen: screen) }
+        if !captureHidden && NSApp.activationPolicy() != .prohibited { panel?.makeKeyAndOrderFront(nil) }
+    }
+
+    private func animate(_ panel: NSPanel, opening: Bool, completion: @escaping () -> Void) {
+        let duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0.0 : 0.24
+        let distance = panel.frame.width + 22
+        if let layer = panel.contentView?.layer, duration > 0 {
+            let slide = CABasicAnimation(keyPath: "transform.translation.x")
+            slide.fromValue = opening ? distance : 0
+            slide.toValue = opening ? 0 : distance
+            slide.duration = duration
+            slide.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 0.75, 0.25, 1)
+            layer.add(slide, forKey: "shelfSlide")
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            panel.animator().alphaValue = opening ? 1 : 0
+        } completionHandler: { Task { @MainActor in completion() } }
+    }
+
+    private func collapse() {
+        guard !collapsed, !captureHidden, let panel, let screen = panel.screen ?? NSScreen.main else { return }
+        restoreFrame = panel.frame
+        collapsed = true
+        transition &+= 1
+        let ticket = transition
+        if tab == nil {
+            let slot = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 36, height: 56),
+                               styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            slot.title = "暂存架侧边按钮"
+            slot.level = .floating
+            slot.isOpaque = false
+            slot.backgroundColor = .clear
+            slot.hidesOnDeactivate = false
+            slot.isReleasedWhenClosed = false
+            slot.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+            slot.contentView = NSHostingView(rootView: ShelfEdgeButton(store: store) { [weak self] in self?.expand() })
+            tab = slot
+        }
+        positionTab(in: screen.visibleFrame)
+        tab?.orderFrontRegardless()
+        panel.ignoresMouseEvents = true
+        animate(panel, opening: false) { [weak self, weak panel] in
+            guard let self, self.transition == ticket else { return }
+            panel?.orderOut(nil)
+        }
+    }
+
+    private func positionTab(in visible: CGRect) {
+        guard let tab else { return }
+        let y = (restoreFrame?.midY ?? visible.midY) - tab.frame.height / 2
+        tab.setFrameOrigin(CGPoint(x: visible.maxX - tab.frame.width,
+                                    y: max(visible.minY, min(y, visible.maxY - tab.frame.height))))
+    }
+
+    private func expand() {
+        guard let panel, collapsed else { return }
+        transition &+= 1
+        collapsed = false
+        tab?.orderOut(nil)
+        if let frame = restoreFrame { panel.setFrame(frame, display: false) }
+        repositionIfNeeded()
+        panel.ignoresMouseEvents = false
+        panel.alphaValue = 1
+        guard !captureHidden else { return }
+        panel.alphaValue = 0
+        panel.makeKeyAndOrderFront(nil)
+        animate(panel, opening: true) {}
+    }
+
+    func setCaptureHidden(_ hide: Bool) {
+        guard captureHidden != hide else { return }
+        captureHidden = hide
+        guard let panel else { return }
+        transition &+= 1
+        if hide {
+            panel.orderOut(nil)
+            tab?.orderOut(nil)
+        } else if collapsed {
+            tab?.orderFrontRegardless()
+        } else {
+            panel.alphaValue = 1
+            if focusAfterCapture { panel.makeKeyAndOrderFront(nil) } else { panel.orderFrontRegardless() }
+            focusAfterCapture = false
         }
     }
 
     func repositionIfNeeded(preferredScreen: NSScreen? = nil) {
         guard let panel else { return }
-        let target = preferredScreen ?? NSScreen.main ?? NSScreen.screens.first
+        let target = preferredScreen ?? panel.screen ?? NSScreen.main ?? NSScreen.screens.first
         guard let visible = target?.visibleFrame else { return }
+        if collapsed { positionTab(in: visible) }
         if !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(panel.frame) }) || preferredScreen != nil {
             let origin = CGPoint(
                 x: visible.maxX - panel.frame.width - 20,
@@ -72,6 +189,12 @@ final class ShelfPanel: NSObject, NSWindowDelegate {
     }
 
     func close() {
+        transition &+= 1
+        tab?.close()
+        tab = nil
+        restoreFrame = nil
+        collapsed = false
+        focusAfterCapture = false
         panel?.orderOut(nil)
         panel?.delegate = nil
         panel?.contentView = nil
@@ -85,12 +208,30 @@ final class ShelfPanel: NSObject, NSWindowDelegate {
     }
 
     func shutdown() {
-        panel?.delegate = nil
-        panel?.orderOut(nil)
-        panel?.close()
-        panel = nil
+        close()
         store.cleanupSession()
         drag.shutdown()
+    }
+}
+
+private struct ShelfEdgeButton: View {
+    @ObservedObject var store: ShelfStore
+    let expand: () -> Void
+
+    var body: some View {
+        Button(action: expand) {
+            VStack(spacing: 3) {
+                Image(systemName: "tray.full.fill").font(.system(size: 15))
+                Text("\(store.items.count)").font(.caption.bold().monospacedDigit())
+            }
+            .foregroundStyle(.primary)
+            .frame(width: 36, height: 56)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("展开暂存架，\(store.items.count) 项")
+        .help("展开暂存架")
     }
 }
 
@@ -298,6 +439,9 @@ private struct ShelfRowDragOverlay: NSViewRepresentable {
 private struct ShelfPanelView: View {
     @ObservedObject var store: ShelfStore
     let drag: ShelfFileDrag
+    let onCollapse: () -> Void
+    let onPin: (UUID) async throws -> Void
+    @State private var pinning: UUID?
     @State private var selectedIDs: Set<UUID> = []
     @State private var notice: String?
     @State private var preview: URL?
@@ -306,13 +450,21 @@ private struct ShelfPanelView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Text("共 \(store.items.count) / \(store.maxItemsLimit) 项")
+                Text("\(store.items.count)/\(store.maxItemsLimit)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
                 if selectedIDs.count == 1, let id = selectedIDs.first {
+                    if let item = store.items.first(where: { $0.id == id }), ShelfThumbnailCache.isImageItem(item) {
+                        Button { pin(id) } label: { Image(systemName: "pin") }
+                            .disabled(item.isInvalid || pinning != nil)
+                            .accessibilityLabel("钉图")
+                            .help("钉图")
+                            .controlSize(.small)
+                    }
                     Button { previewSelected(id) } label: { Image(systemName: "eye") }
                         .help("快速查看（空格）")
+                        .accessibilityLabel("快速查看")
                         .controlSize(.small)
                 }
                 if !selectedIDs.isEmpty {
@@ -330,6 +482,9 @@ private struct ShelfPanelView: View {
                 }
                 .controlSize(.small)
                 .disabled(store.items.isEmpty)
+                Button(action: { preview = nil; onCollapse() }) {
+                    Image(systemName: "sidebar.right").accessibilityHidden(true)
+                }.controlSize(.small).help("收起到屏幕右侧").accessibilityLabel("收起到屏幕右侧")
             }
 
             if let notice {
@@ -341,7 +496,7 @@ private struct ShelfPanelView: View {
                     Image(systemName: "tray.and.arrow.down")
                         .font(.system(size: 26))
                         .foregroundStyle(.secondary)
-                    Text("从截图结果卡或 Finder 右键「放到临时架」添加内容。")
+                    Text("从截图结果卡或 Finder 右键「放到暂存架」添加内容。")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -370,6 +525,12 @@ private struct ShelfPanelView: View {
         .padding(12)
         .frame(minWidth: 340, minHeight: 340)
         .onReceive(store.$selection) { selectedIDs = $0 }
+        .onAppear { focused = true }
+        .onReceive(NotificationCenter.default.publisher(for: .shelfPreview)) { _ in
+            if preview != nil { preview = nil }
+            else if selectedIDs.count == 1, let id = selectedIDs.first { previewSelected(id) }
+            else { notice = "请先选中一项，再按空格预览。" }
+        }
         .focusable()
         .focused($focused)
         .focusEffectDisabled()
@@ -392,6 +553,16 @@ private struct ShelfPanelView: View {
             return
         }
         preview = item.fileURL
+    }
+
+    private func pin(_ id: UUID) {
+        guard pinning == nil else { return }
+        pinning = id
+        Task { @MainActor in
+            defer { pinning = nil }
+            do { try await onPin(id); notice = nil; onCollapse() }
+            catch { notice = error.localizedDescription }
+        }
     }
 
     private func shelfRow(for item: ShelfItem) -> some View {
@@ -480,11 +651,14 @@ private struct ShelfPanelView: View {
             )
         )
         .contextMenu {
+            if ShelfThumbnailCache.isImageItem(item) {
+                Button("钉图") { pin(item.id) }.disabled(item.isInvalid || pinning != nil)
+            }
             Button("快速查看") { previewSelected(item.id) }.disabled(item.isInvalid)
             Button("在 Finder 中显示") {
                 NSWorkspace.shared.activateFileViewerSelecting([item.fileURL])
             }.disabled(item.isInvalid || item.superseded)
-            Button("从临时架移除", role: .destructive) {
+            Button("从暂存架移除", role: .destructive) {
                 store.remove(ids: [item.id])
                 selectedIDs.remove(item.id)
             }

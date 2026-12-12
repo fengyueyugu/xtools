@@ -24,7 +24,7 @@ entitlements[key] = [sys.argv[3]]
 Path(sys.argv[4]).write_bytes(plistlib.dumps(entitlements))
 PY
 defaults write "$suite" disabledCommands -array newText
-xcrun swiftc -O -parse-as-library -swift-version 5 -warnings-as-errors Finder/Shared/*.swift Finder/Tests/BridgeHarness.swift -o "$trusted/Contents/MacOS/Test"
+xcrun swiftc -target "$(uname -m)-apple-macos14.0" -O -parse-as-library -swift-version 5 -warnings-as-errors Finder/Shared/*.swift Finder/Tests/BridgeHarness.swift -o "$trusted/Contents/MacOS/Test"
 cp "$trusted/Contents/MacOS/Test" "$receiver/Contents/MacOS/Test"
 codesign -s - -f --options runtime --entitlements "$fixture/entitlements.plist" "$trusted"
 codesign -s - -f "$receiver"
