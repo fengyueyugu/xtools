@@ -50,14 +50,34 @@ struct OnlineUpdateCheckResult: Equatable, Sendable {
     let kind: Kind
 }
 
+struct PreparedSourceUpdate {
+    let apply: () async throws -> Void
+    let discard: () -> Void
+}
+
+struct SourceUpdateDriver {
+    let check: () async -> OnlineUpdateCheckResult
+    let prepare: (String, @escaping @MainActor @Sendable (String) -> Void) async throws -> PreparedSourceUpdate
+}
+
 @MainActor
 final class OnlineUpdateController: ObservableObject {
     nonisolated static let autoCheckKey = "onlineUpdate.automaticChecks"
     nonisolated static let autoUpdateKey = "onlineUpdate.automaticallyUpdate"
 
     @Published private(set) var phase: OnlineUpdatePhase = .idle
+    @Published private(set) var sourceProgress: String?
+    @Published private(set) var sourceIssue: String?
+    @Published private(set) var sourceInstalled = false
+    private let source: SourceUpdateDriver?
+    private var prepared: PreparedSourceUpdate?
+    private var downloadTask: Task<Void, Never>?
+    private var scheduledCheck: Task<Void, Never>?
+    var isSourceChannel: Bool { source != nil }
+    var isApplying: Bool { if case .installing = phase { return true }; return false }
+    var checkingDisabled: Bool { !canCheck || activeCheckTask != nil || downloadTask != nil || stagedBuild != nil || isApplying }
     @Published var automaticChecksEnabled: Bool {
-        didSet { defaults.set(automaticChecksEnabled, forKey: Self.autoCheckKey) }
+        didSet { defaults.set(automaticChecksEnabled, forKey: Self.autoCheckKey); scheduleCheck() }
     }
     @Published var automaticallyUpdatesEnabled: Bool {
         didSet { defaults.set(automaticallyUpdatesEnabled, forKey: Self.autoUpdateKey) }
@@ -88,6 +108,7 @@ final class OnlineUpdateController: ObservableObject {
         installPath: String = Bundle.main.bundlePath,
         feedURL: String? = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String,
         readiness: UpdateReadiness? = nil,
+        source: SourceUpdateDriver? = nil,
         checkHandler: (() async -> OnlineUpdateCheckResult)? = nil
     ) {
         self.defaults = defaults
@@ -101,8 +122,9 @@ final class OnlineUpdateController: ObservableObject {
         let url = feedURL.flatMap(URL.init(string:)).flatMap { candidate in
             candidate.scheme == "https" && candidate.host != nil ? candidate : nil
         }
-        self.canCheck = checkHandler != nil || url != nil
-        self.checkHandler = checkHandler ?? {
+        self.source = source
+        self.canCheck = source != nil || checkHandler != nil || url != nil
+        self.checkHandler = checkHandler ?? source?.check ?? {
             guard let url else { return OnlineUpdateCheckResult(kind: .failed("未配置更新渠道")) }
             return await ReleaseFeed.check(url)
         }
@@ -112,12 +134,26 @@ final class OnlineUpdateController: ObservableObject {
     func start() {
         guard !started else { return }
         started = true
-        if canCheck, feedURL != nil, automaticChecksEnabled { checkNow() }
+        if canCheck, feedURL != nil || isSourceChannel, automaticChecksEnabled { checkNow() }
+        scheduleCheck()
+    }
+
+    private func scheduleCheck() {
+        scheduledCheck?.cancel()
+        scheduledCheck = nil
+        guard started, isSourceChannel, automaticChecksEnabled else { return }
+        scheduledCheck = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(6 * 3600), tolerance: .seconds(300)) } catch { return }
+                self?.checkNow()
+            }
+        }
     }
 
     func checkNow() {
         guard canCheck else { phase = .unavailable; return }
-        guard activeCheckTask == nil, stagedBuild == nil else { return }
+        guard !checkingDisabled else { return }
+        sourceIssue = nil
         phase = .checking
         let handler = checkHandler
         let currentVer = currentVersion
@@ -143,6 +179,53 @@ final class OnlineUpdateController: ObservableObject {
                 self.phase = .failed(msg)
             }
         }
+    }
+
+    func updateFromSource() {
+        guard let source, case .updateAvailable(let version, let build) = phase,
+              build > currentBuild, downloadTask == nil else { return }
+        let reasons = readiness.currentBlockingReasons(excludingWorkbenchFocus: true)
+        guard reasons.isEmpty else {
+            sourceIssue = "请先结束以下操作，再重试。\(reasons.joined(separator: "、"))"
+            return
+        }
+        sourceIssue = nil
+        sourceProgress = "正在准备更新…"
+        phase = .downloading(version: version)
+        downloadTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.downloadTask = nil; self.sourceProgress = nil }
+            do {
+                let payload = try await source.prepare(version) { [weak self] message in self?.sourceProgress = message }
+                guard !Task.isCancelled else { payload.discard(); return }
+                self.prepared = payload
+                self.stageInstall(version: version, build: build) { [weak self] in
+                    guard let self else { return }
+                    self.prepared = nil
+                    Task { @MainActor in
+                        do {
+                            try await payload.apply()
+                            self.sourceInstalled = true
+                        } catch {
+                            payload.discard()
+                            self.installedBuilds.remove(build)
+                            self.phase = .updateAvailable(version: version, build: build)
+                            self.sourceIssue = error.localizedDescription
+                        }
+                    }
+                }
+                _ = self.installNow(forceIgnoreSessions: true)
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.sourceIssue = error.localizedDescription
+                self.phase = .updateAvailable(version: version, build: build)
+            }
+        }
+    }
+
+    func mayTerminateForInstallation() -> Bool {
+        guard isApplying else { return true }
+        return readiness.currentBlockingReasons(excludingWorkbenchFocus: true).isEmpty
     }
 
     /// Invoked from SPUUpdaterDelegate.updater(_:willInstallUpdateOnQuit:immediateInstallationBlock:)
@@ -210,6 +293,14 @@ final class OnlineUpdateController: ObservableObject {
     }
 
     func stop() {
+        started = false
+        scheduledCheck?.cancel()
+        downloadTask?.cancel()
+        prepared?.discard()
+        prepared = nil
+        immediateInstallBlock = nil
+        stagedBuild = nil
+        stagedVersion = nil
         activeCheckTask?.cancel()
         activeCheckTask = nil
         idlePollTimer?.invalidate()

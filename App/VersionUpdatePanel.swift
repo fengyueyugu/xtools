@@ -8,6 +8,7 @@ struct VersionUpdatePanel: View {
     }
 
     private static let releases = [
+        Release(id: "0.2.1", title: "首次安装、菜单栏与在线更新", detail: "可直接重新申请权限，单独显示截图与辅助功能状态。为 macOS 26 增加紧凑双箭头及图标恢复。支持检查 GitHub 最新源码版，验签、本机编译并重启。"),
         Release(id: "0.1.69", title: "工作台版本入口", detail: "点击「通用设置」右侧的版本号可查看版本与更新。发现新版本时，版本号旁会显示 new 角标。"),
         Release(id: "0.1.67", title: "就地取字、快捷操作与可撤销工作区", detail: "工作台按 ⌘K 搜索操作，可固定常用项。截图支持图文校对入架，遮盖后旧版不可拖出。录屏可稍后继续剪辑。工作区可查看调整前后的位置，并在 30 秒内撤销。大图后台编码，按需提供 TIFF，隐藏面板减少采样。"),
         Release(id: "0.1.55", title: "界面重构、主题切换与风扇分档", detail: "将「屏幕截图」「录制视频」「屏幕 OCR」拆分为独立菜单并归位各自快捷键；新增浅色/深色/跟随系统外观切换；风扇控制新增低/中/高/最高/自定义五档；优化录制取景边框、金色拖拽剪辑时间轴、毛玻璃 OCR 弹窗与动态配色适配。"),
@@ -34,6 +35,7 @@ struct VersionUpdatePanel: View {
     @Environment(\.colorScheme) private var scheme
     @ObservedObject var updater: OnlineUpdateController
     let version: String
+    private let identity = PermissionIdentity.current()
 
     private var history: [Release] {
         Self.releases.filter { $0.id.compare(version, options: .numeric) != .orderedDescending }
@@ -77,10 +79,10 @@ struct VersionUpdatePanel: View {
                     }
                 }
                 .workbenchActionButton(primary: true)
-                .disabled(updater.phase == .checking || !updater.canCheck)
+                .disabled(updater.checkingDisabled)
             }
             if updater.phase != .idle {
-                Label(updater.phase.label, systemImage: statusIcon)
+                Label(updater.sourceProgress ?? updater.phase.label, systemImage: statusIcon)
                     .font(.callout.weight(.medium))
                     .foregroundStyle(statusColor)
                 if let checked = updater.lastChecked {
@@ -88,8 +90,31 @@ struct VersionUpdatePanel: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
+            if let issue = updater.sourceIssue {
+                Label(issue, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            }
             if updater.canCheck {
-                Toggle("启动时检查更新", isOn: $updater.automaticChecksEnabled).toggleStyle(.checkbox).font(.callout)
+                Toggle(updater.isSourceChannel ? "启动时和运行期间每 6 小时检查更新" : "启动时检查更新",
+                       isOn: $updater.automaticChecksEnabled).toggleStyle(.checkbox).font(.callout)
+            }
+            if updater.isSourceChannel {
+                if case .updateAvailable(let target, _) = updater.phase {
+                    Button("在线更新至 v" + target + " 并重新打开") { updater.updateFromSource() }
+                        .workbenchActionButton(primary: true)
+                }
+                Text("GitHub 源码版 · 点击更新后下载并验证来源，在本机编译后重启。需 Xcode、Python 3 和 Rust。")
+                    .font(.caption).workbenchSecondaryText().fixedSize(horizontal: false, vertical: true)
+            }
+            if !updater.canCheck || updater.isSourceChannel {
+                HStack {
+                    Link("手动下载最新源码", destination: URL(string: "https://github.com/fengyueyugu/xtools/releases/latest")!)
+                    Text("解压后运行 ./build.sh && ./Scripts/install.sh").textSelection(.enabled)
+                }.font(.caption)
+                if identity.isAdHoc {
+                    Text("此副本使用临时签名，更新后如权限未生效，请打开「权限与签名」重新申请。")
+                        .font(.caption).foregroundStyle(.orange)
+                }
             }
             if case .readyToInstall = updater.phase {
                 Toggle("空闲后自动安装更新", isOn: $updater.automaticallyUpdatesEnabled).toggleStyle(.checkbox)
@@ -119,7 +144,7 @@ struct VersionUpdatePanel: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(height: 280)
+            .frame(height: updater.isSourceChannel ? 204 : 260)
             HStack {
                 Spacer()
                 Button("关闭") { dismiss() }.workbenchActionButton().keyboardShortcut(.cancelAction)

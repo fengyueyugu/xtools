@@ -4,6 +4,13 @@ let installed = URL(fileURLWithPath: CommandLine.arguments[1]).standardizedFileU
 let allowedIDs = ["com.dockerun.xtools", "com.dockerun.xtools.staging", "com.dockerun.xtools.dev", "local.xtools.app"]
 let processes = allowedIDs.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0) }
     .filter { $0.bundleURL?.standardizedFileURL == installed }
+if CommandLine.arguments.contains("--require-closed") {
+    if !processes.isEmpty {
+        FileHandle.standardError.write(Data("请先保存内容，并完全退出旧版 XTools。\n".utf8))
+        exit(9)
+    }
+    exit(0)
+}
 for process in processes { _ = process.terminate() }
 let deadline = Date().addingTimeInterval(5)
 while processes.contains(where: { !$0.isTerminated }) && Date() < deadline {

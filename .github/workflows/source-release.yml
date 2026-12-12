@@ -1,0 +1,80 @@
+name: XTools source release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Only the newest successfully verified main revision may advance Latest.
+concurrency:
+  group: xtools-source-release
+  cancel-in-progress: false
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+  artifact-metadata: write
+
+jobs:
+  release:
+    if: github.repository == 'fengyueyugu/xtools' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check source and create versioned offline archives
+        run: |
+          set -euo pipefail
+          bash Scripts/test-version.sh
+          bash Scripts/FirstInstallTests/archive.sh
+          python3 -B Scripts/FirstInstallTests/source_test.py
+          bash -n build.sh
+          bash -n Scripts/install.sh
+          bash -n Scripts/SourceUpdate/XTools-Upgrade.command
+          python3 -B Scripts/SourceUpdate/package.py build/release
+          echo "VERSION=$(Scripts/version.sh)" >> "$GITHUB_ENV"
+      - name: Sign both archives using GitHub-hosted provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        id: provenance
+        with:
+          subject-path: build/release/*.zip
+          create-storage-record: false
+      - name: Verify provenance and publish the latest main revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROOF: ${{ steps.provenance.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          cp "$PROOF" build/release/XTools-Source.sigstore.json
+          for file in build/release/*.zip; do
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --bundle "$PROOF" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/source-release.yml" \
+              --source-ref refs/heads/main --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
+          done
+          python3 -B Scripts/SourceUpdate/release_info.py build/release "$VERSION" "$GITHUB_SHA"
+          tag="v$VERSION"
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "A newer main revision already exists. Leaving Latest unchanged."
+            exit 0
+          fi
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq '.sha')" == "$GITHUB_SHA" ]]
+            [[ "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name')" == "$tag" ]]
+            exit 0
+          fi
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            [[ "$(git rev-parse "$tag^{commit}")" == "$GITHUB_SHA" ]]
+          fi
+          {
+            echo "本次发布为 XTools $VERSION 源码版（构建 $(Scripts/version.sh --build)）。"
+            echo
+            git log -1 --format='%s · %h'
+            echo
+            cat docs/release/source-release-notes.md
+          } > build/release/notes.md
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "XTools $VERSION（源码版）" --notes-file build/release/notes.md \
+            build/release/XTools-Source.zip build/release/XTools-Upgrade.zip build/release/XTools-Source.sigstore.json build/release/XTools-Release.json

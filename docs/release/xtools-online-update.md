@@ -1,12 +1,20 @@
 # XTools 在线升级与公开分发手册
 
+## 0. GitHub 源码更新
+
+自 0.2.1 起，每次推送到 main，`.github/workflows/source-release.yml` 会按第一父链推进版本号，验证独立源码包和升级助手，生成 GitHub 构建证明，成功后发布并更新 Latest。一次推送多个提交时发布末次提交。VERSION 记录 0.2 系列的起始值，无需每次提交重写。发布失败时检查 Actions，未发布的同一提交可重跑。
+
+本地源码版从 GitHub Releases 的 XTools-Release.json 发现新版本，点击后验证下载摘要与 Sigstore 证明，限定仓库、工作流、main 引用、源提交与 GitHub 托管构建器。源码包在临时目录编译，复用本机签名。更新备份位于 `~/Library/Application Support/XTools/Rollback/`。见[源码版发行说明](source-release-notes.md)。
+
+以下为独立的正式二进制分发设计，仍需 Apple Developer ID、Apple 公证和发布链路验收。
+
 ## 1. 渠道与 Bundle ID 隔离
 
 | 渠道 | 主程序 Bundle ID | Finder 扩展 Bundle ID | 签名要求 | 更新源 (`SUFeedURL`) |
 | --- | --- | --- | --- | --- |
 | `stable` | `com.dockerun.xtools` | `com.dockerun.xtools.finder` | Developer ID Application + Hardened Runtime + Apple 公证 | `https://dockerun.com/xtools/releases/stable/appcast.xml` |
 | `staging` | `com.dockerun.xtools.staging` | `com.dockerun.xtools.staging.finder` | Developer ID Application + Hardened Runtime + Apple 公证 | `https://dockerun.com/xtools/releases/staging/appcast.xml` |
-| `developer` | `com.dockerun.xtools.dev`（兼容 `local.xtools.app`） | `com.dockerun.xtools.dev.finder` | 本机自用或临时签名 | 无（开发占位） |
+| `developer` | `com.dockerun.xtools.dev`（兼容 `local.xtools.app`） | `com.dockerun.xtools.dev.finder` | 本机自用或临时签名 | GitHub 源码通道（local.xtools.app） |
 
 - **首次切换引导**：已安装旧 `local.xtools.app` 的用户需手动下载安装一次首个带更新器的正式公证包（`com.dockerun.xtools`），并按 macOS 提示重新授予辅助功能、屏幕录制与 Finder 扩展权限；此后正式版升级均以同一 Team 与 Bundle ID 连续继承。
 

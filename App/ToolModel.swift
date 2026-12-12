@@ -143,7 +143,8 @@ struct PermissionStatus {
                 configMigrationActive: self.isMigratingConfiguration,
                 workbenchFocused: self.workbenchFocusedProvider?() ?? false
             )
-        }
+        },
+        source: GitHubSourceUpdate.bundled
     )
     lazy var toolCommandHotKeys = ToolCommandHotKeys(
         captureHotKeyProvider: { [weak self] in self?.screenshots.hotKey }

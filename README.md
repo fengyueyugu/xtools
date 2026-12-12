@@ -10,7 +10,7 @@
 <p align="center">
   <a href="#安装">从源码安装</a> ·
   <a href="#快速上手">快速上手</a> ·
-  <a href="https://github.com/fengyueyugu/xtools/releases">版本发布</a>
+  <a href="https://github.com/fengyueyugu/xtools/releases">最新发布版</a> · <a href="https://github.com/fengyueyugu/xtools/tree/main">main 开发版</a>
 </p>
 
 <picture>
@@ -19,6 +19,8 @@
 </picture>
 
 ## 快速上手
+
+**已有 0.1.x** 请保存工作并退出旧版，下载 [XTools-Upgrade.zip](https://github.com/fengyueyugu/xtools/releases/latest/download/XTools-Upgrade.zip)。解压进入目录后运行 `bash XTools-Upgrade.command`。0.1.x 没有更新源，无法自行显示新版。0.2.1 起点击「通用设置」旁的版本号检查并升级。
 
 右键点击**菜单栏的 XTools 图标**打开工具菜单，或从 Dock 打开工作台。顶部可直接截图、录制视频和取字，下方可继续上次任务。示意图为 0.1.55，0.1.67 起首页将「全部工具」收进侧栏。
 
@@ -61,18 +63,25 @@
 
 ## 安装
 
-**运行需要 macOS 14 或更新版本。** 当前 [GitHub Releases](https://github.com/fengyueyugu/xtools/releases) 提供源码。从源码构建需要带 macOS 27 SDK 的 Xcode、Python 3 和 Rust 1.85 或更新版本（含 Cargo、rustfmt 和 clippy）。
+**运行需要 macOS 14 或更新版本。**
+
+- **最新发布版** 推荐 [XTools-Source.zip](https://github.com/fengyueyugu/xtools/releases/latest/download/XTools-Source.zip)，自带版本信息，解压进入 xtools 后运行 `./build.sh && ./Scripts/install.sh`。旧标签 v0.1.26 不含工作区、OCR 和录屏，旧版自动生成的 ZIP 缺少 Git 历史。
+- **main 开发版** 包含最新提交，可能领先 Latest。用下方命令完整克隆。已克隆的副本可先运行 `git pull --ff-only`。
+- **本机签名** 建议首次构建前运行 `python3 Scripts/local-signing.py setup`。临时签名升级后如未授权，请在「权限与签名」核对应用路径并重新申请。
+
+从源码构建需要带 macOS 27 SDK 的 Xcode、Python 3 和 Rust 1.85 或更新版本（含 Cargo、rustfmt 和 clippy）。
 
 ```sh
-git clone https://github.com/fengyueyugu/xtools.git
+git clone --branch main https://github.com/fengyueyugu/xtools.git
 cd xtools
 ./build.sh && ./Scripts/install.sh
 ```
 
 安装器会打开 `~/Applications/XTools.app`。在工作台的「权限与签名」按需授权。
 
+- **菜单栏入口** 不依赖应用数量。macOS 26 及更早版本默认在 XTools 图标内显示双箭头。macOS 27 另有系统溢出按钮。图标缺失时从 Dock 打开工作台 → 菜单栏设置 → 恢复图标，检查系统菜单栏允许列表，或直接点「展开菜单栏」。
 - **屏幕录制**供截图、短录屏和屏幕 OCR 使用。
-- **辅助功能**供手势、窗口汇聚、划词和菜单栏图标等功能使用。
+- **辅助功能**供手势、窗口汇聚、划词和读取其他应用菜单栏图标使用。图标本身无需该权限。返回 XTools 后自动复查，只有点击申请时才请求授权。
 - **Finder 扩展**从「Finder 扩展 → 管理扩展」启用。
 
 <details>

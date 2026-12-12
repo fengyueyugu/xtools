@@ -1,6 +1,16 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+check_only=0
+online_build=""
+if [[ "${1:-}" == --check ]]; then check_only=1; shift; fi
+require_closed=0
+if [[ "${1:-}" == --online || "${1:-}" == --online-closed ]]; then
+    if [[ "$1" == --online-closed ]]; then require_closed=1; fi
+    online_build="${2:-}"
+    [[ "$online_build" =~ ^[0-9]+$ ]] || exit 2
+    shift 2
+fi
 if [[ "$#" == 0 ]]; then
     source_path="$PWD/build/XTools.zip"
     if [[ ! -f "$source_path" ]]; then source_path="$PWD/build/XTools.app"; fi
@@ -8,7 +18,7 @@ elif [[ "$#" == 2 && "$1" == --from ]]; then
     source_path="$2"
     if [[ "$source_path" != /* ]]; then source_path="$PWD/$source_path"; fi
 else
-    echo "用法为 Scripts/install.sh [--from XTools.zip 或 XTools.app 的路径]" >&2
+    echo "用法为 Scripts/install.sh [--check] [--from XTools.zip 或 XTools.app 的路径]" >&2
     exit 2
 fi
 [[ -d "$source_path" || ( -f "$source_path" && "$source_path" == *.zip ) ]] ||
@@ -50,6 +60,19 @@ case "$app_bid" in
   *) echo "应用标识与 XTools 不符：$app_bid" >&2; exit 1 ;;
 esac
 codesign --verify --deep --strict "$app"
+version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")
+build=$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Contents/Info.plist")
+origin=$(/usr/libexec/PlistBuddy -c 'Print XToolsBuildSource' "$app/Contents/Info.plist" 2>/dev/null || printf '旧构建，未标注来源')
+printf '即将安装 XTools %s（构建 %s）\n来源 %s\n目标 %s\n' "$version" "$build" "$origin" "$destination"
+if codesign -dvv "$app" 2>&1 | grep -qi '^Signature=adhoc'; then
+    echo '此包使用临时签名。升级后若权限失效，请在工作台的「权限与签名」重新申请。'
+fi
+rollback="$PWD/build/rollback"
+if [[ -n "$online_build" ]]; then
+    [[ "$app_bid" == local.xtools.app && "$build" == "$online_build" && -d "$destination" ]] || {
+        echo '在线更新包标识、版本或安装位置不符合要求。' >&2; exit 1; }
+    rollback="$HOME/Library/Application Support/XTools/Rollback"
+fi
 [[ ! -L "$destination" ]] || { echo "安装路径指向符号链接，请检查该路径。" >&2; exit 1; }
 if [[ -e "$destination" ]]; then
     installed_id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$destination/Contents/Info.plist")
@@ -57,14 +80,33 @@ if [[ -e "$destination" ]]; then
       com.dockerun.xtools|com.dockerun.xtools.staging|com.dockerun.xtools.dev|local.xtools.app) ;;
       *) echo "安装路径已由其他应用使用：$installed_id" >&2; exit 1 ;;
     esac
+    if [[ -n "$online_build" ]]; then
+        prev=$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$destination/Contents/Info.plist")
+        [[ "$app_bid" == "$installed_id" && "$prev" =~ ^[0-9]+$ && "$build" -gt "$prev" ]] || {
+            echo '当前版本已变化或更新渠道不匹配，已取消安装。' >&2; exit 1; }
+    fi
     python3 Scripts/signing-continuity.py --allow-adhoc-migration "$destination" "$app"
-    bash Scripts/backup-update.sh "$destination" "$app" "$PWD/build/rollback"
-    xcrun swift Scripts/StopForUpdate.swift "$destination"
+    if [[ "$check_only" == 1 ]]; then exit 0; fi
+    bash Scripts/backup-update.sh "$destination" "$app" "$rollback"
+    if [[ "$require_closed" == 1 ]]; then
+        xcrun swift Scripts/StopForUpdate.swift "$destination" --require-closed
+    else
+        xcrun swift Scripts/StopForUpdate.swift "$destination"
+    fi
     mv "$destination" "$stage/previous.bundle"
 fi
+if [[ "$check_only" == 1 ]]; then exit 0; fi
 mv "$app" "$destination"
-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$destination"
-pluginkit -a "$destination/Contents/PlugIns/XToolsFinder.appex"
-/System/Library/CoreServices/pbs -update
-open "$destination"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$destination" || echo "应用注册待系统刷新" >&2
+pluginkit -a "$destination/Contents/PlugIns/XToolsFinder.appex" || echo "Finder 扩展注册待系统刷新" >&2
+/System/Library/CoreServices/pbs -update || echo "系统服务待刷新" >&2
+if ! open "$destination"; then
+    if [[ -d "$stage/previous.bundle" ]]; then
+        mv "$destination" "$stage/failed.bundle"
+        mv "$stage/previous.bundle" "$destination"
+        open "$destination" || :
+    fi
+    echo "新版启动失败，请检查安装状态。" >&2
+    exit 1
+fi
 printf '已安装 %s\n' "$destination"

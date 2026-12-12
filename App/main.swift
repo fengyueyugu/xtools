@@ -364,7 +364,8 @@ import Combine
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        FinderIntegration.shared.shouldTerminate()
+        guard model.onlineUpdater.mayTerminateForInstallation() else { return .terminateCancel }
+        return FinderIntegration.shared.shouldTerminate()
     }
 
     func applicationWillTerminate(_ notification: Notification) {

@@ -40,5 +40,6 @@ import AppKit
         NSApplication.shared.setActivationPolicy(.prohibited)
         try await permissions()
         status()
+        try await sourceUpdates()
     }
 }
