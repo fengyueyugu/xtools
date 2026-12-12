@@ -768,7 +768,7 @@ enum CaptureOutput {
     }
 
     private func accept(_ result: CaptureResult) {
-        recent = result
+        recent = (try? result.compactForRecall()) ?? result
         status = result.file.map { "已保存 " + $0.lastPathComponent } ?? "截图已复制"
     }
 }

@@ -122,6 +122,7 @@ import Foundation
             try await exerciseWindow(at: URL(fileURLWithPath: CommandLine.arguments[2]))
             return
         }
+        if CommandLine.arguments.contains("--measure-shelf") { try await measureShelf(); return }
         if CommandLine.arguments.contains("--gallery") { try await workbench(); return }
         NSApplication.shared.setActivationPolicy(.prohibited)
         for mode in CaptureMode.allCases {
@@ -137,6 +138,7 @@ import Foundation
         try await update()
         try await presentationAndPair()
         try scrollingUndo()
+        try compactRecall()
         try suppressedPress()
         scrubAndRecord()
         try await resumeVideo()

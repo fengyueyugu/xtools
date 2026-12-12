@@ -261,6 +261,7 @@ final class ShelfStore: ObservableObject {
                 guard try fm.attributesOfItem(atPath: directory.path)[.type] as? FileAttributeType == .typeDirectory else {
                     throw ShelfError.nonRegularFile(directory.lastPathComponent)
                 }
+                try TemporaryMedia.track(directory)
                 func file(_ bytes: Data, _ ext: String) throws -> ShelfItem {
                     let name = "capture-\(token.uuidString.prefix(12)).\(ext)"
                     let url = directory.appendingPathComponent(name)

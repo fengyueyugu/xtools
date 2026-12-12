@@ -2,6 +2,34 @@ import AppKit
 import Foundation
 
 extension ExperienceTests {
+    static func compactRecall() throws {
+        let raw = try sample(1920, 1080)
+        let data = try CaptureRaster.encode(raw.image, format: "png")
+        let doc = try CaptureEditDocument(image: raw.image, size: CGSize(width: 960, height: 540))
+        let original = CaptureResult(encodedPNG: data, image: raw.image, mode: .area, format: "png",
+                                     file: nil, displayID: nil, editDocument: doc)
+        let compact = try original.compactForRecall()
+        check(compact.image !== raw.image && compact.editDocument?.image !== raw.image, "收起最近截图后释放未标注原始缓冲")
+        check(compact.id == original.id && compact.revision == original.revision,
+              "延迟解码不改变成品身份")
+        let pixels = try CaptureRaster.context(width: 1, height: 1)
+        pixels.draw(compact.image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let decoded = Array(UnsafeBufferPointer(start: pixels.data!.assumingMemoryBound(to: UInt8.self), count: 4))
+        pixels.draw(raw.image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        check(decoded == Array(UnsafeBufferPointer(start: pixels.data!.assumingMemoryBound(to: UInt8.self), count: 4)),
+              "延迟解码保留原像素")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let abandoned = root.appendingPathComponent("xtools-shelf-" + UUID().uuidString)
+        let other = root.appendingPathComponent("xtools-shelf-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: abandoned, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try TemporaryMedia.track(abandoned, pid: 2_000_000_000)
+        TemporaryMedia.clean(in: root, now: Date().addingTimeInterval(7200))
+        check(!FileManager.default.fileExists(atPath: abandoned.path) && FileManager.default.fileExists(atPath: other.path),
+              "只回收带标记的过期临时目录")
+    }
+
     static func presentationAndPair() async throws {
         let store = ShelfStore(maxItems: 2)
         let pasteboard = NSPasteboard.withUniqueName()

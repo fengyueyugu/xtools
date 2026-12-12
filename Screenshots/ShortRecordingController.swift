@@ -235,6 +235,7 @@ final class ShortRecordingController: ObservableObject {
 
             let recWriter = try ShortRecordingWriter(width: spec.outputWidth, height: spec.outputHeight)
             self.writer = recWriter
+            try? TemporaryMedia.track(recWriter.sessionDirectory)
 
             guard let token = beginSession(
                 stopStream: { [weak self] in

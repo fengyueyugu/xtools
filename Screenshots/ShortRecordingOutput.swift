@@ -121,6 +121,7 @@ final class RecordingFileLease {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let dest = dir.appendingPathComponent(suggestedName, isDirectory: false)
         do {
+            try TemporaryMedia.track(dir)
             try FileManager.default.copyItem(at: sourceURL, to: dest)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: dest.path)
         } catch {

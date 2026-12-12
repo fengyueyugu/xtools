@@ -24,6 +24,7 @@ import Combine
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppearanceMode.stored.apply()
+        DispatchQueue.global(qos: .background).async { TemporaryMedia.afterLaunch() }
         installApplicationMenu()
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = Brand.mark(size: 17, template: true)

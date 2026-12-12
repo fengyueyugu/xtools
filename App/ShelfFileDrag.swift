@@ -97,6 +97,7 @@ final class ShelfFileDrag {
             if neededBytes > 0 {
                 try FileManager.default.createDirectory(at: leaseDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             }
+            if neededBytes > 0 { try TemporaryMedia.track(leaseRoot) }
             for item in items {
                 switch item.source {
                 case .capture(_, let srcURL, _):

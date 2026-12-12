@@ -4,12 +4,12 @@ struct CaptureResult: Identifiable {
     let id: UUID
     let revision: UUID
     let encodedPNG: Data?
-    let image: CGImage
+    private(set) var image: CGImage
     let mode: CaptureMode
     let format: String
     let file: URL?
     let displayID: CGDirectDisplayID?
-    let editDocument: CaptureEditDocument?
+    private(set) var editDocument: CaptureEditDocument?
     let isEdited: Bool
     private let fileIdentity: FileIdentity?
 
@@ -26,6 +26,21 @@ struct CaptureResult: Identifiable {
         self.editDocument = editDocument
         self.isEdited = isEdited
         fileIdentity = file.flatMap(FileIdentity.init)
+    }
+
+    // Preserve the immutable PNG already created for delivery. Never persist a screenshot for this.
+    func compactForRecall() throws -> Self {
+        guard let encodedPNG, image.width * image.height >= 1_000_000,
+              let source = CGImageSourceCreateWithData(encodedPNG as CFData, nil),
+              let lazy = CGImageSourceCreateImageAtIndex(source, 0,
+                [kCGImageSourceShouldCache: false] as CFDictionary),
+              lazy.width == image.width, lazy.height == image.height else { return self }
+        var result = self
+        result.image = lazy
+        if let doc = editDocument, doc.marks.isEmpty, !doc.shadow {
+            result.editDocument = try CaptureEditDocument(image: lazy, size: doc.size)
+        }
+        return result
     }
 
     func preparingTransfer() async throws -> Self {
