@@ -51,8 +51,9 @@ enum GitHubSourceUpdate {
                 .appendingPathComponent(UUID().uuidString, isDirectory: true)
             _ = try await run(script, arguments: ["prepare", version, work.path], progress: progress)
             return PreparedSourceUpdate(apply: {
-                // A child process completes replacement and restart after the host quits.
-                _ = try await run(script, arguments: [requireClosed ? "apply-closed" : "apply", version, work.path])
+                // In-app updates must launch in a detached POSIX session so terminating the host app
+                // does not SIGTERM/SIGPIPE the installer before replacement & relaunch finish.
+                _ = try await run(script, arguments: [requireClosed ? "apply-closed" : "apply-detached", version, work.path])
             }, discard: {
                 try? FileManager.default.removeItem(at: work)
             })

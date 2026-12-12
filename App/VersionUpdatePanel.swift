@@ -8,6 +8,7 @@ struct VersionUpdatePanel: View {
     }
 
     private static let releases = [
+        Release(id: "0.2.11", title: "在线更新重启修复", detail: "安装前自动收起版本与更新弹窗，使系统可以正常退出旧版。仍会等待截图、剪辑和电源管理等会话结束。"),
         Release(id: "0.2.10", title: "电源与休眠、手势和钉图修复", detail: "新增出行休眠体检、服务器常驻、内建屏黑屏与合盖管理。拔电和低电量时按设置退出常驻，黑屏前检查唤醒条件，更新等待电源会话结束。修正手势排除、同名状态栏图标和原图改写后钉图误判。"),
         Release(id: "0.2.6", title: "截图、暂存架与桌面操作", detail: "框选后直接钉图或入架，暂存架支持收至屏幕右侧、空格预览与再次钉图。截图、OCR、录屏开始时隐藏工作台。Finder 操作平铺，窗口汇聚铺满可用桌面。修复状态栏图标遗漏和点击，新增双指、三指、五指轻点双击与常用动作。"),
         Release(id: "0.2.5", title: "状态栏图标", detail: "侧栏、工作台、Dock 菜单和图标面板统一使用「状态栏图标」。在快捷操作中也可以用旧名称搜索。"),
@@ -158,5 +159,8 @@ struct VersionUpdatePanel: View {
         }
         .padding(22)
         .frame(width: 530)
+        .onChange(of: updater.isApplying, initial: true) { _, installing in
+            if installing { dismiss() }
+        }
     }
 }

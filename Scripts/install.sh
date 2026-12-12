@@ -90,6 +90,8 @@ if [[ -e "$destination" ]]; then
     bash Scripts/backup-update.sh "$destination" "$app" "$rollback"
     if [[ "$require_closed" == 1 ]]; then
         xcrun swift Scripts/StopForUpdate.swift "$destination" --require-closed
+    elif [[ -n "$online_build" ]]; then
+        xcrun swift Scripts/StopForUpdate.swift "$destination" --online-version "$version"
     else
         xcrun swift Scripts/StopForUpdate.swift "$destination"
     fi

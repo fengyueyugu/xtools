@@ -163,7 +163,32 @@ def environment():
 def stage(message):
     print(message, flush=True)
 
+def prune_stale_cache(max_age_seconds=3600):
+    if not CACHE.is_dir():
+        return
+    now = os.path.getmtime(CACHE)
+    import time
+    now = time.time()
+    for child in CACHE.iterdir():
+        if child.is_dir() and re.fullmatch(r"[0-9A-Fa-f-]{36}", child.name):
+            try:
+                if now - child.stat().st_mtime > max_age_seconds:
+                    shutil.rmtree(child, ignore_errors=True)
+            except OSError:
+                pass
+
+def tail_error_line(log_path):
+    try:
+        lines = [ln.strip() for ln in log_path.read_text(errors="replace").splitlines() if ln.strip()]
+        for ln in reversed(lines[-20:]):
+            if any(k in ln.lower() for k in ("error:", "fatal:", "terminated", "failed", "失败", "不符", "无法")):
+                return ln[:140]
+        return lines[-1][:140] if lines else ""
+    except OSError:
+        return ""
+
 def prepare(version, work):
+    prune_stale_cache()
     number = build(version)
     if installed() >= number:
         raise ValueError("本机已是相同或更高版本")
@@ -187,12 +212,28 @@ def prepare(version, work):
     if (source / "SOURCE_VERSION").read_text().strip() != version or (source / "SOURCE_REVISION").read_text().strip() != commit:
         raise ValueError("源码版本与目标版本不符")
     env = environment()
-    stage("正在本机编译，通常需要几分钟。请保持 XTools 运行。")
-    with (work / "build.log").open("wb") as log:
-        proc = subprocess.run(["/bin/bash", "build.sh"], cwd=source, stdout=log, stderr=subprocess.STDOUT,
-                              env=env, timeout=1800)
-        if proc.returncode != 0:
-            raise RuntimeError("编译未完成，请检查 Xcode、Python 3、Rust 和本机签名配置")
+    stage("正在本机编译（1/4 编译手势核心）…")
+    log_path = work / "build.log"
+    with log_path.open("wb") as log:
+        proc = subprocess.Popen(["/bin/bash", "build.sh"], cwd=source, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, env=env)
+        assert proc.stdout is not None
+        for raw in proc.stdout:
+            log.write(raw)
+            log.flush()
+            text = raw.decode("utf-8", errors="replace")
+            if "XToolsTouch" in text:
+                stage("正在本机编译（2/4 构建扩展与风扇组件）…")
+            elif "XToolsFan" in text:
+                stage("正在本机编译（3/4 编译 Swift 主程序，约需 1 分钟）…")
+            elif "已构建" in text:
+                stage("正在本机编译（4/4 打包校验完成）…")
+        rc = proc.wait(timeout=1800)
+        if rc != 0:
+            detail = tail_error_line(log_path)
+            shutil.copyfile(log_path, CACHE / "last-build-error.log")
+            suffix = f"（{detail}）" if detail else ""
+            raise RuntimeError("编译未完成" + suffix)
         stage("正在核对安装包签名与旧版身份…")
         check_install(source, number, log, env)
 
@@ -208,21 +249,25 @@ def apply(version, work, require_closed):
         raise ValueError("本机版本已变化，请重新检查")
     source = work / "xtools"
     env = environment()
-    with (work / "install.log").open("wb") as log:
+    log_path = work / "install.log"
+    with log_path.open("wb") as log:
         mode = "--online-closed" if require_closed else "--online"
         proc = subprocess.run(["/bin/bash", "Scripts/install.sh", mode, str(number)],
                               cwd=source, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=180)
         if proc.returncode != 0:
+            shutil.copyfile(log_path, CACHE / "last-install-error.log")
             if proc.returncode == 9:
                 raise RuntimeError("旧版仍在运行，已保留原安装。请先完全退出旧版再试。")
-            raise RuntimeError("替换未完成，请重新打开 XTools，检查签名和可用空间")
+            detail = tail_error_line(log_path)
+            suffix = f"（{detail}）" if detail else ""
+            raise RuntimeError("替换未完成" + suffix)
 
 def main(args):
     os.umask(0o077)
     if args == ["check"]:
         print(release(metadata()))
         return
-    if len(args) != 3 or args[0] not in ("prepare", "apply", "apply-closed"):
+    if len(args) != 3 or args[0] not in ("prepare", "apply", "apply-closed", "apply-detached"):
         raise ValueError("需要指定更新步骤和目标版本")
     action, version, directory = args
     build(version)
@@ -236,6 +281,19 @@ def main(args):
         except BaseException:
             shutil.rmtree(work, ignore_errors=True)
             raise
+    elif action == "apply-detached":
+        # Detach into a new POSIX session (setsid) with closed pipes so stopping the host XTools.app
+        # never kills or SIGPIPEs the installer process before replacement & relaunch finish.
+        script_path = str(Path(__file__).resolve())
+        subprocess.Popen(
+            [sys.executable, "-I", "-B", script_path, "apply", version, str(work)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            close_fds=True,
+        )
+        print("DETACHED", flush=True)
     else:
         try:
             apply(version, work, action == "apply-closed")
