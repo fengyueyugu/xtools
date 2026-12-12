@@ -12,6 +12,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 
 REPO = "fengyueyugu/xtools"
@@ -166,8 +167,6 @@ def stage(message):
 def prune_stale_cache(max_age_seconds=3600):
     if not CACHE.is_dir():
         return
-    now = os.path.getmtime(CACHE)
-    import time
     now = time.time()
     for child in CACHE.iterdir():
         if child.is_dir() and re.fullmatch(r"[0-9A-Fa-f-]{36}", child.name):
@@ -285,7 +284,9 @@ def main(args):
         # Detach into a new POSIX session (setsid) with closed pipes so stopping the host XTools.app
         # never kills or SIGPIPEs the installer process before replacement & relaunch finish.
         script_path = str(Path(__file__).resolve())
-        subprocess.Popen(
+        # Keep the worker independent, but report its actual exit code if the
+        # old app is still alive (e.g. a session started during installation).
+        result = subprocess.run(
             [sys.executable, "-I", "-B", script_path, "apply", version, str(work)],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
@@ -293,7 +294,8 @@ def main(args):
             start_new_session=True,
             close_fds=True,
         )
-        print("DETACHED", flush=True)
+        if result.returncode != 0:
+            raise RuntimeError("安装未完成，请保存工作并关闭其他对话框后重试。")
     else:
         try:
             apply(version, work, action == "apply-closed")
