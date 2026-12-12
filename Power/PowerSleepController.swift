@@ -9,6 +9,7 @@ final class PowerSleepController: ObservableObject {
     @Published private(set) var powerSnapshot: PowerSourceSnapshot = .current()
     @Published private(set) var userBlockers: [SleepBlockerItem] = []
     @Published private(set) var systemBlockers: [SleepBlockerItem] = []
+    @Published private(set) var suspendedAgents: [SuspendedLaunchAgent] = []
     @Published private(set) var isScanning = false
     @Published private(set) var statusBanner: String?
     @Published private(set) var statusIsWarning = false
@@ -135,38 +136,143 @@ final class PowerSleepController: ObservableObject {
 
     func quitBlocker(_ item: SleepBlockerItem, force: Bool = false) {
         guard !item.isSystemProcess else { return }
-        if let app = NSRunningApplication(processIdentifier: item.pid) {
-            let ok = force ? app.forceTerminate() : app.terminate()
-            if !ok {
-                let rc = kill(item.pid, force ? SIGKILL : SIGTERM)
-                if rc != 0 && errno == EPERM {
-                    statusBanner = "无权限退出「\(item.displayName)」（PID \(item.pid)），该进程受系统保护或属于其他用户。"
-                    statusIsWarning = true
-                    return
-                }
-            }
-        } else {
-            let rc = kill(item.pid, force ? SIGKILL : SIGTERM)
-            if rc != 0 && errno == EPERM {
-                statusBanner = "无权限退出「\(item.displayName)」（PID \(item.pid)），该进程受系统保护或属于其他用户。"
-                statusIsWarning = true
-                return
+        let currentUID = getuid()
+        var pausedAgentLabels: [String] = []
+
+        // 1. If backed by a user LaunchAgent (KeepAlive), boot it out first so launchd does NOT respawn it.
+        let launchdMap = SleepBlockerScanner.readUserLaunchdPIDMap()
+        var targetPIDs: Set<Int32> = [item.pid]
+        if let appURL = item.appBundleURL {
+            for p in SleepBlockerScanner.userPIDs(inAppBundle: appURL, currentUID: currentUID) {
+                targetPIDs.insert(p)
             }
         }
 
+        var agentLabelsToBootout: Set<String> = []
+        if let label = item.launchAgentLabel {
+            agentLabelsToBootout.insert(label)
+        }
+        for pid in targetPIDs {
+            if let label = launchdMap[pid], !label.hasPrefix("application.") {
+                agentLabelsToBootout.insert(label)
+            }
+        }
+
+        for label in agentLabelsToBootout {
+            let plist = (label == item.launchAgentLabel ? item.launchAgentPlistPath : nil)
+                ?? SleepBlockerScanner.findUserLaunchAgentPlist(label: label)
+            if bootoutUserLaunchAgent(label: label, uid: currentUID) {
+                pausedAgentLabels.append(label)
+                let record = SuspendedLaunchAgent(label: label, plistPath: plist, appDisplayName: item.displayName)
+                if !suspendedAgents.contains(where: { $0.label == label }) {
+                    suspendedAgents.append(record)
+                }
+            }
+        }
+
+        // 2. Quit enclosing macOS host application(s) first so they stop respawning extensions/helpers.
+        if let appURL = item.appBundleURL {
+            let stdPath = appURL.standardizedFileURL.path
+            for running in NSWorkspace.shared.runningApplications {
+                guard let runningURL = running.bundleURL?.standardizedFileURL,
+                      runningURL.path == stdPath || runningURL.path.hasPrefix(stdPath + "/") else { continue }
+                _ = force ? running.forceTerminate() : running.terminate()
+            }
+        } else if let app = NSRunningApplication(processIdentifier: item.pid) {
+            _ = force ? app.forceTerminate() : app.terminate()
+        }
+
+        // 3. Signal all remaining user-owned processes in the same app bundle family.
+        var permissionDenied = false
+        for pid in targetPIDs {
+            let rc = kill(pid, force ? SIGKILL : SIGTERM)
+            if rc != 0 && errno == EPERM {
+                permissionDenied = true
+            }
+        }
+
+        if permissionDenied {
+            statusBanner = "部分进程无权限退出（「\(item.displayName)」），可能受系统保护。"
+            statusIsWarning = true
+        } else if !pausedAgentLabels.isEmpty {
+            statusBanner = "已退出「\(item.displayName)」全组进程并暂停常驻服务（\(pausedAgentLabels.joined(separator: "、"))），防止装包后自动拉起。"
+            statusIsWarning = false
+        } else if targetPIDs.count > 1 {
+            statusBanner = "已向「\(item.displayName)」及 \(targetPIDs.count) 个关联进程发送\(force ? "强制" : "")退出信号。"
+            statusIsWarning = false
+        }
+
+        // 4. Two-stage verification (1.5s & 3.5s) to detect any stubborn respawn before user closes the lid.
         pendingForceCheckTasks[item.pid]?.cancel()
-        let pid = item.pid
-        pendingForceCheckTasks[pid] = Task { @MainActor [weak self] in
+        let watchedPID = item.pid
+        let watchedAppURL = item.appBundleURL
+        pendingForceCheckTasks[watchedPID] = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             guard let self else { return }
             self.scanBlockers()
-            if !force, self.userBlockers.contains(where: { $0.pid == pid }) {
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
+            let stillPresent = self.userBlockers.contains { b in
+                b.pid == watchedPID || (watchedAppURL != nil && b.appBundleURL == watchedAppURL)
+            }
+            if stillPresent {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
                 self.scanBlockers()
-                if let stillIdx = self.userBlockers.firstIndex(where: { $0.pid == pid }) {
-                    self.userBlockers[stillIdx].needsForceQuit = true
+                for idx in self.userBlockers.indices {
+                    let b = self.userBlockers[idx]
+                    if b.pid == watchedPID || (watchedAppURL != nil && b.appBundleURL == watchedAppURL) {
+                        self.userBlockers[idx].needsForceQuit = true
+                    }
                 }
             }
+        }
+    }
+
+    func restoreSuspendedAgents() {
+        let uid = getuid()
+        var restored: [String] = []
+        var remaining: [SuspendedLaunchAgent] = []
+        for agent in suspendedAgents {
+            if let plist = agent.plistPath, bootstrapUserLaunchAgent(plistPath: plist, uid: uid) {
+                restored.append(agent.appDisplayName)
+            } else {
+                remaining.append(agent)
+            }
+        }
+        suspendedAgents = remaining
+        if !restored.isEmpty {
+            statusBanner = "已恢复后台常驻服务：\(restored.joined(separator: "、"))。"
+            statusIsWarning = false
+        }
+    }
+
+    @discardableResult
+    private func bootoutUserLaunchAgent(label: String, uid: uid_t) -> Bool {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        proc.arguments = ["bootout", "gui/\(uid)/\(label)"]
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+            return proc.terminationStatus == 0
+        } catch {
+            return false
+        }
+    }
+
+    @discardableResult
+    private func bootstrapUserLaunchAgent(plistPath: String, uid: uid_t) -> Bool {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        proc.arguments = ["bootstrap", "gui/\(uid)", plistPath]
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+            return proc.terminationStatus == 0
+        } catch {
+            return false
         }
     }
 

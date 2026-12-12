@@ -15,7 +15,8 @@ struct PowerTestsCLI {
         await runPS03ServerAssertion()
         await runPS04BlackoutWakeLogic()
         await runPS05SafetyFallback()
-        print("Power tests passed: PS-01..PS-05 all verified.")
+        await runPS06LaunchAgentParsing()
+        print("Power tests passed: PS-01..PS-06 all verified.")
     }
 
     @MainActor
@@ -106,5 +107,23 @@ struct PowerTestsCLI {
         expect(ctrl.statusIsWarning, "warning banner set on fallback")
         ctrl.shutdown()
         print("PS-05 passed: low-battery safety fallback reverts serverAwake -> travelSleep.")
+    }
+
+    @MainActor
+    static func runPS06LaunchAgentParsing() async {
+        let launchctlOutput = """
+        PID\tStatus\tLabel
+        -\t0\tcom.oplus.O+Connect.uninstall
+        5076\t0\tcom.oplus.dsp.rc
+        99341\t0\tapplication.com.oplus.devicespace.9806902.73093691
+        """
+        let map = SleepBlockerScanner.parseLaunchctlList(launchctlOutput)
+        expect(map[5076] == "com.oplus.dsp.rc", "parses KeepAlive LaunchAgent label for PID 5076")
+        expect(map[99341] == "application.com.oplus.devicespace.9806902.73093691", "parses application label")
+        let enclosing = SleepBlockerScanner.enclosingAppURL(for: "/Applications/wpsoffice.app/Contents/PlugIns/recentfiles.appex/Contents/MacOS/recentfiles")
+        expect(enclosing?.path == "/Applications/wpsoffice.app", "resolves outermost enclosing .app bundle for appex")
+        let enclosingOplus = SleepBlockerScanner.enclosingAppURL(for: "/Applications/O+Connect.app/Contents/Resources/daemon/oplus_remote_service")
+        expect(enclosingOplus?.path == "/Applications/O+Connect.app", "resolves outermost enclosing .app bundle for daemon")
+        print("PS-06 passed: LaunchAgent PID map & outermost .app family resolution verified.")
     }
 }

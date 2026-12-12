@@ -31,9 +31,11 @@ struct PowerSourceSnapshot: Equatable, Sendable {
     let isOnACPower: Bool
     let batteryPercent: Int?
     let hasBattery: Bool
-    let sleepDisabled: Bool
+    let sleepDisabled: Bool?
+    var sourceKnown = true
 
     var powerDescription: String {
+        if !sourceKnown { return "暂时无法读取供电信息" }
         if !hasBattery { return "电源适配器" }
         let source = isOnACPower ? "电源适配器" : "电池供电"
         if let pct = batteryPercent {
@@ -46,17 +48,20 @@ struct PowerSourceSnapshot: Equatable, Sendable {
         var onAC = true
         var batteryPct: Int? = nil
         var hasBat = false
+        var known = false
 
         if let blob = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
            let list = IOPSCopyPowerSourcesList(blob)?.takeRetainedValue() as? [CFTypeRef] {
+            known = true
             for item in list {
-                guard let desc = IOPSGetPowerSourceDescription(blob, item)?.takeUnretainedValue() as? [String: Any] else { continue }
+                guard let desc = IOPSGetPowerSourceDescription(blob, item)?.takeUnretainedValue() as? [String: Any] else { known = false; continue }
                 let type = desc[kIOPSTypeKey as String] as? String
                 if type == (kIOPSInternalBatteryType as String) {
                     hasBat = true
                     if let state = desc[kIOPSPowerSourceStateKey as String] as? String {
                         onAC = (state == (kIOPSACPowerValue as String))
-                    }
+                        if !onAC && state != (kIOPSBatteryPowerValue as String) { known = false }
+                    } else { known = false }
                     if let current = desc[kIOPSCurrentCapacityKey as String] as? Int,
                        let maxCap = desc[kIOPSMaxCapacityKey as String] as? Int,
                        maxCap > 0 {
@@ -71,26 +76,18 @@ struct PowerSourceSnapshot: Equatable, Sendable {
             isOnACPower: onAC,
             batteryPercent: batteryPct,
             hasBattery: hasBat,
-            sleepDisabled: sleepDisabled
+            sleepDisabled: sleepDisabled, sourceKnown: known
         )
     }
 
-    static func readSleepDisabled() -> Bool {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
-        process.arguments = ["-g"]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        do {
-            try process.run()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            guard let text = String(data: data, encoding: .utf8) else { return false }
-            return parseSleepDisabled(from: text)
-        } catch {
-            return false
-        }
+    // Read the same root-domain property directly. A missing property is
+    // unknown, never evidence that sleep is enabled.
+    static func readSleepDisabled() -> Bool? {
+        let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+        guard root != 0 else { return nil }
+        defer { IOObjectRelease(root) }
+        return IORegistryEntryCreateCFProperty(root, "SleepDisabled" as CFString, kCFAllocatorDefault, 0)?
+            .takeRetainedValue() as? Bool
     }
 
     static func parseSleepDisabled(from pmsetOutput: String) -> Bool {
@@ -107,17 +104,35 @@ struct PowerSourceSnapshot: Equatable, Sendable {
     }
 }
 
+struct SuspendedLaunchAgent: Identifiable, Equatable, Sendable {
+    var id: String { label }
+    let label: String
+    let plistPath: String?
+    let appDisplayName: String
+}
+
 struct SleepBlockerItem: Identifiable, Equatable, Sendable {
     var id: String { "\(pid):\(assertionType):\(assertionName)" }
     let pid: Int32
     let processName: String
     let displayName: String
     let bundleIdentifier: String?
+    let appBundleURL: URL?
+    let launchAgentLabel: String?
+    let launchAgentPlistPath: String?
+    let relatedPIDCount: Int
     let assertionType: String
     let assertionName: String
     let durationText: String?
     let isSystemProcess: Bool
     var needsForceQuit: Bool = false
+    var started: UInt64?
+
+    func matchesProcess(_ other: SleepBlockerItem) -> Bool {
+        !isSystemProcess && !other.isSystemProcess && pid > 1 && pid == other.pid &&
+            started != nil && started == other.started && processName == other.processName &&
+            bundleIdentifier == other.bundleIdentifier
+    }
 
     var friendlyReason: String {
         switch assertionType {

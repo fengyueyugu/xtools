@@ -63,6 +63,7 @@ enum SleepBlockerScanner {
             uniquingKeysWith: { first, _ in first }
         )
         let currentUID = getuid()
+        let launchdMap = readUserLaunchdPIDMap()
 
         var userList: [SleepBlockerItem] = []
         var sysList: [SleepBlockerItem] = []
@@ -93,6 +94,7 @@ enum SleepBlockerScanner {
                 let execPath = processPath(for: effectivePID)
                 let procUID = processUID(for: effectivePID)
                 let app = runningApps[effectivePID]
+                let appURL = app?.bundleURL ?? execPath.flatMap { enclosingAppURL(for: $0) }
 
                 let fallbackName = execPath.map { URL(fileURLWithPath: $0).lastPathComponent }
                     ?? (isProxied ? "PID \(effectivePID)" : ((entry["Process Name"] as? String) ?? "PID \(effectivePID)"))
@@ -114,11 +116,29 @@ enum SleepBlockerScanner {
                     app: app
                 )
 
+                var agentLabel: String? = nil
+                var agentPlist: String? = nil
+                var familyCount = 1
+                if !isSys {
+                    if let rawLabel = launchdMap[effectivePID], !rawLabel.hasPrefix("application.") {
+                        agentLabel = rawLabel
+                        agentPlist = findUserLaunchAgentPlist(label: rawLabel)
+                    }
+                    if let appURL {
+                        let family = userPIDs(inAppBundle: appURL, currentUID: currentUID)
+                        familyCount = max(1, family.count)
+                    }
+                }
+
                 let item = SleepBlockerItem(
                     pid: effectivePID,
                     processName: procName,
                     displayName: displayName,
                     bundleIdentifier: bundleID,
+                    appBundleURL: appURL,
+                    launchAgentLabel: agentLabel,
+                    launchAgentPlistPath: agentPlist,
+                    relatedPIDCount: familyCount,
                     assertionType: assertType,
                     assertionName: isProxied ? "经由系统代理 · \(assertName)" : assertName,
                     durationText: nil,
@@ -129,7 +149,9 @@ enum SleepBlockerScanner {
                         sysList.append(item)
                     }
                 } else {
-                    if !userList.contains(where: { $0.pid == item.pid && $0.assertionType == item.assertionType }) {
+                    // Deduplicate by app bundle URL if multiple sub-processes of the same app hold assertions
+                    let sameAppExists = item.appBundleURL != nil && userList.contains(where: { $0.appBundleURL == item.appBundleURL })
+                    if !sameAppExists && !userList.contains(where: { $0.pid == item.pid && $0.assertionType == item.assertionType }) {
                         userList.append(item)
                     }
                 }
@@ -164,7 +186,6 @@ enum SleepBlockerScanner {
                 continue
             }
 
-            // Look ahead one line for "Created for PID: <pid>."
             var effectivePID = outerPID
             var procName = outerName
             var proxied = false
@@ -209,6 +230,10 @@ enum SleepBlockerScanner {
                 processName: procName,
                 displayName: procName,
                 bundleIdentifier: nil,
+                appBundleURL: nil,
+                launchAgentLabel: nil,
+                launchAgentPlistPath: nil,
+                relatedPIDCount: 1,
                 assertionType: matchedType,
                 assertionName: assertName,
                 durationText: durationText,
@@ -221,6 +246,82 @@ enum SleepBlockerScanner {
             }
         }
         return ScanResult(userBlockers: userList, systemBlockers: sysList)
+    }
+
+    /// Parses `launchctl list` output into `[PID: Label]`.
+    static func parseLaunchctlList(_ output: String) -> [Int32: String] {
+        var map: [Int32: String] = [:]
+        for rawLine in output.split(separator: "\n") {
+            let parts = rawLine.split(whereSeparator: { $0.isWhitespace })
+            guard parts.count >= 3, let pid = Int32(parts[0]), pid > 0 else { continue }
+            map[pid] = String(parts[2])
+        }
+        return map
+    }
+
+    static func readUserLaunchdPIDMap() -> [Int32: String] {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        proc.arguments = ["list"]
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = FileHandle.nullDevice
+        do {
+            try proc.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            proc.waitUntilExit()
+            guard let text = String(data: data, encoding: .utf8) else { return [:] }
+            return parseLaunchctlList(text)
+        } catch {
+            return [:]
+        }
+    }
+
+    static func findUserLaunchAgentPlist(label: String) -> String? {
+        let fm = FileManager.default
+        let userDir = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents", isDirectory: true)
+        let direct = userDir.appendingPathComponent("\(label).plist")
+        if fm.fileExists(atPath: direct.path) {
+            return direct.path
+        }
+        if let files = try? fm.contentsOfDirectory(at: userDir, includingPropertiesForKeys: nil) {
+            for file in files where file.pathExtension == "plist" {
+                if let dict = NSDictionary(contentsOf: file) as? [String: Any],
+                   let plistLabel = dict["Label"] as? String,
+                   plistLabel == label {
+                    return file.path
+                }
+            }
+        }
+        let globalDirect = URL(fileURLWithPath: "/Library/LaunchAgents/\(label).plist")
+        if fm.fileExists(atPath: globalDirect.path) {
+            return globalDirect.path
+        }
+        return nil
+    }
+
+    /// Returns all processes owned by `currentUID` whose executable lives inside `appURL`.
+    static func userPIDs(inAppBundle appURL: URL, currentUID: uid_t = getuid()) -> [Int32] {
+        let prefix = appURL.standardizedFileURL.path.hasSuffix("/")
+            ? appURL.standardizedFileURL.path
+            : appURL.standardizedFileURL.path + "/"
+        let byteCount = proc_listallpids(nil, 0)
+        guard byteCount > 0 else { return [] }
+        let capacity = Int(byteCount) / MemoryLayout<pid_t>.size + 64
+        var pids = [pid_t](repeating: 0, count: capacity)
+        let actualBytes = proc_listallpids(&pids, Int32(capacity * MemoryLayout<pid_t>.size))
+        guard actualBytes > 0 else { return [] }
+        let count = Int(actualBytes) / MemoryLayout<pid_t>.size
+
+        var matched: [Int32] = []
+        for i in 0..<count {
+            let pid = pids[i]
+            guard pid > 0, let uid = processUID(for: pid), uid == currentUID else { continue }
+            if let path = processPath(for: pid), path.hasPrefix(prefix) {
+                matched.append(pid)
+            }
+        }
+        return matched
     }
 
     static func processPath(for pid: Int32) -> String? {
@@ -238,7 +339,7 @@ enum SleepBlockerScanner {
         return info.pbi_uid
     }
 
-    /// Finds the enclosing `.app` bundle URL if `execPath` belongs to an app or its embedded extension/helper.
+    /// Finds the outermost enclosing `.app` bundle URL if `execPath` belongs to an app or its embedded extension/helper.
     static func enclosingAppURL(for execPath: String) -> URL? {
         var url = URL(fileURLWithPath: execPath)
         var best: URL? = nil
@@ -267,10 +368,10 @@ enum SleepBlockerScanner {
             if let appURL = enclosingAppURL(for: execPath) {
                 let appName = appURL.deletingPathExtension().lastPathComponent
                 if execPath.contains(".appex/") {
-                    return "\(appName) · \(leaf) 扩展"
+                    return "\(appName)（\(leaf) 扩展）"
                 }
                 if leaf.caseInsensitiveCompare(appName) != .orderedSame {
-                    return "\(appName) · \(leaf)"
+                    return "\(appName)（\(leaf)）"
                 }
                 return appName
             }
@@ -289,7 +390,6 @@ enum SleepBlockerScanner {
         bundleID: String?,
         app: NSRunningApplication?
     ) -> Bool {
-        // Processes owned by root or another user cannot be terminated by an unprivileged user app.
         if let uid, uid != currentUID {
             return true
         }

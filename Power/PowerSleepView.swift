@@ -41,6 +41,24 @@ struct PowerSleepView: View {
                 )
             }
 
+            if !controller.suspendedAgents.isEmpty {
+                HStack(spacing: 10) {
+                    Image(systemName: "pause.circle.fill")
+                        .foregroundStyle(FeatureTint.input)
+                    Text("已暂停 \(controller.suspendedAgents.count) 个常驻服务（\(controller.suspendedAgents.map(\.appDisplayName).joined(separator: "、"))），防止合盖后自动拉起。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("恢复服务") {
+                        controller.restoreSuspendedAgents()
+                    }
+                    .controlSize(.small)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(FeatureTint.input.opacity(0.10), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            }
+
             // 2. Active Mode Content
             if controller.mode == .travelSleep {
                 travelBlockerCard
@@ -246,6 +264,22 @@ struct PowerSleepView: View {
                     Text("PID \(item.pid)")
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.tertiary)
+                    if item.relatedPIDCount > 1 {
+                        Text("共 \(item.relatedPIDCount) 个关联进程")
+                            .font(.caption2)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.primary.opacity(0.06), in: Capsule())
+                            .foregroundStyle(.secondary)
+                    }
+                    if let label = item.launchAgentLabel {
+                        Text("常驻服务 \(label)")
+                            .font(.caption2)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.orange.opacity(0.14), in: Capsule())
+                            .foregroundStyle(.orange)
+                    }
                 }
                 Text(item.assertionName.isEmpty ? item.friendlyReason : "\(item.friendlyReason) · \(item.assertionName)")
                     .font(.caption)
@@ -255,14 +289,14 @@ struct PowerSleepView: View {
             }
             Spacer(minLength: 8)
             if item.needsForceQuit {
-                Button("强制退出", role: .destructive) {
+                Button("强制退出整组", role: .destructive) {
                     controller.quitBlocker(item, force: true)
                 }
                 .controlSize(.small)
                 .buttonStyle(.borderedProminent)
                 .tint(.red)
             } else {
-                Button("退出") {
+                Button(item.relatedPIDCount > 1 || item.launchAgentLabel != nil ? "退出整组" : "退出") {
                     controller.quitBlocker(item, force: false)
                 }
                 .controlSize(.small)
