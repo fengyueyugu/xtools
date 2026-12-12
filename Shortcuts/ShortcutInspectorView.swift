@@ -311,6 +311,7 @@ extension ShortcutReviewTarget {
         case .recognizeRegion: .recognition
         case .repeatCapture: .repeatArea
         case .showFrontAppShortcuts: .frontApp
+        case .toggleMenuBar: .menuBar
         case .restoreWorkspace: .workspace(command.workspaceID)
         }
     }

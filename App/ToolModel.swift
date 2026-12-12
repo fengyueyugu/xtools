@@ -78,6 +78,7 @@ struct PermissionStatus {
         case .recording: return .recording
         case .actions: return .settings
         case .frontApp: return .shortcuts
+        case .menuBar: return .menuBar
         case .recognition: return .ocr
         case .repeatArea: return .screenshots
         case .workspace: return .windowGather
@@ -236,6 +237,12 @@ struct PermissionStatus {
             guard self.hasExternalApp?() == true else { return .blocked("请先切换到要速查的应用") }
             show()
             return .dispatched("已打开当前应用快捷键速查")
+        }
+        toolCommandDispatcher.onToggleMenuBar = { [weak self] in
+            guard let self, let toggle = self.toggleMenuBar else { return .blocked("菜单栏面板尚未就绪。") }
+            guard !self.screenshots.busy else { return .busy("请先完成当前屏幕操作。") }
+            toggle()
+            return .dispatched("已切换菜单栏面板")
         }
         windowGather.affectedBindingsForWorkspace = { [weak self] templateID in
             var affected: [String] = []

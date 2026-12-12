@@ -7,6 +7,13 @@ import AppKit
     private var recovery: Task<Void, Never>?
     private var visibility: NSKeyValueObservation?
     private var observers: [NSObjectProtocol] = []
+    private var layoutObservers: [NSObjectProtocol] = []
+    private var layoutCheck: Task<Void, Never>?
+    private var overflowTab: StatusOverflowTab?
+    private var capturing = false
+    private var attachmentChecked = false
+    private static let entryName = "XTools.Primary"
+    var overflowClicked: ((NSWindow, Bool) -> Void)?
     private var recording = false
     private var showDot = false
     var clicked: ((NSStatusBarButton) -> Void)?
@@ -18,7 +25,13 @@ import AppKit
 
     func start() {
         guard item == nil else { return }
-        preferences.restoreEntry = { [weak self] in self?.replace(requested: true) }
+        preferences.restoreEntry = { [weak self] in
+            guard let self else { return }
+            self.assess()
+            if self.preferences.presence == .hidden || self.preferences.presence == .unconfirmed {
+                self.replace(requested: true)
+            }
+        }
         preferences.refreshEntry = { [weak self] in self?.refresh() }
         preferences.onGlyphChange = { [weak self] in self?.render() }
         let center = NSWorkspace.shared.notificationCenter
@@ -32,12 +45,31 @@ import AppKit
                 Task { @MainActor in self?.refresh(afterHostChange: true) }
             })
         }
+        for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification,
+                     NSWorkspace.didTerminateApplicationNotification] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.scheduleAssessment() }
+            })
+        }
+        for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification, NSWindow.didChangeScreenNotification] {
+            layoutObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                MainActor.assumeIsolated {
+                    guard let self, let window = note.object as? NSWindow, window === self.item?.button?.window else { return }
+                    self.scheduleAssessment()
+                }
+            })
+        }
         replace(requested: false)
     }
 
     func stop() {
         for token in observers { NSWorkspace.shared.notificationCenter.removeObserver(token) }
         observers.removeAll()
+        for token in layoutObservers { NotificationCenter.default.removeObserver(token) }
+        layoutObservers.removeAll()
+        layoutCheck?.cancel()
+        overflowTab?.close()
+        overflowTab = nil
         recovery?.cancel()
         visibility = nil
         if let item { NSStatusBar.system.removeStatusItem(item) }
@@ -49,7 +81,8 @@ import AppKit
         visibility = nil
         if let item { NSStatusBar.system.removeStatusItem(item) }
         let next = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        next.autosaveName = "XTools.Primary"
+        attachmentChecked = false
+        next.autosaveName = Self.entryName
         item = next
         if requested { next.isVisible = true }
         visibility = next.observe(\.isVisible, options: [.new]) { [weak self] _, _ in
@@ -63,6 +96,19 @@ import AppKit
         recording = active
         showDot = active && showIndicator
         render()
+    }
+
+    func setCapturing(_ value: Bool) {
+        capturing = value
+        assess()
+    }
+
+    private func scheduleAssessment() {
+        layoutCheck?.cancel()
+        layoutCheck = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            self?.assess()
+        }
     }
 
     private func render() {
@@ -101,18 +147,52 @@ import AppKit
             if retry && item.isVisible && (item.button == nil || item.statusBar == nil) {
                 self.replace(requested: false, retry: false)
             } else {
+                self.attachmentChecked = true
                 if item.button?.image == nil { self.render() }
                 self.assess()
             }
         }
     }
 
+    // On macOS 26 Control Center may host the entire item. The local AppKit
+    // button can then have no window or zero bounds even after attachment.
+    private func hostedFrame() -> CGRect? {
+        guard CGPreflightScreenCaptureAccess(),
+              let rows = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements],
+                                                    kCGNullWindowID) as? [[String: Any]] else { return nil }
+        let level = Int(CGWindowLevelForKey(.statusWindow))
+        for row in rows {
+            guard row[kCGWindowLayer as String] as? Int == level,
+                  row[kCGWindowName as String] as? String == Self.entryName,
+                  let raw = row[kCGWindowBounds as String] as? [String: Any],
+                  let bounds = CGRect(dictionaryRepresentation: raw as CFDictionary),
+                  let frame = StatusOverflowLayout.appKitFrame(bounds, displays: preferences.displays) else { continue }
+            return frame
+        }
+        return nil
+    }
+
     private func assess() {
         guard let item else { return }
-        let frame = item.button.flatMap { button in
+        var frame = item.button.flatMap { button in
             button.window.map { $0.convertToScreen(button.convert(button.bounds, to: nil)) }
         }
-        preferences.updatePresence(Self.presence(visible: item.isVisible, frame: frame, displays: preferences.displays))
+        if item.isVisible && attachmentChecked && ((frame?.width ?? 0) <= 1 || (frame?.height ?? 0) <= 1) {
+            frame = hostedFrame()
+        }
+        let state = Self.presence(visible: item.isVisible, frame: frame, displays: preferences.displays)
+        preferences.updatePresence(state)
+        guard let screen = StatusOverflowLayout.display(for: frame, on: preferences.displays, presence: state,
+            enabled: preferences.showOverflowTab, capturing: capturing || recording, settled: attachmentChecked) else {
+            if overflowTab?.isVisible == true { overflowTab?.orderOut(nil) }
+            return
+        }
+        if overflowTab == nil {
+            let tab = StatusOverflowTab(preferences: preferences)
+            tab.onClick = { [weak self] window, menu in self?.overflowClicked?(window, menu) }
+            overflowTab = tab
+        }
+        overflowTab?.show(on: screen, image: Self.icon(chevrons: preferences.showChevrons))
     }
 
     static func presence(visible: Bool, frame: CGRect?, displays: [MenuBarDisplay]) -> StatusItemPresence {

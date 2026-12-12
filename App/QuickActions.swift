@@ -130,6 +130,7 @@ private struct QuickActionList: View {
                 list.append(command(.restoreWorkspace(template.id), title: "恢复工作区 · " + template.name, icon: "macwindow.on.rectangle"))
             }
         }
+        list.append(command(.toggleMenuBar, title: "展开菜单栏图标", icon: "menubar.rectangle"))
         list.append(QuickAction("learn", "测试手势", "hand.tap", run: model.showTest))
         for page in ToolPage.allCases {
             list.append(QuickAction("page." + page.rawValue, "打开" + page.title, page.icon) { navigate(page) })

@@ -48,6 +48,7 @@ final class ToolCommandDispatcher {
     var onRepeatCapture: (() -> ToolCommandOutcome)?
     var onRestoreWorkspace: ((UUID) -> ToolCommandOutcome)?
     var onShowFrontAppShortcuts: (() -> ToolCommandOutcome)?
+    var onToggleMenuBar: (() -> ToolCommandOutcome)?
 
     @discardableResult
     func dispatch(_ command: XToolsCommand, context: ToolCommandContext) -> ToolCommandOutcome {
@@ -82,6 +83,8 @@ final class ToolCommandDispatcher {
             return onRestoreWorkspace?(id) ?? .missingTemplate(id)
         case .showFrontAppShortcuts:
             return onShowFrontAppShortcuts?() ?? .blocked("快捷键速查模块尚未就绪。")
+        case .toggleMenuBar:
+            return onToggleMenuBar?() ?? .blocked("菜单栏面板尚未就绪。")
         }
     }
 }

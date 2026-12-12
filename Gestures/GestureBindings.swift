@@ -135,6 +135,7 @@ enum XToolsCommandKind: String, Codable, CaseIterable, Hashable, Sendable {
     case repeatCapture
     case restoreWorkspace
     case showFrontAppShortcuts
+    case toggleMenuBar
 }
 
 struct XToolsCommand: Hashable, Codable, Sendable {
@@ -149,6 +150,7 @@ struct XToolsCommand: Hashable, Codable, Sendable {
     static let recognizeRegion = XToolsCommand(kind: .recognizeRegion)
     static let repeatCapture = XToolsCommand(kind: .repeatCapture)
     static let showFrontAppShortcuts = XToolsCommand(kind: .showFrontAppShortcuts)
+    static let toggleMenuBar = XToolsCommand(kind: .toggleMenuBar)
     static func restoreWorkspace(_ id: UUID) -> XToolsCommand {
         XToolsCommand(kind: .restoreWorkspace, workspaceID: id)
     }
@@ -157,7 +159,7 @@ struct XToolsCommand: Hashable, Codable, Sendable {
         switch kind {
         case .restoreWorkspace:
             return workspaceID != nil
-        case .recognizeRegion, .repeatCapture, .showFrontAppShortcuts:
+        case .recognizeRegion, .repeatCapture, .showFrontAppShortcuts, .toggleMenuBar:
             return workspaceID == nil
         }
     }
@@ -168,6 +170,7 @@ struct XToolsCommand: Hashable, Codable, Sendable {
         case .repeatCapture: return "重复上次截图"
         case .restoreWorkspace: return "恢复工作区"
         case .showFrontAppShortcuts: return "当前应用快捷键速查"
+        case .toggleMenuBar: return "展开或收起菜单栏图标"
         }
     }
 }

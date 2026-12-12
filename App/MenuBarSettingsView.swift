@@ -13,7 +13,14 @@ struct MenuBarSettingsView: View {
                 HStack {
                     Label("XTools 菜单栏入口", systemImage: "menubar.rectangle").font(.headline)
                     Spacer()
-                    Button("恢复图标") { preferences.restoreEntry?() }
+                    if preferences.presence == .obscured || preferences.presence == .registered {
+                        Button("展开菜单栏") {
+                            if let display = preferences.displays.first(where: { $0.id == preferences.selectedDisplay })
+                                ?? preferences.displays.first { preview(display) }
+                        }
+                    } else {
+                        Button("恢复图标") { preferences.restoreEntry?() }
+                    }
                     Button("打开系统设置") {
                         if let url = URL(string: "x-apple.systempreferences:com.apple.ControlCenter-Settings.extension") {
                             NSWorkspace.shared.open(url)
@@ -23,12 +30,19 @@ struct MenuBarSettingsView: View {
                 Toggle("在 XTools 图标内显示双箭头", isOn: Binding(
                     get: { preferences.showChevrons }, set: preferences.setChevrons))
                     .toggleStyle(.switch).controlSize(.small)
+                Toggle("图标被挤出时，在屏幕顶部显示备用按钮", isOn: Binding(
+                    get: { preferences.showOverflowTab }, set: preferences.setOverflowTab))
+                    .toggleStyle(.switch).controlSize(.small)
                 Text(preferences.presence.text).font(.callout).fixedSize(horizontal: false, vertical: true)
-                if #available(macOS 26.0, *) {
+                if preferences.showOverflowTab && [.obscured, .unconfirmed].contains(preferences.presence) {
+                    Text("拖动顶部按钮可调整位置，左键展开图标，右键打开工具菜单。")
+                        .font(.caption).workbenchSecondaryText()
+                }
+                if #available(macOS 26.0, *), preferences.presence != .obscured {
                     Text("系统设置 → 菜单栏 → 允许在菜单栏中显示，确认已开启 XTools。")
                         .font(.caption).workbenchSecondaryText()
                 }
-                Text("图标不依赖应用数量。左键展开，右键打开工具菜单。看不到时，从 Dock 打开工作台 → 展开菜单栏。")
+                Text("也可右键点击 Dock 中的 XTools，选择「展开菜单栏图标」，或在下方设置全局快捷键。")
                     .font(.caption).workbenchSecondaryText().fixedSize(horizontal: false, vertical: true)
             }
             .padding(15)

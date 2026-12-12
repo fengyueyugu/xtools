@@ -183,35 +183,37 @@ func runHK04() {
     let chord1 = ShortcutChord(keyCode: 15, modifiers: [.command, .option])
     let wsID = UUID()
     let b1 = ToolCommandHotKeyBinding(command: .restoreWorkspace(wsID), chord: chord1)
+    let menu = ToolCommandHotKeyBinding(command: .toggleMenuBar, chord: ShortcutChord(keyCode: 46, modifiers: [.command, .option]))
     let hk1 = ToolCommandHotKeys(defaults: defaults, registrar: mock1)
-    try! hk1.replace([b1])
+    try! hk1.replace([b1, menu])
     hk1.shutdown()
 
     // Simulated restart reloads persisted bindings
     let mock2 = MockHotKeyRegistrar()
     let hk2 = ToolCommandHotKeys(defaults: defaults, registrar: mock2)
     hk2.loadPersisted()
-    expect(hk2.bindings == [b1] && mock2.registered.count == 1, "persisted hotkeys restored on restart")
+    expect(hk2.bindings == [b1, menu] && mock2.registered.count == 2, "workspace and menu hotkeys restored on restart")
 
     // Missing template returns .missingTemplate
     let dispatcher = ToolCommandDispatcher()
     let res = dispatcher.dispatch(.restoreWorkspace(wsID), context: ToolCommandContext(source: .hotkey, isSecureInputEnabled: false))
     expect(res == .missingTemplate(wsID), "missing template yields explicit outcome")
     hk2.shutdown()
-    print("HK-04 passed: persistence across restart, 4 built-in commands & missing workspace template routing.")
+    print("HK-04 passed: persistence across restart, menu hotkey & missing workspace template routing.")
 }
 
 @MainActor
 func runHK05() {
-    // Offline 5/5 single-trigger verification for all 4 commands + zero on blocked modes
+    // Offline single-trigger verification for every command, with zero triggers in blocked modes.
     let dispatcher = ToolCommandDispatcher()
     var counts: [XToolsCommandKind: Int] = [:]
     dispatcher.onRecognizeRegion = { counts[.recognizeRegion, default: 0] += 1; return .dispatched("ocr") }
     dispatcher.onRepeatCapture = { counts[.repeatCapture, default: 0] += 1; return .dispatched("repeat") }
     dispatcher.onRestoreWorkspace = { _ in counts[.restoreWorkspace, default: 0] += 1; return .dispatched("ws") }
     dispatcher.onShowFrontAppShortcuts = { counts[.showFrontAppShortcuts, default: 0] += 1; return .dispatched("qs") }
+    dispatcher.onToggleMenuBar = { counts[.toggleMenuBar, default: 0] += 1; return .dispatched("menu") }
 
-    let cmds: [XToolsCommand] = [.recognizeRegion, .repeatCapture, .restoreWorkspace(UUID()), .showFrontAppShortcuts]
+    let cmds: [XToolsCommand] = [.recognizeRegion, .repeatCapture, .restoreWorkspace(UUID()), .showFrontAppShortcuts, .toggleMenuBar]
     for cmd in cmds {
         for _ in 0..<5 {
             _ = dispatcher.dispatch(cmd, context: ToolCommandContext(source: .gesture, isPreviewMode: false, isFrontmostValid: true, isSecureInputEnabled: false))
@@ -224,7 +226,7 @@ func runHK05() {
     for kind in XToolsCommandKind.allCases {
         expect(counts[kind] == 5, "\(kind) must trigger exactly 5/5 times")
     }
-    print("HK-05 passed: 4 commands x 5/5 triggers, 0 on blocked modes (hardware checklist in LiveChecklist.md).")
+    print("HK-05 passed: \(cmds.count) commands x 5/5 triggers, 0 on blocked modes (hardware checklist in LiveChecklist.md).")
 }
 
 MainActor.assumeIsolated {

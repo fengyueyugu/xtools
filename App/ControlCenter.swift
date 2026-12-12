@@ -230,6 +230,11 @@ struct ControlCenter: View {
         case .menuBar:
             MenuBarSettingsView(preferences: model.menuBarPreferences, trusted: model.trusted,
                                 authorize: model.requestAccessibility, preview: { model.previewMenuBar?($0) })
+            SettingsCard(title: "全局快捷键") {
+                ToolCommandHotKeyRow(hotKeys: model.toolCommandHotKeys, title: "展开菜单栏",
+                                     caption: "在任意应用中打开或收起图标面板", symbol: "menubar.rectangle",
+                                     command: .toggleMenuBar)
+            }
         case .gestures:
             HStack {
                 Text(model.status(for: .gestures)).font(.callout).foregroundStyle(.secondary)

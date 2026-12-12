@@ -261,6 +261,7 @@ struct GestureBindingEditor: View {
             Text("重复上次截图").tag(XToolsCommandKind.repeatCapture)
             Text("恢复工作区").tag(XToolsCommandKind.restoreWorkspace)
             Text("当前应用快捷键速查").tag(XToolsCommandKind.showFrontAppShortcuts)
+            Text(XToolsCommand.toggleMenuBar.label).tag(XToolsCommandKind.toggleMenuBar)
         }
         if draft.toolCommand.kind == .restoreWorkspace {
             let templates = Self.loadWorkspaceChoices()

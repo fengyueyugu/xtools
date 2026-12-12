@@ -16,6 +16,7 @@ import Combine
     private let actions = QuickActionPanel()
     private let notices = ActionFeedback()
     private var shelfObservation: AnyCancellable?
+    private var captureObservation: AnyCancellable?
     private lazy var frontAppShortcutPanel = FrontAppShortcutPanel { [weak self] chord in
         guard let self else { return }
         self.model.query(chord)
@@ -27,6 +28,18 @@ import Combine
         DispatchQueue.global(qos: .background).async { TemporaryMedia.afterLaunch() }
         installApplicationMenu()
         statusItem.clicked = { [weak self] in self?.statusItemClicked($0) }
+        statusItem.overflowClicked = { [weak self] window, showMenu in
+            guard let self else { return }
+            if showMenu {
+                self.popUpToolMenu(on: window.screen)
+            } else {
+                self.activeStatusMenuScreen = nil
+                self.menuBarExpansion.toggle(on: window.screen, anchor: window.frame)
+            }
+        }
+        captureObservation = model.screenshots.$busy.removeDuplicates().sink { [weak self] busy in
+            self?.statusItem.setCapturing(busy)
+        }
         let menu = NSMenu(title: "XTools")
         menu.delegate = self
         statusMenu = menu
@@ -179,6 +192,13 @@ import Combine
         windows.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         NSApp.windowsMenu = windows
         NSApp.mainMenu = main
+    }
+
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let menu = NSMenu()
+        menu.addItem(withTitle: "展开菜单栏图标", action: #selector(toggleMenuBar), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "菜单栏设置…", action: #selector(showMenuBarSettings), keyEquivalent: "").target = self
+        return menu
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -393,15 +413,19 @@ import Combine
 
     @objc private func statusItemClicked(_ button: NSStatusBarButton) {
         let event = NSApp.currentEvent
-        let clickPoint = NSEvent.mouseLocation
-        activeStatusMenuScreen = screenAtPoint(clickPoint) ?? button.window?.screen
         if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
-            menuBarExpansion.close()
-            statusMenu?.popUp(positioning: nil, at: clickPoint, in: nil)
+            popUpToolMenu(on: screenAtPoint(NSEvent.mouseLocation) ?? button.window?.screen)
         } else {
             activeStatusMenuScreen = nil
             menuBarExpansion.toggle(statusButton: button, event: event)
         }
+    }
+
+    private func popUpToolMenu(on screen: NSScreen?) {
+        activeStatusMenuScreen = screen
+        defer { activeStatusMenuScreen = nil }
+        menuBarExpansion.close()
+        statusMenu?.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
     }
 
     @objc private func toggleMenuBar() { menuBarExpansion.toggle(on: currentInteractionScreen()) }

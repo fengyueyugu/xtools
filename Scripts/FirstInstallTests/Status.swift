@@ -25,6 +25,46 @@ extension FirstInstallTests {
         precondition(state(910) == .registered && state(700) == .obscured && state(811) == .obscured)
         precondition(state(951, visible: false) == .hidden)
         precondition(XToolsStatusItem.presence(visible: true, frame: nil, displays: [display]) == .unconfirmed)
+        // Real 1470pt display. AppKit kept isVisible=true even after recreating the item.
+        let air = MenuBarDisplay(id: "builtin", name: "Built-in", frame: display.frame,
+            visibleFrame: CGRect(x: 0, y: 65, width: 1470, height: 858), bounds: display.bounds, barHeight: 33,
+            rightOfNotch: CGRect(x: 825, y: 924, width: 645, height: 32))
+        let external = MenuBarDisplay(id: "external", name: "External", frame: CGRect(x: -1920, y: -360, width: 1920, height: 1080),
+            visibleFrame: CGRect(x: -1920, y: -360, width: 1920, height: 1056),
+            bounds: CGRect(x: -1920, y: 236, width: 1920, height: 1080), barHeight: 24, rightOfNotch: nil)
+        let displays = [external, air]
+        func fallback(x: CGFloat, visible: Bool = true, capturing: Bool = false) -> MenuBarDisplay? {
+            let frame = CGRect(x: x, y: 923, width: 38, height: 33)
+            let status = XToolsStatusItem.presence(visible: visible, frame: frame, displays: displays)
+            return StatusOverflowLayout.display(for: frame, on: displays, presence: status,
+                                                enabled: preferences.showOverflowTab, capturing: capturing)
+        }
+        precondition(fallback(x: 672) == air && fallback(x: 624) == air)
+        precondition(fallback(x: 900) == nil && fallback(x: 672, visible: false) == nil)
+        precondition(fallback(x: 672, capturing: true) == nil)
+        precondition(StatusOverflowLayout.display(for: nil, on: displays, presence: .unconfirmed, enabled: true, capturing: false) == nil)
+        let host = StatusOverflowLayout.appKitFrame(CGRect(x: 624, y: 0, width: 38, height: 33), displays: displays)
+        precondition(host == CGRect(x: 624, y: 923, width: 38, height: 33))
+        precondition(XToolsStatusItem.presence(visible: true, frame: host, displays: displays) == .obscured)
+        precondition(StatusOverflowLayout.appKitFrame(CGRect(x: -300, y: 236, width: 32, height: 24), displays: displays)
+            == CGRect(x: -300, y: 696, width: 32, height: 24))
+        precondition(StatusOverflowLayout.display(for: nil, on: [air], presence: .unconfirmed, enabled: true,
+                                                  capturing: false, settled: true) == air)
+        precondition(StatusOverflowLayout.display(for: nil, on: [air], presence: .hidden, enabled: true,
+                                                  capturing: false, settled: true) == nil)
+        for target in displays {
+            for position: CGFloat in [-0.1, 0, 0.5, 1, 2] {
+                let frame = StatusOverflowLayout.frame(on: target, position: position)
+                precondition(target.visibleFrame.contains(frame))
+                precondition(frame.maxY <= target.frame.maxY - target.barHeight)
+            }
+        }
+        preferences.saveTabPosition(0.75, on: air)
+        preferences.setOverflowTab(false)
+        precondition(fallback(x: 672) == nil)
+        let restored = MenuBarPreferences(defaults: defaults)
+        precondition(!restored.showOverflowTab && restored.tabPosition(on: air) == 0.75 && restored.tabPosition(on: external) == 0.5)
+        print("PASS: overflow button, hidden and capture states, layout recovery, per-screen clamping and persistence")
         print("PASS: compact glyph, macOS 26/27 defaults, independent user preference, M2 Air notch, hidden and unconfirmed slots")
     }
 }

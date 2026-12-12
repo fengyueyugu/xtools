@@ -89,6 +89,7 @@ extension ExperienceTests {
             (.screenshots, .screenshots), (.recording, .recording), (.actions, .settings),
             (.gesture(rule), .gestures), (.command(.recognizeRegion), .ocr),
             (.command(.showFrontAppShortcuts), .shortcuts), (.command(.repeatCapture), .screenshots),
+            (.command(.toggleMenuBar), .menuBar),
             (.command(.restoreWorkspace(workspace)), .windowGather)
         ]
         for (target, page) in expected {

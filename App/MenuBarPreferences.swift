@@ -67,10 +67,10 @@ enum StatusItemPresence: Equatable {
 
     var text: String {
         switch self {
-        case .registered: "XTools 已注册菜单栏图标。若仍看不到，请检查系统显示设置与刘海右侧空间。"
-        case .hidden: "XTools 图标当前隐藏。请点「恢复图标」，并检查系统设置是否允许显示。"
-        case .unconfirmed: "尚未确认图标位置。可尝试恢复图标，或直接使用下方预览。"
-        case .obscured: "图标可能被刘海遮挡或挤出屏幕。可在系统设置中减少其他常驻图标。"
+        case .registered: "XTools 图标已注册。左键展开图标，右键打开工具菜单。"
+        case .hidden: "XTools 图标已隐藏。需要时可恢复图标或在系统设置中允许显示。"
+        case .unconfirmed: "系统未返回图标位置。可启用顶部备用按钮，或直接展开菜单栏。"
+        case .obscured: "菜单栏空间不足，XTools 图标已被挤出。可在系统设置中减少常驻图标，腾出空间后自动切回。"
         }
     }
 }
@@ -88,6 +88,22 @@ enum StatusItemPresence: Equatable {
     var onGlyphChange: (() -> Void)?
     @Published private(set) var presence: StatusItemPresence = .unconfirmed
     @Published private(set) var showChevrons: Bool
+    @Published private(set) var showOverflowTab: Bool
+
+    func setOverflowTab(_ enabled: Bool) {
+        showOverflowTab = enabled
+        defaults.set(enabled, forKey: "menuBar.showOverflowTab")
+        refreshEntry?()
+    }
+
+    func tabPosition(on display: MenuBarDisplay) -> CGFloat {
+        let saved = defaults.object(forKey: "menuBar.tabPosition." + display.id) as? Double
+        return saved.map { CGFloat($0) } ?? 0.5
+    }
+
+    func saveTabPosition(_ position: CGFloat, on display: MenuBarDisplay) {
+        defaults.set(Double(min(1, max(0, position))), forKey: "menuBar.tabPosition." + display.id)
+    }
 
     static func defaultChevrons(systemMajor: Int) -> Bool { systemMajor < 27 }
 
@@ -103,6 +119,7 @@ enum StatusItemPresence: Equatable {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        showOverflowTab = defaults.object(forKey: "menuBar.showOverflowTab") as? Bool ?? true
         showChevrons = defaults.object(forKey: "menuBar.showChevrons") as? Bool
             ?? Self.defaultChevrons(systemMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion)
         settings = defaults.data(forKey: Self.key).flatMap {

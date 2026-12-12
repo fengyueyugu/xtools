@@ -101,13 +101,17 @@ struct MenuBarExpansionLayout {
         }
     }
 
-    func toggle(on screen: NSScreen?) {
+    func toggle(on screen: NSScreen?, anchor: CGRect? = nil) {
         if panel?.isVisible == true {
             close()
             return
         }
         guard let screen = screen ?? NSScreen.main, let display = MenuBarDisplay(screen: screen) else { return }
-        preview(display)
+        if let anchor {
+            show(at: Placement(display: display, x: anchor.midX, statusItemArea: anchor))
+        } else {
+            preview(display)
+        }
     }
 
     func preview(_ display: MenuBarDisplay) {
@@ -216,7 +220,11 @@ struct MenuBarExpansionLayout {
     private func layoutPanel() {
         guard let placement, let panel else { return }
         let display = placement.display
-        let layout = MenuBarExpansionLayout(screen: display.frame, visible: display.visibleFrame,
+        var available = display.visibleFrame
+        if let anchor = placement.statusItemArea, anchor.minY < available.maxY {
+            available.size.height = max(1, anchor.minY - available.minY)
+        }
+        let layout = MenuBarExpansionLayout(screen: display.frame, visible: available,
                                             barHeight: display.barHeight, anchorX: placement.x,
                                             itemCount: state.entries.count, hasNotice: state.notice != nil)
         state.columns = layout.columns
