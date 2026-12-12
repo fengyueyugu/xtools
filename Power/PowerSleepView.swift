@@ -273,7 +273,14 @@ struct PowerSleepView: View {
     }
 
     private func appIcon(for item: SleepBlockerItem) -> NSImage? {
-        NSRunningApplication(processIdentifier: item.pid)?.icon
+        if let icon = NSRunningApplication(processIdentifier: item.pid)?.icon {
+            return icon
+        }
+        if let execPath = SleepBlockerScanner.processPath(for: item.pid),
+           let appURL = SleepBlockerScanner.enclosingAppURL(for: execPath) {
+            return NSWorkspace.shared.icon(forFile: appURL.path)
+        }
+        return nil
     }
 
     // MARK: - Server Mode: Keep-Awake & Privacy Policy

@@ -25,12 +25,16 @@ struct PowerTestsCLI {
         Listed by owning process:
            pid 371(powerd): [0x0002c747000187aa] 00:17:35 PreventUserIdleSystemSleep named: "Powerd - Prevent sleep while display is on"
            pid 428(WindowServer): [0x0002c747000987a6] 00:00:09 UserIsActive named: "tickle"
+           pid 433(runningboardd): [0x0002cefd00018a79] 00:00:00 PreventUserIdleSystemSleep named: "extension<com.kingsoft.wpsoffice.mac.recentfiles[config:ABC]>"
+            Created for PID: 93044.
            pid 4821(ToDesk): [0x0002c747000187bb] 02:14:05 PreventUserIdleSystemSleep named: "Remote desktop session"
            pid 5109(OPPO Connect): [0x0002c747000187cc] 00:47:12 PreventSystemSleep named: "Screen mirror"
            pid 99(backupd): [0x0002c747000187dd] 00:05:00 PreventUserIdleSystemSleep named: "Time Machine"
         """
         let res = SleepBlockerScanner.parsePmsetAssertions(sample)
-        expect(res.userBlockers.count == 2, "expected 2 user blockers, got \(res.userBlockers.count)")
+        expect(res.userBlockers.count == 3, "expected 3 user blockers (incl. proxied WPS extension), got \(res.userBlockers.count)")
+        expect(res.userBlockers.contains { $0.pid == 93044 && $0.processName.contains("wpsoffice") }, "runningboardd proxy resolved to PID 93044")
+        expect(!res.userBlockers.contains { $0.pid == 433 }, "runningboardd PID 433 never exposed as killable user app")
         expect(res.userBlockers.contains { $0.processName == "ToDesk" && $0.pid == 4821 }, "ToDesk detected")
         expect(res.userBlockers.contains { $0.processName == "OPPO Connect" && $0.pid == 5109 }, "OPPO Connect detected")
         expect(res.systemBlockers.count == 2, "powerd & backupd classified as system blockers")

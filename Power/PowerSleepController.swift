@@ -136,13 +136,22 @@ final class PowerSleepController: ObservableObject {
     func quitBlocker(_ item: SleepBlockerItem, force: Bool = false) {
         guard !item.isSystemProcess else { return }
         if let app = NSRunningApplication(processIdentifier: item.pid) {
-            if force {
-                _ = app.forceTerminate()
-            } else {
-                _ = app.terminate()
+            let ok = force ? app.forceTerminate() : app.terminate()
+            if !ok {
+                let rc = kill(item.pid, force ? SIGKILL : SIGTERM)
+                if rc != 0 && errno == EPERM {
+                    statusBanner = "无权限退出「\(item.displayName)」（PID \(item.pid)），该进程受系统保护或属于其他用户。"
+                    statusIsWarning = true
+                    return
+                }
             }
         } else {
-            kill(item.pid, force ? SIGKILL : SIGTERM)
+            let rc = kill(item.pid, force ? SIGKILL : SIGTERM)
+            if rc != 0 && errno == EPERM {
+                statusBanner = "无权限退出「\(item.displayName)」（PID \(item.pid)），该进程受系统保护或属于其他用户。"
+                statusIsWarning = true
+                return
+            }
         }
 
         pendingForceCheckTasks[item.pid]?.cancel()
