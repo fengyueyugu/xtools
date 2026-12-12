@@ -102,6 +102,12 @@ struct WorkbenchHome: View {
             }
             if showWorkspaces {
                 section("项目桌面", symbol: "macwindow.on.rectangle") {
+                    if windows.undoBatch != nil {
+                        row("已恢复工作区", "30 秒内可撤销未再移动的窗口", "arrow.uturn.backward") {
+                            Button("撤销移动") { Task { await windows.undoWorkspaceMove() } }.disabled(windows.isBusy)
+                        }
+                        SettingsDivider()
+                    }
                     if templates.isEmpty {
                         row("保存常用布局", "将日常使用的应用组合成工作区", "rectangle.split.3x1") {
                             Button("配置窗口") { model.page = .windowGather }

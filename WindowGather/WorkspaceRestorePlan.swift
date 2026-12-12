@@ -406,14 +406,35 @@ final class WorkspaceRestorePlanner {
         _ plan: WorkspaceRestorePlan,
         invocationDisplayID: String? = nil
     ) -> WorkspaceRestorePlan {
-        guard let target = plan.targetDisplay else {
-            return preview(plan.template, invocationDisplayID: invocationDisplayID)
+        let displays = environment.displays()
+        if let target = plan.targetDisplay, displays.contains(target) { return plan }
+        if displays.isEmpty && plan.targetDisplay == nil { return plan }
+        return replan(plan, invocationDisplayID: invocationDisplayID,
+                      preferredDisplayOverrideID: plan.targetDisplay?.id,
+                      notice: "显示器或可用范围已变化，请重新确认布局。")
+    }
+
+    func replan(_ prior: WorkspaceRestorePlan, invocationDisplayID: String? = nil,
+                preferredDisplayOverrideID: String? = nil, notice: String? = nil) -> WorkspaceRestorePlan {
+        let next = preview(prior.template, invocationDisplayID: invocationDisplayID,
+                           preferredDisplayOverrideID: preferredDisplayOverrideID)
+        var items = next.items
+        for index in items.indices {
+            guard let old = prior.items.first(where: { $0.id == items[index].id }) else { continue }
+            switch items[index].state {
+            case .ambiguous(let processes):
+                if let pid = old.selectedPID, processes.contains(where: { $0.pid == pid }) {
+                    items[index].selectedPID = pid
+                }
+            case .launchable:
+                // Never silently opt in to a launch that wasn't part of the last preview.
+                if case .launchable = old.state { items[index].shouldLaunch = old.shouldLaunch }
+                else { items[index].shouldLaunch = false }
+            default: break
+            }
         }
-        let currentDisplays = environment.displays()
-        if currentDisplays.contains(where: { $0.id == target.id }) {
-            return plan
-        }
-        return preview(plan.template, invocationDisplayID: invocationDisplayID)
+        return WorkspaceRestorePlan(id: next.id, template: next.template, targetDisplay: next.targetDisplay,
+            displaySource: next.displaySource, displayNotice: next.displayNotice ?? notice, items: items)
     }
 
     private final class LaunchBatchState: @unchecked Sendable {

@@ -254,8 +254,8 @@ enum WindowGatherAX {
     }
 
     @discardableResult
-    static func setFrame(_ frame: CGRect, on window: AXUIElement) -> Bool {
-        prepare(window)
+    static func setFrame(_ frame: CGRect, on window: AXUIElement, prepareWindow: Bool = true) -> Bool {
+        if prepareWindow { prepare(window) }
         var targetSize = frame.size
         var targetOrigin = frame.origin
         guard let sizeVal = AXValueCreate(.cgSize, &targetSize),

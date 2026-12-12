@@ -14,6 +14,9 @@ struct WindowGatherView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
+            if controller.activeWorkspacePreview != nil || controller.lastWorkspaceReceipt != nil {
+                WorkspaceRestoreView(controller: controller)
+            }
             targetDisplayBanner
             if !trusted {
                 permissionNotice
@@ -32,7 +35,9 @@ struct WindowGatherView: View {
                     .font(.callout)
                     .workbenchSecondaryText()
             }
-            WorkspaceRestoreView(controller: controller)
+            if controller.activeWorkspacePreview == nil && controller.lastWorkspaceReceipt == nil {
+                WorkspaceRestoreView(controller: controller)
+            }
         }
         .onAppear { controller.refreshDiscovery() }
         .alert("保存为工作区", isPresented: Binding(

@@ -38,8 +38,38 @@ struct WindowGatherIssue: Identifiable {
     @Published private(set) var placementIssues: [WindowGatherIssue] = []
     @Published private(set) var isBusy = false
     @Published private(set) var workspaceTemplates: [WorkspaceTemplate] = []
-    @Published var activeWorkspacePreview: WorkspaceRestorePlan?
+    @Published var activeWorkspacePreview: WorkspaceRestorePlan? {
+        didSet {
+            if oldValue?.id != activeWorkspacePreview?.id ||
+                oldValue?.items.compactMap(\.selectedPID) != activeWorkspacePreview?.items.compactMap(\.selectedPID) {
+                resolvePreviewTargets()
+            }
+        }
+    }
+    @Published private(set) var previewTargets: [pid_t: WorkspaceWindowTarget] = [:]
+    @Published private(set) var resolvingTargets = false
+    private var targetTask: Task<Void, Never>?
+    private var previewSpace: Int?
+
+    private func resolvePreviewTargets() {
+        targetTask?.cancel()
+        previewTargets = [:]
+        resolvingTargets = false
+        guard let plan = activeWorkspacePreview, let display = plan.targetDisplay else { return }
+        previewSpace = WindowGatherSpaceManager.currentSpaceID(for: display.id)
+        let inputs = plan.items.compactMap(\.selectedPID)
+        guard !inputs.isEmpty else { return }
+        resolvingTargets = true
+        targetTask = Task { [weak self] in
+            let resolved = await Task.detached(priority: .userInitiated) { WorkspaceWindowTarget.resolve(inputs) }.value
+            guard !Task.isCancelled, let self, self.activeWorkspacePreview?.id == plan.id else { return }
+            self.previewTargets = resolved
+            self.resolvingTargets = false
+        }
+    }
     @Published private(set) var lastWorkspaceReceipt: WorkspaceRestoreReceipt?
+    @Published private(set) var undoBatch: WorkspaceUndoBatch?
+    private var undoExpiry: Task<Void, Never>?
     @Published private(set) var workspaceError: String?
     @Published private var groupStore = WindowGatherGroups()
     @Published private var excludedDraftPIDs: Set<pid_t> = []
@@ -126,6 +156,9 @@ struct WindowGatherIssue: Identifiable {
     }
 
     func stop() {
+        targetTask?.cancel()
+        undoExpiry?.cancel()
+        undoBatch = nil
         closeStagePreview()
         for panel in switchers.values { panel.close() }
         switchers.removeAll()
@@ -197,6 +230,10 @@ struct WindowGatherIssue: Identifiable {
         let screens = NSScreen.screens
         let displays = screens.compactMap(MenuBarDisplay.init(screen:))
         availableDisplays = displays
+        if let current = activeWorkspacePreview {
+            let next = workspacePlanner.refreshIfDisplayDisconnected(current, invocationDisplayID: workbenchDisplayID)
+            if next.id != current.id { activeWorkspacePreview = next }
+        }
         if let selectedDisplayID {
             updateDraftDisplay(displays.first { $0.id == selectedDisplayID })
             if targetDisplay == nil, statusNotice == nil { statusNotice = "目标显示器已断开，请重新选择。" }
@@ -939,9 +976,10 @@ extension WindowGatherController {
 
     @discardableResult
     func showWorkspacePreview(id: UUID, invocationDisplayID: String? = nil) -> Bool {
+        guard !isBusy else { return false }
         reloadWorkspaceTemplates()
         guard let template = workspaceTemplates.first(where: { $0.id == id }) else {
-            workspaceError = "未找到对应的工作区模板，请在快捷动作设置中重新绑定。"
+            workspaceError = "未找到对应的工作区模板，请在窗口汇聚页重新绑定。"
             return false
         }
         refreshDiscovery()
@@ -957,16 +995,69 @@ extension WindowGatherController {
     }
 
     func updateWorkspacePreviewDisplay(_ displayID: String) {
-        guard let current = activeWorkspacePreview else { return }
-        activeWorkspacePreview = workspacePlanner.preview(
-            current.template,
+        guard !isBusy, let current = activeWorkspacePreview else { return }
+        activeWorkspacePreview = workspacePlanner.replan(
+            current,
             invocationDisplayID: workbenchDisplayID,
             preferredDisplayOverrideID: displayID
         )
     }
 
     func cancelWorkspacePreview() {
+        guard !isBusy else { return }
         activeWorkspacePreview = nil
+    }
+
+    private func rememberWorkspaceMove(group: WindowGatherGroup, moves: [WorkspaceWindowMove], before: [WindowGatherGroup]) {
+        undoExpiry?.cancel()
+        undoBatch = nil
+        guard !moves.isEmpty else { return }
+        let displays = NSScreen.screens.compactMap(MenuBarDisplay.init(screen:))
+        let spaces = currentWorkspaceSpaces(displays)
+        let batch = WorkspaceUndoBatch(group: group, moves: moves, previous: before, resulting: groups,
+            displays: displays, spaces: spaces, deadline: ProcessInfo.processInfo.systemUptime + 30)
+        undoBatch = batch
+        undoExpiry = Task { [weak self, id = batch.id] in
+            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            if self?.undoBatch?.id == id { self?.undoBatch = nil }
+        }
+    }
+
+    private func currentWorkspaceSpaces(_ displays: [MenuBarDisplay]) -> [String: Int] {
+        var spaces: [String: Int] = [:]
+        for display in displays { spaces[display.id] = WindowGatherSpaceManager.currentSpaceID(for: display.id) }
+        return spaces
+    }
+
+    func undoWorkspaceMove() async {
+        guard !isBusy, let batch = undoBatch else { return }
+        undoExpiry?.cancel()
+        undoBatch = nil
+        let screens = NSScreen.screens.compactMap(MenuBarDisplay.init(screen:))
+        guard ProcessInfo.processInfo.systemUptime < batch.deadline, screens == batch.displays,
+              currentWorkspaceSpaces(screens) == batch.spaces, batch.unchanged(groupStore.group(id: batch.group.id)),
+              AXIsProcessTrusted() else {
+            statusNotice = "布局、桌面或权限已变化，未移动窗口。"
+            return
+        }
+        isBusy = true
+        var moved = Set<pid_t>()
+        for movement in batch.moves {
+            guard !Task.isCancelled, AXIsProcessTrusted(), screens == NSScreen.screens.compactMap(MenuBarDisplay.init(screen:)),
+                  currentWorkspaceSpaces(screens) == batch.spaces, groupStore.owner(of: movement.pid)?.id == batch.group.id,
+                  ProcessInfo.processInfo.systemUptime < batch.deadline else { continue }
+            let ok = await Task.detached(priority: .userInitiated) {
+                let windows = WindowGatherAX.serverWindows(for: [movement.pid])
+                guard windows[movement.pid]?.contains(where: { $0.id == movement.windowID && $0.onScreen }) == true else { return false }
+                return movement.undo()
+            }.value
+            if ok { moved.insert(movement.pid) }
+        }
+        batch.reconcile(&groupStore, moved: moved)
+        isBusy = false
+        groupsChanged()
+        lastWorkspaceReceipt = nil
+        statusNotice = "已撤销 \(moved.count) 个窗口的位置调整，跳过 \(batch.moves.count - moved.count) 个已变化或不可用的窗口。已启动的应用保持打开。"
     }
 
     func restoreWorkspace(_ confirmed: WorkspaceRestorePlan) async -> WorkspaceRestoreReceipt {
@@ -1040,7 +1131,30 @@ extension WindowGatherController {
             return receipt
         }
 
+        if resolvingTargets { await targetTask?.value }
+        let expectedWindows = previewTargets
+        let intendedSpace = previewSpace
+        func validTarget() -> Bool {
+            !Task.isCancelled && !resolvingTargets && activeWorkspacePreview == confirmed && AXIsProcessTrusted() &&
+                confirmed.targetDisplay == targetDisplay && self.display(for: targetDisplay.id) == targetDisplay &&
+                WindowGatherSpaceManager.currentSpaceID(for: targetDisplay.id) == intendedSpace
+        }
+        func expired() -> WorkspaceRestoreReceipt {
+            let reason = "显示器、桌面、权限或选择已变化，请重新预览。"
+            let receipt = WorkspaceRestoreReceipt(planID: confirmed.id, templateID: confirmed.template.id,
+                templateName: confirmed.template.name, displayName: targetDisplay.name, compressed: false,
+                results: [], summary: reason)
+            if activeWorkspacePreview?.id == confirmed.id {
+                activeWorkspacePreview = workspacePlanner.replan(confirmed, invocationDisplayID: workbenchDisplayID,
+                    preferredDisplayOverrideID: targetDisplay.id, notice: reason)
+            }
+            lastWorkspaceReceipt = receipt
+            statusNotice = reason
+            return receipt
+        }
+        guard validTarget() else { return expired() }
         let launchOutcomes = await workspacePlanner.launchConfirmedApps(in: confirmed, timeoutSeconds: 5.0)
+        guard validTarget() else { return expired() }
         var resolvedPIDs: [String: pid_t] = [:]
         var skippedReasons: [String: String] = [:]
 
@@ -1071,6 +1185,14 @@ extension WindowGatherController {
             }
         }
 
+        for (bundle, pid) in Array(resolvedPIDs) {
+            guard let process = NSRunningApplication(processIdentifier: pid), !process.isTerminated,
+                  process.bundleIdentifier == bundle else {
+                resolvedPIDs.removeValue(forKey: bundle)
+                skippedReasons[bundle] = "进程已变化，请重新确认"
+                continue
+            }
+        }
         let resolvedLayout = WorkspaceLayoutMapping.resolve(
             confirmed.template,
             pidsByBundleID: resolvedPIDs,
@@ -1107,7 +1229,7 @@ extension WindowGatherController {
                 guard let wid = WindowGatherAX.windowID(of: elem) else { return false }
                 return onScreenSet.contains(wid)
             }
-            let nonFullscreen = matched.filter { !WindowGatherAX.isFullscreen($0) }
+            let nonFullscreen = matched.filter { !WindowGatherAX.isFullscreen($0) && !WindowGatherAX.isMinimized($0) }
             if matched.isEmpty {
                 preIssues[item.entry.bundleID] = WorkspaceRestoreAppResult(
                     bundleID: item.entry.bundleID,
@@ -1147,11 +1269,22 @@ extension WindowGatherController {
             }
 
             let wid = WindowGatherAX.windowID(of: chosen)
+            if item.selectedPID != nil {
+                guard let target = expectedWindows[pid], target.id == wid,
+                      let app = NSRunningApplication(processIdentifier: pid),
+                      WorkspaceWindowMove.launchIdentity(app) == target.launch else {
+                    preIssues[item.entry.bundleID] = WorkspaceRestoreAppResult(
+                        bundleID: item.entry.bundleID, displayName: item.entry.displayName, pid: pid,
+                        status: .windowChanged, detail: "目标窗口与预览不一致，请重新聚焦后重试")
+                    continue
+                }
+            }
             let title = WindowGatherAX.title(of: chosen)
             let appItem = GatheredAppItem(pid: pid, name: item.entry.displayName, preferredTitle: title, windowID: wid)
             accessibleWindows.append(WindowGatherPlacement.Window(item: appItem, element: chosen))
         }
 
+        guard validTarget() else { return expired() }
         let location = WindowGatherLocation(displayID: targetDisplay.id, spaceID: currentSpace)
         var group = groupStore.create(
             at: location,
@@ -1160,6 +1293,7 @@ extension WindowGatherController {
             layout: resolvedLayout.layout
         )
         let stageAX = stageAXFrame(for: group, on: targetDisplay)
+        let previousGroups = groupStore.groups
         let prepared = WindowGatherPlacement.Prepared(accessible: accessibleWindows, offSpace: [])
         let placeResult = await WindowGatherPlacement.place(
             prepared,
@@ -1177,6 +1311,7 @@ extension WindowGatherController {
             groupStore.submit(group)
             step = .active
             restoreRegionFronts(group)
+            rememberWorkspaceMove(group: group, moves: placeResult.reversible, before: previousGroups)
         }
 
         var finalResults: [WorkspaceRestoreAppResult] = []

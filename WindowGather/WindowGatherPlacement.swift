@@ -25,6 +25,7 @@ import ApplicationServices
     struct Result {
         var placed: [GatheredAppItem] = []
         var constrained: [String] = []
+        var reversible: [WorkspaceWindowMove] = []
         var issues: [pid_t: String] = [:]
     }
 
@@ -160,10 +161,25 @@ import ApplicationServices
                 continue
             }
             let proxy = proxies[pid]?.element
-            if let proxy { WindowGatherAX.setFrame(slot, on: proxy) }
+            var before: CGRect?
+            if policy == .currentDesktopOnly {
+                guard !Task.isCancelled, AXIsProcessTrusted(), let proxy, let id = item.windowID,
+                      WindowGatherAX.windowID(of: proxy) == id,
+                      !WindowGatherAX.isMinimized(proxy), !WindowGatherAX.isFullscreen(proxy),
+                      let original = WindowGatherAX.frame(of: proxy) else {
+                    result.issues[pid] = "窗口或权限已变化，未调整"
+                    continue
+                }
+                before = original
+            }
+            let didWrite = proxy.map { WindowGatherAX.setFrame(slot, on: $0, prepareWindow: policy != .currentDesktopOnly) } ?? false
             let actual = proxy.flatMap(WindowGatherAX.frame(of:)) ?? serverWindow(for: item)?.frame
             guard let actual else {
                 result.issues[pid] = "系统暂未返回窗口位置"
+                continue
+            }
+            if policy == .currentDesktopOnly && !didWrite && !WindowGatherAX.matches(actual, intended: slot) {
+                result.issues[pid] = "应用拒绝调整窗口位置"
                 continue
             }
             guard let targetIndex, !actual.intersection(display.bounds).isEmpty,
@@ -176,6 +192,10 @@ import ApplicationServices
                 continue
             }
             result.placed.append(proxies[pid]?.item ?? item)
+            if let before, let bundle = app.bundleIdentifier, let launch = WorkspaceWindowMove.launchIdentity(app), let wid = item.windowID {
+                result.reversible.append(WorkspaceWindowMove(pid: pid, bundleID: bundle, launch: launch, windowID: wid,
+                                                             original: before, applied: actual))
+            }
             if !WindowGatherAX.matches(actual, intended: slot) { result.constrained.append(item.name) }
         }
         return result

@@ -17,6 +17,14 @@ struct WorkspaceRestoreView: View {
                 }
             }
 
+            if controller.undoBatch != nil {
+                HStack {
+                    Text("30 秒内可撤销位置调整，手动移动过的窗口会跳过。").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("撤销移动") { Task { await controller.undoWorkspaceMove() } }
+                        .disabled(controller.isBusy)
+                }
+            }
             if let error = controller.workspaceError {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
                     .font(.callout)
@@ -35,7 +43,7 @@ struct WorkspaceRestoreView: View {
 
             if let preview = controller.activeWorkspacePreview {
                 Divider()
-                restorePreviewCard(preview)
+                restorePreviewCard(preview).disabled(controller.isBusy)
             }
 
             if let receipt = controller.lastWorkspaceReceipt {
@@ -93,6 +101,13 @@ struct WorkspaceRestoreView: View {
         .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 9))
     }
 
+    private func change(plan: UUID, item: String, update: (inout WorkspaceAppPlanItem) -> Void) {
+        guard !controller.isBusy, var active = controller.activeWorkspacePreview,
+              active.id == plan, let index = active.items.firstIndex(where: { $0.id == item }) else { return }
+        update(&active.items[index])
+        controller.activeWorkspacePreview = active
+    }
+
     private func restorePreviewCard(_ plan: WorkspaceRestorePlan) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -116,17 +131,25 @@ struct WorkspaceRestoreView: View {
             if let notice = plan.displayNotice {
                 Text(notice).font(.caption).foregroundStyle(.orange)
             }
-            ForEach(Array(plan.items.enumerated()), id: \.element.id) { index, item in
+            if let display = plan.targetDisplay {
+                WorkspaceLayoutPreview(plan: plan, display: display, before: controller.previewTargets.mapValues(\.frame))
+            }
+            if controller.resolvingTargets { ProgressView("正在核对当前窗口…").controlSize(.small) }
+            ForEach(plan.items) { item in
                 HStack(spacing: 8) {
                     Text(item.entry.displayName).font(.callout)
                     Spacer()
                     switch item.state {
-                    case .running:
-                        Text("已运行 · 将摆放").font(.caption).foregroundStyle(.green)
+                    case .running(let pid):
+                        if controller.previewTargets[pid] != nil {
+                            Text("已运行 · 将摆放").font(.caption).foregroundStyle(.green)
+                        } else {
+                            Text(controller.resolvingTargets ? "正在核对…" : "未确认窗口 · 将跳过").font(.caption).foregroundStyle(.secondary)
+                        }
                     case .ambiguous(let candidates):
                         Picker("选择实例", selection: Binding<pid_t?>(
-                            get: { controller.activeWorkspacePreview?.items[index].selectedPID },
-                            set: { controller.activeWorkspacePreview?.items[index].selectedPID = $0 }
+                            get: { item.selectedPID },
+                            set: { selected in change(plan: plan.id, item: item.id) { $0.selectedPID = selected } }
                         )) {
                             Text("跳过").tag(Optional<pid_t>.none)
                             ForEach(candidates, id: \.pid) { cand in
@@ -137,8 +160,8 @@ struct WorkspaceRestoreView: View {
                         .frame(maxWidth: 170)
                     case .launchable:
                         Toggle("启动并摆放", isOn: Binding(
-                            get: { controller.activeWorkspacePreview?.items[index].shouldLaunch ?? false },
-                            set: { controller.activeWorkspacePreview?.items[index].shouldLaunch = $0 }
+                            get: { item.shouldLaunch },
+                            set: { launch in change(plan: plan.id, item: item.id) { $0.shouldLaunch = launch } }
                         ))
                         .toggleStyle(.checkbox)
                         .font(.caption)
@@ -153,11 +176,11 @@ struct WorkspaceRestoreView: View {
                     .workbenchActionButton()
                     .keyboardShortcut(.cancelAction)
                 Button("确认恢复") {
-                    guard let confirmed = controller.activeWorkspacePreview else { return }
+                    guard let confirmed = controller.activeWorkspacePreview, confirmed == plan else { return }
                     Task { _ = await controller.restoreWorkspace(confirmed) }
                 }
                 .workbenchActionButton(primary: true)
-                .disabled(controller.isBusy || !plan.hasActionableApps || plan.targetDisplay == nil)
+                .disabled(controller.isBusy || controller.resolvingTargets || !plan.hasActionableApps || plan.targetDisplay == nil)
             }
         }
         .padding(12)

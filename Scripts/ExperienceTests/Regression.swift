@@ -110,6 +110,10 @@ import Foundation
     }
 
     static func main() async throws {
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--window-smoke" {
+            try await exerciseWindow(at: URL(fileURLWithPath: CommandLine.arguments[2]))
+            return
+        }
         if CommandLine.arguments.contains("--gallery") { try await workbench(); return }
         NSApplication.shared.setActivationPolicy(.prohibited)
         for mode in CaptureMode.allCases {
@@ -130,6 +134,8 @@ import Foundation
         try await freshShortcuts()
         targets()
         quietApps()
+        displayFallback()
+        undoEligibility()
         if !failures.isEmpty { exit(1) }
         print("XTools experience regression checks passed")
     }

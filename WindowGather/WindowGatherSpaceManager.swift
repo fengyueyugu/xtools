@@ -165,7 +165,7 @@ struct SpaceTransitionResult {
         }
 
         guard snapshot.spaceButtons.indices.contains(target.index) else {
-            postKeyCombo(keyCode: 53, flags: [])
+            await postKeyCombo(keyCode: 53, flags: [])
             try? await Task.sleep(nanoseconds: 250_000_000)
             return SpaceTransitionResult(succeeded: false, targetSpaceID: nil, stepsFromPreviousSpace: 0, message: "未能在调度中心定位「\(target.title)」。")
         }
@@ -217,7 +217,7 @@ struct SpaceTransitionResult {
         }
 
         guard let addButton = snapshot.addButton else {
-            postKeyCombo(keyCode: 53, flags: [])
+            await postKeyCombo(keyCode: 53, flags: [])
             try? await Task.sleep(nanoseconds: 250_000_000)
             return SpaceTransitionResult(succeeded: false, targetSpaceID: nil, stepsFromPreviousSpace: 0, message: "未能在调度中心定位「+ 新建桌面」按钮。")
         }
@@ -241,7 +241,7 @@ struct SpaceTransitionResult {
         if created, let newestButton = afterSnapshot.spaceButtons.last {
             _ = AXUIElementPerformAction(newestButton, kAXPressAction as CFString)
         } else {
-            postKeyCombo(keyCode: 53, flags: [])
+            await postKeyCombo(keyCode: 53, flags: [])
         }
 
         // Wait until SkyLight confirms the display actually landed on the new Space.
@@ -275,7 +275,7 @@ struct SpaceTransitionResult {
         do {
             _ = try await NSWorkspace.shared.openApplication(at: missionControlURL, configuration: config)
         } catch {
-            postKeyCombo(keyCode: 126, flags: .maskControl)
+            await postKeyCombo(keyCode: 126, flags: .maskControl)
         }
     }
 
@@ -393,14 +393,15 @@ struct SpaceTransitionResult {
         return value
     }
 
-    private static func postKeyCombo(keyCode: CGKeyCode, flags: CGEventFlags) {
+    private static func postKeyCombo(keyCode: CGKeyCode, flags: CGEventFlags) async {
         let source = CGEventSource(stateID: .combinedSessionState)
-        let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true)
-        down?.flags = flags
-        down?.post(tap: .cghidEventTap)
-        usleep(45_000)
-        let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false)
-        up?.flags = flags
-        up?.post(tap: .cghidEventTap)
+        guard !Task.isCancelled,
+              let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false) else { return }
+        down.flags = flags
+        up.flags = flags
+        down.post(tap: .cghidEventTap)
+        defer { up.post(tap: .cghidEventTap) }
+        try? await Task.sleep(for: .milliseconds(45))
     }
 }
