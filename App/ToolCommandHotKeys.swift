@@ -245,8 +245,8 @@ final class ToolCommandHotKeys: ObservableObject {
             heldIDs.remove(id)
             return
         }
-        guard !consumed, !secureInputProvider() else { return }
-        guard heldIDs.insert(id).inserted else { return } // Ignore key-repeat while held
+        // A key held across the end of recording or secure input must never replay.
+        guard heldIDs.insert(id).inserted, !consumed, !secureInputProvider() else { return }
         onTrigger?(binding.command)
     }
 

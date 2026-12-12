@@ -85,7 +85,12 @@ enum CaptureRegionSelection {
             onSelectRegion: { rect in pickedRect = rect },
             deliver: { _, _, _ in }
         )
-        try await editor.run()
+        try await withTaskCancellationHandler {
+            try await editor.run()
+        } onCancel: {
+            Task { @MainActor [weak editor] in editor?.cancel() }
+        }
+        try Task.checkCancellation()
         let currentDisplays = CaptureDisplay.current
         guard currentDisplays == initialDisplays else {
             throw CaptureRegionSelectionError.displayChanged

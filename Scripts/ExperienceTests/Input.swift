@@ -1,0 +1,76 @@
+import AppKit
+import Carbon
+
+private final class TestSlot: HotKeySlotRegistrar {
+    var slot: UInt32?
+    func register(chord: ShortcutChord, id: UInt32) -> OSStatus { slot = id; return noErr }
+    func unregister(id: UInt32) { slot = nil }
+}
+
+extension ExperienceTests {
+    static func scrubAndRecord() {
+        var sent: [(Double, Bool)] = []
+        var completions: [@MainActor () -> Void] = []
+        let scrub = RecordingScrubber()
+        scrub.seek = { time, precise, done in
+            sent.append((time, precise))
+            completions.append(done)
+        }
+        for time in 0...200 { scrub.move(to: Double(time) / 10, final: false) }
+        scrub.move(to: 21.234, final: true)
+        check(sent.count == 1 && scrub.active, "快速拖动只允许一次定位在途")
+        completions.removeFirst()()
+        check(sent.count == 2 && sent.last?.0 == 21.234 && sent.last?.1 == true, "松手定位最后目标")
+        scrub.reset()
+        scrub.move(to: 9, final: true)
+        completions.removeFirst()()
+        check(scrub.active, "旧素材的完成回调不会覆盖新请求")
+        completions.removeFirst()()
+        check(!scrub.active, "定位任务已结束")
+        let controller = ShortRecordingController()
+        controller.beginSelecting()
+        check(controller.state.actionTitle == "取消框选", "选区热键提示")
+        controller.cancelSelection()
+        let token = controller.beginSession(stopStream: {}, finalize: { throw CancellationError() })!
+        check(controller.state.actionTitle == "取消准备", "准备阶段不显示正在采集")
+        controller.markFirstFrameArrived(token: token)
+        check(controller.state.actionTitle == "停止录制", "有效帧到达后显示停止")
+        controller.stop(reason: .interrupted("test"))
+        let review = ShortRecordingState.review(assetID: UUID(), url: URL(fileURLWithPath: "/dev/null"), duration: 10)
+        check(review.actionTitle == "继续剪辑" && review.actionIcon == "scissors", "回看不显示录制中")
+        check(CaptureHotKey.Purpose.recording != .capture, "录屏和截图热键独立")
+    }
+
+    static func suppressedPress() throws {
+        let suite = "xtools.experience.keys." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let slots = TestSlot()
+        var secure = true
+        var consumed = false
+        let keys = ToolCommandHotKeys(defaults: defaults, registrar: slots,
+            routeRecording: { _, _, _ in consumed }, secureInputProvider: { secure })
+        try keys.replace([.init(command: .repeatCapture, chord: ShortcutChord(keyCode: 8, modifiers: .control))])
+        var calls = 0
+        keys.onTrigger = { _ in calls += 1 }
+        func send(_ down: Bool) {
+            keys.handleSlotEvent(id: slots.slot!, isDown: down, timestamp: ProcessInfo.processInfo.systemUptime)
+        }
+        send(true)
+        secure = false
+        send(true)
+        send(false)
+        check(calls == 0, "安全输入期间按下，恢复后不补触发")
+        consumed = true
+        send(true)
+        consumed = false
+        send(true)
+        send(false)
+        check(calls == 0, "录入期间按下，结束后不补触发")
+        send(true)
+        send(true)
+        send(false)
+        check(calls == 1, "再次独立按下触发一次")
+        keys.shutdown()
+    }
+}

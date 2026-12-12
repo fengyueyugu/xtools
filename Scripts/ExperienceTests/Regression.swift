@@ -124,6 +124,8 @@ import Foundation
         try await update()
         try await presentationAndPair()
         try scrollingUndo()
+        try suppressedPress()
+        scrubAndRecord()
         if !failures.isEmpty { exit(1) }
         print("XTools experience regression checks passed")
     }

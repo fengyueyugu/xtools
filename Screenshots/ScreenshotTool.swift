@@ -154,7 +154,7 @@ enum CaptureOutput {
     @Published private(set) var recordingHotKeyError = ""
     @Published private(set) var rejectedRecordingShortcut: ShortcutChord?
     @Published private(set) var recordingHotKeyIsActive = false
-    private let recordingHotKeyRegistration = CaptureHotKey()
+    private let recordingHotKeyRegistration = CaptureHotKey(purpose: .recording)
     private let prefs: UserDefaults
     private let pasteboard: () -> NSPasteboard
     private let snapshot: (CGRect) async throws -> CGImage
@@ -169,6 +169,7 @@ enum CaptureOutput {
     var onStageCaptureToShelf: ((CaptureResult, String?) async throws -> Void)?
     let ocrController = CaptureOCRController()
     let shortRecording = ShortRecordingController()
+    var onRecordingState: ((ShortRecordingState) -> Void)?
     private var shortRecordingPanel: ShortRecordingPanel?
     private var ocrPreview: CaptureOCRPreview?
     var isOCRPreviewOpen: Bool { ocrPreview?.isOpen == true }
@@ -206,6 +207,11 @@ enum CaptureOutput {
         directory = prefs.string(forKey: "capture.directory").map { URL(fileURLWithPath: $0) }
             ?? FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask)[0]
         showsResultCard = (prefs.object(forKey: "capture.showResultCard") as? Bool) ?? true
+        shortRecording.onStateChanged = { [weak self] state in
+            self?.objectWillChange.send()
+            self?.onRecordingState?(state)
+            if state == .idle { self?.shortRecordingPanel?.close() }
+        }
         hotKeyRegistration.pressed = { [weak self] in self?.capture() }
         if let data = prefs.data(forKey: "capture.shortcut"),
            let saved = try? JSONDecoder().decode(ShortcutChord.self, from: data) {
@@ -213,12 +219,7 @@ enum CaptureOutput {
             setHotKey(saved)
         }
         recordingHotKeyRegistration.pressed = { [weak self] in
-            guard let self else { return }
-            if self.shortRecording.state == .recording {
-                self.shortRecording.stop(reason: .userRequested)
-            } else {
-                self.startShortRecording()
-            }
+            self?.startShortRecording()
         }
         if let data = prefs.data(forKey: "recording.shortcut"),
            let saved = try? JSONDecoder().decode(ShortcutChord.self, from: data) {
@@ -468,10 +469,24 @@ enum CaptureOutput {
     func captureScrollingArea() { capture(using: .scroll) }
 
     func startShortRecording() {
-        if shortRecording.state.isBusyOrReview {
-            if shortRecordingPanel == nil { shortRecordingPanel = ShortRecordingPanel(controller: shortRecording) }
+        switch shortRecording.state {
+        case .idle: break
+        case .selecting:
+            work?.cancel()
+            shortRecording.cancelSelection()
+            return
+        case .preparing:
+            work?.cancel()
+            shortRecording.stop()
+            shortRecording.cancelSelection()
+            return
+        case .recording:
+            shortRecording.stop()
+            return
+        case .finalizing: return
+        case .review:
             shortRecordingPanel?.show()
-            status = "当前正在录制，已显示停止控件。"
+            status = "已打开剪辑面板。"
             return
         }
         guard !busy else { return }
@@ -483,6 +498,7 @@ enum CaptureOutput {
         }
         needsPermission = false
         busy = true
+        shortRecording.beginSelecting()
         status = "请框选单屏录制区域…"
         presentation.suspendForCapture()
         work = Task { [self] in
@@ -492,7 +508,9 @@ enum CaptureOutput {
                 presentation.resumeAfterCapture(showing: nil, replaced: false)
             }
             do {
+                defer { shortRecording.cancelSelection() }
                 let region = try await CaptureRegionSelection.pick(purpose: .recording)
+                try Task.checkCancellation()
                 if shortRecordingPanel == nil { shortRecordingPanel = ShortRecordingPanel(controller: shortRecording) }
                 shortRecordingPanel?.show()
                 await shortRecording.startLiveRecording(region: region)

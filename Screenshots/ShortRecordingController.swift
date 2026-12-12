@@ -11,6 +11,32 @@ enum ShortRecordingState: Equatable, Sendable {
     case finalizing
     case review(assetID: UUID, url: URL, duration: TimeInterval)
 
+    var actionTitle: String {
+        switch self {
+        case .idle: "开始录制"
+        case .selecting: "取消框选"
+        case .preparing: "取消准备"
+        case .recording: "停止录制"
+        case .finalizing: "正在生成视频…"
+        case .review: "继续剪辑"
+        }
+    }
+
+    var actionIcon: String {
+        switch self {
+        case .idle: "record.circle"
+        case .selecting, .preparing: "xmark.circle"
+        case .recording: "stop.circle.fill"
+        case .finalizing: "hourglass"
+        case .review: "scissors"
+        }
+    }
+
+    var isReviewing: Bool {
+        if case .review = self { return true }
+        return false
+    }
+
     var isBusyOrReview: Bool {
         self != .idle
     }
@@ -37,6 +63,7 @@ final class ShortRecordingController: ObservableObject {
     private let clock: () -> TimeInterval
     private let durationLoader: (URL) async -> TimeInterval?
     private var tickTimer: Timer?
+    private var firstFrameTimeout: Task<Void, Never>?
     private var writer: ShortRecordingWriter?
     private var stream: SCStream?
     private var streamOutput: StreamOutputBridge?
@@ -57,12 +84,23 @@ final class ShortRecordingController: ObservableObject {
         self.durationLoader = durationLoader
     }
 
+    func beginSelecting() {
+        guard state == .idle else { return }
+        statusMessage = nil
+        transition(to: .selecting)
+    }
+
+    func cancelSelection() {
+        guard state == .selecting || (state == .preparing && sessionToken == nil) else { return }
+        transition(to: .idle)
+    }
+
     /// Lightweight deterministic session driver for unit tests & real capture lifecycle
     func beginSession(
         stopStream: @escaping () -> Void,
         finalize: @escaping () async throws -> URL
     ) -> UUID? {
-        guard state == .idle else { return nil }
+        guard state == .idle || (state == .preparing && sessionToken == nil) else { return nil }
         let token = UUID()
         sessionToken = token
         stopCallback = stopStream
@@ -134,6 +172,7 @@ final class ShortRecordingController: ObservableObject {
             try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
         }
         sessionToken = nil
+        writer = nil
         recordingStartClock = nil
         elapsedSeconds = 0
         removeObservers()
@@ -141,19 +180,24 @@ final class ShortRecordingController: ObservableObject {
     }
 
     func startLiveRecording(region: CaptureRegion) async {
-        guard state == .idle else {
+        guard state == .idle || state == .selecting else {
             statusMessage = "当前正在录制，请先停止现有录制。"
             return
         }
         guard CGPreflightScreenCaptureAccess() else {
+            cancelSelection()
             statusMessage = "需要屏幕录制权限才能短录屏。"
             return
         }
         do {
+            transition(to: .preparing)
             let spec = try ShortRecordingRegion.resolve(region.rect, displays: region.displays)
             try ShortRecordingRegion.verifyTopology(spec: spec, currentDisplays: CaptureDisplay.current)
             activeRegionRect = region.rect.standardized
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            try Task.checkCancellation()
+            guard state == .preparing else { throw CancellationError() }
+            try ShortRecordingRegion.verifyTopology(spec: spec, currentDisplays: CaptureDisplay.current)
             guard let scDisplay = content.displays.first(where: { $0.displayID == spec.display.id }) else {
                 throw ShortRecordingRegionError.displayTopologyChanged
             }
@@ -167,6 +211,7 @@ final class ShortRecordingController: ObservableObject {
 
             guard let token = beginSession(
                 stopStream: { [weak self] in
+                    guard self?.state != .finalizing else { return }
                     let activeStream = self?.stream
                     self?.stream = nil
                     self?.streamOutput = nil
@@ -204,7 +249,16 @@ final class ShortRecordingController: ObservableObject {
             let scStream = SCStream(filter: filter, configuration: config, delegate: bridge)
             try scStream.addStreamOutput(bridge, type: .screen, sampleHandlerQueue: DispatchQueue(label: "xtools.shortrec.samples"))
             self.stream = scStream
+            firstFrameTimeout = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(Self.firstFrameTimeoutSeconds)) } catch { return }
+                guard let self, self.sessionToken == token, self.state == .preparing else { return }
+                self.abortAndCleanup(token: token, message: "未收到有效录屏画面，请重新框选。")
+            }
             try await scStream.startCapture()
+            guard sessionToken == token, state == .preparing || state == .recording else {
+                try? await scStream.stopCapture()
+                return
+            }
 
             tickTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
                 Task { @MainActor in self?.advanceClock(token: token) }
@@ -213,7 +267,7 @@ final class ShortRecordingController: ObservableObject {
             statusMessage = error.localizedDescription
             if let token = sessionToken {
                 abortAndCleanup(token: token, message: error.localizedDescription)
-            }
+            } else { cancelSelection() }
         }
     }
 
@@ -260,6 +314,11 @@ final class ShortRecordingController: ObservableObject {
     }
 
     private func transition(to next: ShortRecordingState) {
+        if next != .preparing {
+            firstFrameTimeout?.cancel()
+            firstFrameTimeout = nil
+        }
+        if case .review = next { writer = nil }
         state = next
         switch next {
         case .preparing, .recording:

@@ -24,11 +24,11 @@ struct WorkbenchHome: View {
                                detail: "框选 · 标注 · 钉图", shortcut: screenshots.hotKey?.displayName,
                                disabled: screenshots.busy,
                                run: screenshots.captureArea, configure: { model.page = .screenshots })
-                    LaunchTile(symbol: screenshots.isRecordingOrReviewing ? "stop.circle" : "record.circle",
-                               tint: FeatureTint.recording,
-                               title: screenshots.isRecordingOrReviewing ? "录制中" : "录制视频",
+                    LaunchTile(symbol: screenshots.shortRecording.state.actionIcon,
+                               tint: screenshots.shortRecording.state == .recording ? FeatureTint.recording : FeatureTint.device,
+                               title: screenshots.shortRecording.state.actionTitle,
                                detail: "区域录制 · 拖拽剪辑", shortcut: screenshots.recordingHotKey?.displayName,
-                               disabled: screenshots.busy && !screenshots.isRecordingOrReviewing,
+                               disabled: screenshots.shortRecording.state == .finalizing || (screenshots.busy && !screenshots.isRecordingOrReviewing),
                                run: screenshots.startShortRecording, configure: { model.page = .recording })
                     LaunchTile(symbol: "text.viewfinder", tint: FeatureTint.ocr, title: "屏幕 OCR",
                                detail: "框选 · 离线识别", shortcut: ocrChord,

@@ -3,6 +3,7 @@ import SwiftUI
 /// Settings page for region video recording. Lives in the capture module; depends only on SwiftUI primitives.
 struct RecordingSettingsView: View {
     @ObservedObject var tool: ScreenshotTool
+    @AppStorage("recording.menuIndicator") private var showIndicator = true
     @ObservedObject private var recorder: ShortRecordingController
     var inspect: ((ShortcutChord?) -> Void)? = nil
 
@@ -12,35 +13,21 @@ struct RecordingSettingsView: View {
         _recorder = ObservedObject(wrappedValue: tool.shortRecording)
     }
 
-    private var isRecording: Bool { recorder.state == .recording || recorder.state == .preparing }
-    private var isReviewing: Bool {
-        if case .review = recorder.state { return true }
-        return false
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             SettingsHero(symbol: "record.circle", tint: FeatureTint.recording, title: "录制视频",
                          caption: "框选单块屏幕内的区域录制视频，录制中红框始终标出范围，结束后可拖拽剪辑再保存。",
                          shortcut: tool.recordingHotKey?.displayName) {
-                if isRecording {
-                    Button { recorder.stop(reason: .userRequested) } label: {
-                        Label(String(format: "停止录制 · %.0f 秒", recorder.elapsedSeconds), systemImage: "stop.fill")
-                            .monospacedDigit().padding(.horizontal, 4)
-                    }
-                    .buttonStyle(.borderedProminent).tint(FeatureTint.recording).controlSize(.large)
-                } else if isReviewing || recorder.state == .finalizing {
-                    Button(action: tool.startShortRecording) {
-                        Label("打开剪辑面板", systemImage: "scissors").padding(.horizontal, 4)
-                    }
-                    .buttonStyle(.borderedProminent).tint(FeatureTint.recording).controlSize(.large)
-                } else {
-                    Button(action: tool.startShortRecording) {
-                        Label("开始录制", systemImage: "record.circle").padding(.horizontal, 4)
-                    }
-                    .buttonStyle(.borderedProminent).tint(FeatureTint.recording).controlSize(.large)
-                    .disabled(tool.busy)
+                Button(action: tool.startShortRecording) {
+                    Label(recorder.state == .recording
+                        ? String(format: "停止录制 · %.0f 秒", recorder.elapsedSeconds)
+                        : recorder.state.actionTitle, systemImage: recorder.state.actionIcon)
+                        .monospacedDigit().padding(.horizontal, 4)
                 }
+                .buttonStyle(.borderedProminent)
+                .tint(recorder.state == .recording ? FeatureTint.recording : .accentColor)
+                .controlSize(.large)
+                .disabled(recorder.state == .finalizing || (tool.busy && recorder.state == .idle))
             }
 
             if tool.needsPermission {
@@ -77,6 +64,13 @@ struct RecordingSettingsView: View {
                         }
                     }
                     .padding(.horizontal, 16).padding(.bottom, 6)
+                }
+            }
+
+            SettingsCard {
+                SettingsRow(title: "录制时显示菜单栏红点", caption: "仅在实际采集画面时显示。", symbol: "menubar.rectangle") {
+                    Toggle("录制指示", isOn: $showIndicator).labelsHidden().toggleStyle(.switch)
+                        .onChange(of: showIndicator) { _, _ in tool.onRecordingState?(recorder.state) }
                 }
             }
 

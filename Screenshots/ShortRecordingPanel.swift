@@ -205,11 +205,11 @@ final class ShortRecordingPanel: NSObject, NSWindowDelegate {
                     x: visible.midX - targetSize.width / 2,
                     y: visible.midY - targetSize.height / 2
                 )
-                panel.setFrame(NSRect(origin: origin, size: targetSize), display: true, animate: true)
+                panel.setFrame(NSRect(origin: origin, size: targetSize), display: true, animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
             } else {
                 let old = panel.frame
                 let origin = NSPoint(x: old.midX - targetSize.width / 2, y: old.midY - targetSize.height / 2)
-                panel.setFrame(NSRect(origin: origin, size: targetSize), display: true, animate: true)
+                panel.setFrame(NSRect(origin: origin, size: targetSize), display: true, animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
             }
         }
     }
@@ -217,15 +217,26 @@ final class ShortRecordingPanel: NSObject, NSWindowDelegate {
     func close() {
         borderOverlay.hide()
         panel?.orderOut(nil)
+        if controller.state == .idle || controller.state.isReviewing {
+            panel?.delegate = nil
+            panel?.contentView = nil
+            panel = nil
+        }
     }
 
     func windowWillClose(_ notification: Notification) {
         borderOverlay.hide()
-        if case .recording = controller.state {
+        switch controller.state {
+        case .recording, .preparing:
             controller.stop(reason: .userRequested)
-        } else if case .review = controller.state {
-            controller.dismissReview(deleteSource: true)
+            controller.cancelSelection()
+        case .review:
+            // Closing a window hides the work; discarding is a separate explicit action.
+            break
+        default: break
         }
+        panel?.contentView = nil
+        panel = nil
     }
 }
 
@@ -252,13 +263,45 @@ private struct RecordingPlayerPreview: NSViewRepresentable {
 
 // MARK: - QuickTime-style Drag-to-Trim Filmstrip Timeline
 
+// Only one request may be in flight. A release always replaces a pending coarse seek.
+@MainActor final class RecordingScrubber {
+    typealias Seek = (Double, Bool, @escaping @MainActor () -> Void) -> Void
+    private var pending: (Double, Bool)?
+    private var ticket: UUID?
+    var seek: Seek?
+    var active: Bool { ticket != nil }
+
+    func move(to seconds: Double, final: Bool) {
+        guard seconds.isFinite else { return }
+        pending = (max(0, seconds), final)
+        drain()
+    }
+
+    private func drain() {
+        guard ticket == nil, let pending, let seek else { return }
+        self.pending = nil
+        let id = UUID()
+        ticket = id
+        seek(pending.0, pending.1) { [weak self] in
+            guard let self, self.ticket == id else { return }
+            self.ticket = nil
+            self.drain()
+        }
+    }
+
+    func reset() {
+        ticket = nil
+        pending = nil
+    }
+}
+
 private struct VideoTrimTimelineBar: View {
     let duration: TimeInterval
     let thumbnails: [NSImage]
     let currentTime: Double
     @Binding var trimStart: Double
     @Binding var trimEnd: Double
-    let onScrub: (Double) -> Void
+    let onScrub: (Double, Bool) -> Void
 
     private let minSegment: Double = 0.3
     private let handleWidth: CGFloat = 15
@@ -295,7 +338,11 @@ private struct VideoTrimTimelineBar: View {
                         .onChanged { value in
                             let ratio = min(max(0, value.location.x / totalWidth), 1)
                             let target = min(max(trimStart, Double(ratio) * safeDuration), trimEnd)
-                            onScrub(target)
+                            onScrub(target, false)
+                        }
+                        .onEnded { value in
+                            let fraction = min(max(0, value.location.x / totalWidth), 1)
+                            onScrub(min(max(trimStart, Double(fraction) * safeDuration), trimEnd), true)
                         }
                 )
 
@@ -346,8 +393,9 @@ private struct VideoTrimTimelineBar: View {
                                 let proposed = Double(ratio) * safeDuration
                                 let clamped = min(max(0, proposed), max(0, trimEnd - minSegment))
                                 trimStart = clamped
-                                onScrub(clamped)
+                                onScrub(clamped, false)
                             }
+                            .onEnded { _ in onScrub(trimStart, true) }
                     )
 
                 // Right drag handle
@@ -360,8 +408,9 @@ private struct VideoTrimTimelineBar: View {
                                 let proposed = Double(ratio) * safeDuration
                                 let clamped = max(min(safeDuration, proposed), min(safeDuration, trimStart + minSegment))
                                 trimEnd = clamped
-                                onScrub(clamped)
+                                onScrub(clamped, false)
                             }
+                            .onEnded { _ in onScrub(trimEnd, true) }
                     )
             }
             .coordinateSpace(name: "trimTimeline")
@@ -406,7 +455,9 @@ private struct ShortRecordingPanelView: View {
     @State private var loadedAssetID: UUID?
     @State private var segmentEndObserver: Any?
     @State private var periodicTimeObserver: Any?
-    @State private var pulse = false
+    @State private var scrubber = RecordingScrubber()
+    @State private var thumbnailsTask: Task<Void, Never>?
+    @State private var scrubbing = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -430,10 +481,7 @@ private struct ShortRecordingPanelView: View {
                     Circle()
                         .fill(FeatureTint.recording)
                         .frame(width: 10, height: 10)
-                        .opacity(pulse ? 0.35 : 1.0)
-                        .animation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true), value: pulse)
-                        .onAppear { pulse = true }
-                        .onDisappear { pulse = false }
+                        .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(formatClock(controller.elapsedSeconds) + " / 01:00")
                             .font(.system(size: 16, weight: .semibold, design: .monospaced))
@@ -523,11 +571,11 @@ private struct ShortRecordingPanelView: View {
                     currentTime: currentTime,
                     trimStart: $trimStart,
                     trimEnd: $trimEnd,
-                    onScrub: { seconds in
+                    onScrub: { seconds, final in
+                        if !scrubbing { player?.pause() }
+                        scrubbing = !final
                         currentTime = seconds
-                        player?.pause()
-                        let target = CMTime(seconds: seconds, preferredTimescale: 600)
-                        player?.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+                        scrubber.move(to: seconds, final: final)
                     }
                 )
             }
@@ -561,18 +609,25 @@ private struct ShortRecordingPanelView: View {
                     trimStart = 0
                     trimEnd = duration
                     currentTime = 0
-                    player?.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
+                    scrubber.move(to: 0, final: true)
                 }
                 .disabled(trimStart <= 0.05 && trimEnd >= duration - 0.05)
 
                 Spacer()
 
-                Button("关闭") {
+                Button("丢弃片段") {
                     teardownPlayer()
                     controller.dismissReview(deleteSource: true)
                     onClose()
                 }
+                .disabled(isExporting)
+
+                Button("稍后剪辑") {
+                    teardownPlayer()
+                    onClose()
+                }
                 .keyboardShortcut(.cancelAction)
+                .disabled(isExporting)
 
                 Button {
                     saveVideo(sourceURL: url, duration: duration)
@@ -615,21 +670,31 @@ private struct ShortRecordingPanelView: View {
 
         let avPlayer = AVPlayer(url: url)
         self.player = avPlayer
+        scrubber.seek = { [weak avPlayer] seconds, final, done in
+            guard let avPlayer else { done(); return }
+            let tolerance = final ? CMTime.zero : CMTime(value: 1, timescale: 30)
+            let target = CMTime(seconds: seconds, preferredTimescale: 600)
+            avPlayer.seek(to: target, toleranceBefore: tolerance, toleranceAfter: tolerance) { _ in
+                Task { @MainActor in done() }
+            }
+        }
         currentTime = 0
         periodicTimeObserver = avPlayer.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.05, preferredTimescale: 600),
             queue: .main
         ) { time in
             let sec = CMTimeGetSeconds(time)
-            if sec.isFinite && sec >= 0 {
+            Task { @MainActor in
+                guard sec.isFinite, sec >= 0, assetID == loadedAssetID, !scrubbing, !scrubber.active,
+                      player?.rate != 0 else { return }
                 currentTime = sec
             }
         }
 
-        Task {
+        thumbnailsTask = Task {
             let frames = await Self.extractThumbnails(url: url, duration: duration, count: 10)
             await MainActor.run {
-                if self.loadedAssetID == assetID {
+                if !Task.isCancelled, self.loadedAssetID == assetID {
                     self.thumbnails = frames
                 }
             }
@@ -638,6 +703,8 @@ private struct ShortRecordingPanelView: View {
 
     private func playTrimmedSegment(duration: TimeInterval) {
         guard let player else { return }
+        scrubber.reset()
+        player.currentItem?.cancelPendingSeeks()
         if let obs = segmentEndObserver {
             player.removeTimeObserver(obs)
             segmentEndObserver = nil
@@ -647,12 +714,19 @@ private struct ShortRecordingPanelView: View {
         segmentEndObserver = player.addBoundaryTimeObserver(forTimes: [NSValue(time: end)], queue: .main) { [weak player] in
             player?.pause()
         }
-        player.seek(to: start, toleranceBefore: .zero, toleranceAfter: .zero) { _ in
-            player.play()
+        player.seek(to: start, toleranceBefore: .zero, toleranceAfter: .zero) { [weak player] finished in
+            if finished { player?.play() }
         }
     }
 
     private func teardownPlayer() {
+        thumbnailsTask?.cancel()
+        thumbnailsTask = nil
+        thumbnails = []
+        scrubber.reset()
+        scrubber.seek = nil
+        scrubbing = false
+        player?.currentItem?.cancelPendingSeeks()
         if let obs = segmentEndObserver, let player {
             player.removeTimeObserver(obs)
         }
@@ -703,6 +777,7 @@ private struct ShortRecordingPanelView: View {
         var results: [NSImage] = []
         let safeDur = max(0.2, duration)
         for i in 0..<count {
+            guard !Task.isCancelled else { generator.cancelAllCGImageGeneration(); break }
             let t = safeDur * (Double(i) + 0.5) / Double(count)
             let cm = CMTime(seconds: t, preferredTimescale: 600)
             if let cg = try? await generator.image(at: cm).image {

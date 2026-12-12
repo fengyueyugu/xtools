@@ -57,6 +57,9 @@ import SwiftUI
         model.onOpenShelf = { [weak self] in self?.showShelf() }
         model.shelfItemCountProvider = { [weak self] in self?.shelfPanel.store.items.count ?? 0 }
         model.workbenchFocusedProvider = { [weak self] in self?.window?.isKeyWindow == true }
+        model.screenshots.onRecordingState = { [weak self] state in
+            self?.updateRecordingIndicator(state)
+        }
         model.onlineUpdater.start()
         model.screenshots.onNeedsAttention = { [weak self] target in
             guard let self else { return }
@@ -117,6 +120,25 @@ import SwiftUI
         }
     }
 
+    private weak var recordingItem: NSMenuItem?
+
+    private func updateRecordingIndicator(_ state: ShortRecordingState) {
+        recordingItem?.title = state.actionTitle
+        recordingItem?.isEnabled = state != .finalizing
+        let active = state == .recording
+        statusItem?.button?.toolTip = active ? "XTools · 正在录制，右键停止" : "XTools · 点击展开菜单栏图标 · 右键打开工具菜单"
+        statusItem?.button?.setAccessibilityLabel(active ? "XTools 正在录制视频" : "XTools · 展开菜单栏图标")
+        if active && UserDefaults.standard.object(forKey: "recording.menuIndicator") as? Bool != false {
+            statusItem?.length = NSStatusItem.variableLength
+            statusItem?.button?.imagePosition = .imageLeading
+            statusItem?.button?.attributedTitle = NSAttributedString(string: "●", attributes: [.foregroundColor: NSColor.systemRed])
+        } else {
+            statusItem?.button?.title = ""
+            statusItem?.button?.imagePosition = .imageOnly
+            statusItem?.length = NSStatusItem.squareLength
+        }
+    }
+
     private func installApplicationMenu() {
         let main = NSMenu()
         let appItem = NSMenuItem()
@@ -129,7 +151,9 @@ import SwiftUI
         commands.addItem(withTitle: "当前应用快捷键…", action: #selector(showFrontAppShortcuts), keyEquivalent: "").target = self
         commands.addItem(withTitle: "临时架…", action: #selector(showShelf), keyEquivalent: "").target = self
         commands.addItem(withTitle: "屏幕 OCR…", action: #selector(captureTextArea), keyEquivalent: "").target = self
-        commands.addItem(withTitle: "录制视频…", action: #selector(startShortRecording), keyEquivalent: "").target = self
+        let record = commands.addItem(withTitle: "开始录制", action: #selector(startShortRecording), keyEquivalent: "")
+        record.target = self
+        recordingItem = record
         commands.addItem(withTitle: "测试手势…", action: #selector(showTest), keyEquivalent: "").target = self
         commands.addItem(.separator())
         commands.addItem(withTitle: "隐藏 XTools", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
@@ -184,10 +208,9 @@ import SwiftUI
         add(shelfCount > 0 ? "临时架（\(shelfCount)）" : "临时架", #selector(showShelf), symbol: "tray.full")
 
         section("录制视频")
-        if shots.isRecordingOrReviewing {
-            add("查看 / 停止录制", #selector(startShortRecording), symbol: "stop.circle")
-        } else if !shots.busy {
-            add("录制视频", #selector(startShortRecording), symbol: "record.circle")
+        if shots.isRecordingOrReviewing || !shots.busy {
+            let state = shots.shortRecording.state
+            add(state.actionTitle, #selector(startShortRecording), symbol: state.actionIcon).isEnabled = state != .finalizing
         }
 
         section("屏幕 OCR")

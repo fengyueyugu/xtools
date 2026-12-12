@@ -3,7 +3,9 @@ import Carbon
 
 /// The Carbon registration reserves just the chosen chord. It is removed when cleared.
 final class CaptureHotKey {
-    private let signature: OSType = 0x58545343  // XTSC
+    enum Purpose: OSType { case capture = 0x58545343, recording = 0x58545256 }
+    private let signature: OSType
+    private var held = false
     private var sequence: UInt32 = 0
     private var registration: EventHotKeyRef?
     private var handler: EventHandlerRef?
@@ -11,7 +13,8 @@ final class CaptureHotKey {
     private let routeRecording: (ShortcutChord, Bool, TimeInterval) -> Bool
     var pressed: (() -> Void)?
 
-    init(routeRecording: @escaping (ShortcutChord, Bool, TimeInterval) -> Bool = { ShortcutRecorder.handleRegisteredHotKey($0, isDown: $1, timestamp: $2) }) {
+    init(purpose: Purpose = .capture, routeRecording: @escaping (ShortcutChord, Bool, TimeInterval) -> Bool = { ShortcutRecorder.handleRegisteredHotKey($0, isDown: $1, timestamp: $2) }) {
+        self.signature = purpose.rawValue
         self.routeRecording = routeRecording
     }
 
@@ -41,7 +44,9 @@ final class CaptureHotKey {
                 guard let active = listener.registeredChord else { return OSStatus(eventNotHandledErr) }
                 let down = GetEventKind(event) == UInt32(kEventHotKeyPressed)
                 let consumed = listener.routeRecording(active, down, GetEventTime(event))
-                if down && !consumed { listener.pressed?() }
+                let fresh = down && !listener.held
+                listener.held = down
+                if fresh && !consumed && !IsSecureEventInputEnabled() { listener.pressed?() }
                 return noErr
             }, types.count, &types, Unmanaged.passUnretained(self).toOpaque(), &handler)
             guard status == noErr else { throw registrationError(status) }
@@ -56,6 +61,7 @@ final class CaptureHotKey {
                                          GetApplicationEventTarget(), OptionBits(kEventHotKeyExclusive), &key)
         guard status == noErr, let key else { throw registrationError(status) }
         if let registration { UnregisterEventHotKey(registration) }
+        held = false
         sequence = next
         registration = key
         registeredChord = chord
