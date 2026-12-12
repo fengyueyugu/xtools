@@ -41,8 +41,8 @@ struct PowerTestsCLI {
         expect(res.systemBlockers.count == 2, "powerd & backupd classified as system blockers")
         expect(res.systemBlockers.allSatisfy(\.isSystemProcess), "all system blockers flagged read-only")
 
-        expect(PowerSourceSnapshot.parseSleepDisabled(from: " SleepDisabled\t\t1\n"), "SleepDisabled 1 parsed")
-        expect(!PowerSourceSnapshot.parseSleepDisabled(from: " SleepDisabled\t\t0\n"), "SleepDisabled 0 parsed")
+        expect(PowerSourceSnapshot.parseSleepDisabled(from: " SleepDisabled\t\t1\n") == true, "SleepDisabled 1 parsed")
+        expect(PowerSourceSnapshot.parseSleepDisabled(from: " SleepDisabled\t\t0\n") == false, "SleepDisabled 0 parsed")
         print("PS-01 passed: assertion parser separates user apps vs system daemons & parses SleepDisabled.")
     }
 
