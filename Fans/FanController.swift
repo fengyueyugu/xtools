@@ -24,8 +24,43 @@ struct FanSnapshot: Decodable {
     var sensorCount: Int? = nil
 }
 
+enum FanAuthorizationMode: String, CaseIterable {
+    case administrator, touchID, remembered
+}
+
+struct FanAuthorizationState {
+    var mode: FanAuthorizationMode = .administrator
+    var installed = false
+    var touchID = false
+    var note = ""
+}
+
+struct FanOperation {
+    let index: Int32
+    var rpm: Int32 = 0
+    var seconds: Int32 = 0
+    var keeper: Int32 = 0
+
+    var arguments: [String] {
+        if seconds == 0 { return ["auto", String(index)] }
+        return ["boost", String(index), String(rpm), String(seconds), String(keeper)]
+    }
+}
+
+@MainActor protocol FanAuthorizing: AnyObject {
+    func status() -> FanAuthorizationState
+    func configure(_ mode: FanAuthorizationMode) async -> String?
+    func perform(_ operation: FanOperation, mode: FanAuthorizationMode) async -> (Int32, String)
+    func cancelAuthentication()
+}
+
 @MainActor final class FanController: ObservableObject {
-    static let shared = FanController()
+    private let access: FanAuthorizing?
+    @Published private(set) var authorizationState = FanAuthorizationState()
+    var authorizationMode: FanAuthorizationMode { authorizationState.mode }
+    var serviceInstalled: Bool { authorizationState.installed }
+    var touchIDAvailable: Bool { authorizationState.touchID }
+    var authorizationNote: String { authorizationState.note }
 
     @Published private(set) var snapshot: FanSnapshot?
     @Published private(set) var thermalHistory: [FanTemperaturePoint] = []
@@ -46,7 +81,8 @@ struct FanSnapshot: Decodable {
     private var desired: [Int: Int] = [:]
     private let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/XToolsFan")
 
-    init(prefs: UserDefaults = .standard) {
+    init(prefs: UserDefaults = .standard, access: FanAuthorizing? = nil) {
+        self.access = access
         self.prefs = prefs
         if let data = prefs.data(forKey: Self.receiptKey),
            var previous = try? JSONDecoder().decode(FanReceipt.self, from: data) {
@@ -56,6 +92,26 @@ struct FanSnapshot: Decodable {
                 previous.detail = "上次进程退出前未获得最终回执，请核对当前模式。"
             }
             receipt = previous
+        }
+    }
+
+    func refreshAuthorization() {
+        guard !busy, let access else { return }
+        authorizationState = access.status()
+    }
+
+    func configureAuthorization(_ mode: FanAuthorizationMode) {
+        guard !busy, !mayStop, let access else { return }
+        if mode == .administrator && !serviceInstalled { return }
+        busy = true
+        authorizationState.note = "等待系统管理员授权…"
+        Task {
+            let result = await access.configure(mode)
+            var state = access.status()
+            if let result { state.note = result }
+            authorizationState = state
+            busy = false
+            setPageVisible(pageVisible)
         }
     }
 
@@ -175,7 +231,8 @@ struct FanSnapshot: Decodable {
         request.requestedTemperature = sample.temperature.flatMap { FanTemperatureReport.valid($0) ? $0 : nil }
         record(request)
         mayStop = true
-        authorize(["boost", String(index), String(rpm), String(minutes * 60), String(child.processIdentifier)])
+        authorize(FanOperation(index: Int32(index), rpm: Int32(rpm), seconds: Int32(minutes * 60),
+                               keeper: child.processIdentifier))
     }
 
     func automatic(index: Int) {
@@ -183,6 +240,7 @@ struct FanSnapshot: Decodable {
             var update = receipt
             update?.state = .returning
             record(update)
+            access?.cancelAuthentication()
             stopLease()
             message = "正在交还系统控制…"
         } else if !busy, let sample = snapshot {
@@ -191,7 +249,7 @@ struct FanSnapshot: Decodable {
             var update = FanReceipt(model: sample.model, fanIDs: ids, targets: [:], minutes: nil)
             update.state = .returning
             record(update)
-            authorize(["auto", String(index)])
+            authorize(FanOperation(index: Int32(index)))
         }
     }
 
@@ -244,7 +302,26 @@ struct FanSnapshot: Decodable {
     end run
     """
 
-    private func authorize(_ args: [String]) {
+    private func authorize(_ operation: FanOperation) {
+        let mode = authorizationMode
+        if mode != .administrator {
+            guard let access else {
+                finishRequest(status: 1, detail: "风扇服务不可用。")
+                return
+            }
+            busy = true
+            message = mode == .touchID ? "等待 Touch ID 验证…" : "等待风扇服务确认…"
+            Task {
+                guard operation.seconds == 0 || mayStop else {
+                    finishRequest(status: 1, detail: "操作已取消。")
+                    return
+                }
+                let (status, detail) = await access.perform(operation, mode: mode)
+                finishRequest(status: status, detail: detail)
+                refreshAuthorization()
+            }
+            return
+        }
         guard let digest = Bundle.main.object(forInfoDictionaryKey: "XToolsFanSHA256") as? String,
               digest.count == 64, digest.allSatisfy(\.isHexDigit) else {
             finishRequest(status: 1, detail: "风扇组件缺少构建签名信息。")
@@ -252,7 +329,7 @@ struct FanSnapshot: Decodable {
         }
         let task = Process(), out = Pipe(), err = Pipe()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        task.arguments = ["-e", Self.administratorRequest, Self.launcher, helper.path, digest] + args
+        task.arguments = ["-e", Self.administratorRequest, Self.launcher, helper.path, digest] + operation.arguments
         task.standardOutput = out
         task.standardError = err
         task.terminationHandler = { [weak self] completed in

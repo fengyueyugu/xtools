@@ -21,7 +21,8 @@ def requirement(bundle):
 
 
 def compare(old, new, migration=False):
-    components = ["", "Contents/PlugIns/XToolsFinder.appex", "Contents/Helpers/XToolsTouch", "Contents/Helpers/XToolsFan"]
+    components = ["", "Contents/PlugIns/XToolsFinder.appex", "Contents/Helpers/XToolsTouch",
+                  "Contents/Helpers/XToolsFan", "Contents/Helpers/XToolsFanService"]
     for relative in components:
         a,b=old/relative,new/relative
         if relative and not a.exists(): continue

@@ -60,6 +60,10 @@ struct FanControlView: View {
         let group = sample.fans.filter { selected == -1 || $0.id == selected }
         return !group.isEmpty && group.allSatisfy { $0.writable && $0.mode == 0 && $0.maximum > $0.minimum }
     }
+    private var authorization: FanAuthorizationOptions {
+        FanAuthorizationOptions(mode: controller.authorizationMode, installed: controller.serviceInstalled,
+                                touchIDAvailable: controller.touchIDAvailable, busy: controller.busy)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -154,16 +158,20 @@ struct FanControlView: View {
                         }.fixedSize().disabled(controller.busy)
                         Spacer()
                         Button("恢复系统自动") { controller.automatic(index: selected) }
-                            .disabled(!controller.mayStop && (controller.busy || !sample.fans.contains { (selected == -1 || $0.id == selected) && $0.mode == 1 }))
+                            .disabled(!controller.mayStop && (!authorization.canStart || !sample.fans.contains { (selected == -1 || $0.id == selected) && $0.mode == 1 }))
                         Button("增强散热") {
                             controller.boost(index: selected, rpm: requestedRPM, minutes: minutes)
-                        }.buttonStyle(.borderedProminent).disabled(controller.busy || !controllable)
+                        }.buttonStyle(.borderedProminent).disabled(!authorization.canStart || !controllable)
                     }
-                    Text("更改转速时需要管理员授权。到时、睡眠或退出 XTools 会交还系统控制。")
+                    Text("到时、睡眠或退出 XTools 会交还系统控制。提前结束本次增强无需再次验证。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             } else {
                 ProgressView("读取风扇…").controlSize(.small)
+            }
+            // Keep revocation available even if telemetry fails or a previous installation has expired.
+            if controller.serviceInstalled || controller.snapshot?.fans.contains(where: \.writable) == true {
+                FanAuthorizationView(controller: controller, options: authorization)
             }
             if let receipt = controller.receipt {
                 Divider()
@@ -179,7 +187,14 @@ struct FanControlView: View {
             unobscured = showing
             controller.setPageVisible(visible && showing)
         } }
-        .onAppear { visible = true; controller.setPageVisible(unobscured) }
+        .onAppear {
+            visible = true
+            controller.setPageVisible(unobscured)
+            if !controller.busy { controller.refreshAuthorization() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if visible && !controller.busy { controller.refreshAuthorization() }
+        }
         .onDisappear { visible = false; controller.setPageVisible(false) }
         .onChange(of: selected) { _, _ in clampCustomRPM() }
         .onChange(of: tier) { _, next in if next == .custom { clampCustomRPM() } }
@@ -189,6 +204,104 @@ struct FanControlView: View {
         guard ceilingRPM > floorRPM else { return }
         let preferred = Double(rpm(for: .balanced))
         rpm = min(Double(ceilingRPM), max(Double(floorRPM), rpm < Double(floorRPM) || rpm > Double(ceilingRPM) ? preferred : rpm))
+    }
+}
+
+struct FanAuthorizationOptions {
+    let mode: FanAuthorizationMode
+    let installed: Bool
+    let touchIDAvailable: Bool
+    let busy: Bool
+
+    var canStart: Bool { !busy && (mode != .touchID || touchIDAvailable) }
+
+    func canSelect(_ requested: FanAuthorizationMode) -> Bool {
+        guard !busy else { return false }
+        switch requested {
+        case .administrator: return installed
+        case .touchID: return mode != .touchID && touchIDAvailable
+        case .remembered: return mode != .remembered
+        }
+    }
+}
+
+private extension FanAuthorizationMode {
+    var choiceTitle: String {
+        switch self {
+        case .administrator: "每次系统授权"
+        case .touchID: "每次用 Touch ID"
+        case .remembered: "记住风扇授权"
+        }
+    }
+
+    var explanation: String {
+        switch self {
+        case .administrator: "每次调节由 macOS 请求管理员授权。"
+        case .touchID: "每次开始调节都需要验证指纹。"
+        case .remembered: "当前用户可直接调节风扇，无需每次验证。"
+        }
+    }
+}
+
+private struct FanAuthorizationView: View {
+    @ObservedObject var controller: FanController
+    let options: FanAuthorizationOptions
+    @Environment(\.colorScheme) private var scheme
+    @State private var pending: FanAuthorizationMode?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("风扇授权", systemImage: "lock.shield").font(.headline)
+                Spacer()
+                if options.installed {
+                    Button("登录项与扩展…") { controller.openLoginItems() }.controlSize(.small)
+                    Button("撤销并卸载…") { pending = .administrator }
+                        .controlSize(.small).disabled(options.busy)
+                }
+            }
+            HStack(spacing: 8) {
+                ForEach(FanAuthorizationMode.allCases, id: \.self) { mode in
+                    if mode == options.mode {
+                        Label(mode.choiceTitle, systemImage: "checkmark.circle.fill")
+                            .font(.body.weight(.medium))
+                            .frame(maxWidth: .infinity, minHeight: 24)
+                            .foregroundStyle(WorkbenchColors.accent(for: scheme))
+                            .background(WorkbenchColors.accent(for: scheme).opacity(0.10), in: RoundedRectangle(cornerRadius: 7))
+                            .accessibilityAddTraits(.isSelected)
+                    } else {
+                        Button { pending = mode } label: {
+                            let unavailable = mode == .touchID && !options.touchIDAvailable
+                            Text(unavailable ? "Touch ID 不可用" : mode.choiceTitle).frame(maxWidth: .infinity)
+                        }.disabled(!options.canSelect(mode))
+                    }
+                }
+            }
+            if options.mode == .touchID && !options.touchIDAvailable {
+                Text("指纹暂不可用，无法开始调节。可撤销授权，改回每次由系统验证。")
+            } else {
+                Text(options.mode.explanation + "XTools 不读取、保存或上传系统密码。")
+                    .font(.caption).workbenchSecondaryText()
+            }
+            if !controller.authorizationNote.isEmpty {
+                Text(controller.authorizationNote).font(.callout).textSelection(.enabled)
+            }
+        }
+        .tint(nil).padding(14).modifier(WorkbenchSurface(radius: 14))
+        .confirmationDialog(pending == .administrator ? "撤销风扇授权并卸载服务？" : "启用「\(pending?.choiceTitle ?? "")」？",
+            isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+            titleVisibility: .visible, presenting: pending) { mode in
+            Button(mode == .administrator ? "撤销并卸载" : "授权安装并启用", role: mode == .administrator ? .destructive : nil) {
+                controller.configureAuthorization(mode)
+            }.disabled(!options.canSelect(mode))
+            Button("取消", role: .cancel) {}
+        } message: { mode in
+            if mode == .administrator {
+                Text("macOS 将请求管理员授权以移除本机风扇服务。之后每次调节均需系统授权。")
+            } else {
+                Text(mode.explanation + "macOS 将请求管理员授权以安装风扇服务。授权仅对本机当前用户和此版本有效，更新后需重新启用。XTools 不读取、保存或上传系统密码。")
+            }
+        }
     }
 }
 

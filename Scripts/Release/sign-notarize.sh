@@ -45,11 +45,11 @@ fi
 # 2. Sign XToolsTouch helper
 [[ -f "$app_path/Contents/Helpers/XToolsTouch" ]] && sign_item "$app_path/Contents/Helpers/XToolsTouch"
 
-# 3. Sign XToolsFan helper AND immediately recompute & write XToolsFanSHA256 before signing main app!
+# 3. Bind the final signed fan components to the app's signed metadata.
 if [[ -f "$app_path/Contents/Helpers/XToolsFan" ]]; then
   sign_item "$app_path/Contents/Helpers/XToolsFan"
-  fan_sha=$(/usr/bin/shasum -a 256 "$app_path/Contents/Helpers/XToolsFan" | awk '{print $1}')
-  /usr/bin/plutil -replace XToolsFanSHA256 -string "$fan_sha" "$app_path/Contents/Info.plist"
+  sign_item "$app_path/Contents/Helpers/XToolsFanService"
+  bash "$root/Fans/seal.sh" "$app_path"
 fi
 
 # 4. Sign FinderSync extension with existing entitlements

@@ -31,7 +31,7 @@ bash Fans/build.sh "$app"
 xcrun swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos14.0" \
     App/*.swift Gestures/*.swift Finder/Shared/*.swift Finder/Host/*.swift Selection/*.swift Shortcuts/*.swift Fans/*.swift Power/*.swift Screenshots/*.swift WindowGather/*.swift \
     -o "$app/Contents/MacOS/XTools"
-bash Scripts/sign-code.sh "$app"
+bash Scripts/sign-code.sh --options runtime "$app"
 codesign --verify --deep --strict "$app"
 archive="$PWD/build/XTools.zip"
 [[ ! -d "$archive" ]] || { echo "目录占用了构建产物路径 $archive" >&2; exit 1; }

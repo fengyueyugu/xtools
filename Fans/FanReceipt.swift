@@ -66,7 +66,10 @@ struct FanReceipt: Codable, Equatable {
         temperature = FanTemperatureReport.extract(from: &text)
         detail = text.replacingOccurrences(of: rollback, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
         if output.contains(rollback) { state = .automatic }
-        else if status != 0 && output.contains("(-128)") { state = .cancelled; detail = "管理员授权已取消。" }
+        else if status != 0 && output.contains("(-128)") {
+            state = .cancelled
+            detail = output.hasPrefix("Touch ID") ? "Touch ID 验证已取消。" : "管理员授权已取消。"
+        }
         else { state = .unconfirmed }
     }
 }
