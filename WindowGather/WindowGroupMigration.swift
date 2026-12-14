@@ -162,6 +162,25 @@ import ApplicationServices
                 result.reasons.append("分组 \(snapshot.number) · \(error.localizedDescription)")
             }
         }
+        // A single process can have windows on multiple desktops. If several
+        // local records resolve to that PID, keep only those slots waiting.
+        // Imported groups still use the strict atomic conflict check.
+        if !localGroupNumbers.isEmpty {
+            let live = result.groups.flatMap(\.apps)
+            let duplicates = Set(Dictionary(grouping: live, by: \.pid).filter { $0.value.count > 1 }.keys)
+            for i in result.groups.indices where !duplicates.isEmpty {
+                let group = result.groups[i]
+                guard localGroupNumbers.contains(group.number),
+                      let snapshot = snapshots.first(where: { $0.number == group.number }),
+                      group.apps.contains(where: { duplicates.contains($0.pid) }) else { continue }
+                let members = zip(group.members, snapshot.apps).map { member, saved -> WindowGatherGroup.Member in
+                    guard let app = member.app, duplicates.contains(app.pid), let identity = app.identity else { return member }
+                    return .waiting(.init(identity: identity, name: saved.name, region: saved.regionIndex,
+                                          normalizedFrame: saved.windowFrame?.cgRect))
+                }
+                result.groups[i].replaceMembers(members)
+            }
+        }
         return result
     }
 

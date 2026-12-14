@@ -68,6 +68,18 @@ let waiting = multiple.group(id: another.id)!.waitingApps[0]
 multiple.forget(waiting, in: another.id)
 precondition(multiple.group(id: another.id) == nil && multiple.destination(for: editor)?.id == group.id)
 
+// A second saved record on another desktop may already be waiting at
+// startup. Only one of these records was actually associated before quit.
+var withSavedCopy = store
+var savedCopy = another
+savedCopy.replaceMembers([.waiting(.init(identity: editor, name: "Editor", region: 0))])
+try withSavedCopy.reconnect([savedCopy])
+withSavedCopy.applicationExited(21)
+precondition(withSavedCopy.destination(for: editor)?.id == group.id,
+             "a confirmed exit takes precedence over an unmatched profile record")
+withSavedCopy.submit(withSavedCopy.group(id: group.id)!.returning(item(52, editor))!)
+precondition(withSavedCopy.group(id: savedCopy.id) == savedCopy && withSavedCopy.owner(of: 52)?.id == group.id)
+
 var ordered = group
 ordered.replaceApps(with: [item(10, .bundle("first")), item(11, editor), item(12, other)])
 ordered.markExited(11)

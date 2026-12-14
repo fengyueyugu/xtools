@@ -117,9 +117,9 @@ import AppKit
         try await quit(ungrouped)
         print("PASS: NSWorkspace relaunch, delayed window, original group and right tile, profile reload, dissolution")
 
-        func loadProfile(_ snapshot: PortableWindowGroup) {
+        func loadProfile(_ snapshot: PortableWindowGroup, _ additional: [PortableWindowGroup] = []) {
             controller.stop()
-            WindowGroupProfiles().save([snapshot], displays: NSScreen.screens.compactMap(MenuBarDisplay.init(screen:)))
+            WindowGroupProfiles().save([snapshot] + additional, displays: NSScreen.screens.compactMap(MenuBarDisplay.init(screen:)))
             controller = WindowGatherController(workspaceStore: templates)
             controller.startGroupProfiles()
         }
@@ -129,6 +129,16 @@ import AppKit
         let sibling = peer.processIdentifier
         try await wait("Peer window unavailable") { WindowGatherAX.windows(for: sibling).count == 1 }
         let peerEntry = PortableWindowGroup.App(bundleID: id + ".peer", executableName: nil, name: "Peer", regionIndex: 0)
+        let peerCopy = PortableWindowGroup(number: saved.number + 1, displayName: saved.displayName,
+            desktopIndex: saved.desktopIndex, layout: saved.layout, apps: [peerEntry], activeIndex: nil)
+        let otherCopy = PortableWindowGroup(number: saved.number + 2, displayName: saved.displayName,
+            desktopIndex: saved.desktopIndex, layout: saved.layout, apps: [peerEntry], activeIndex: nil)
+        loadProfile(saved, [peerCopy, otherCopy])
+        guard controller.groups.count == 3, controller.owner(of: sibling) == nil,
+              controller.groups.allSatisfy({ $0.waitingApps.count == 1 }) else {
+            throw Failure(message: "Two records for one process blocked the unrelated group")
+        }
+        print("PASS: duplicate PID claims do not block unrelated groups or guess ownership")
         loadProfile(.init(number: saved.number, displayName: saved.displayName, desktopIndex: saved.desktopIndex,
                           layout: saved.layout, apps: saved.apps + [peerEntry], activeIndex: 1))
         guard let pair = controller.owner(of: sibling), pair.apps.map(\.pid) == [sibling],
@@ -191,6 +201,23 @@ import AppKit
             }
             try await quit(moved)
             print("PASS: original desktop only for passive profile matching and strict imports")
+
+            let active = try await launch()
+            try await wait("Fixture not ready for duplicate test") { controller.owner(of: active) != nil }
+            let duplicate = PortableWindowGroup(number: saved.number + 1, displayName: saved.displayName,
+                desktopIndex: other.index, layout: saved.layout, apps: saved.apps, activeIndex: nil)
+            loadProfile(duplicate, [saved])
+            guard controller.owner(of: active)?.number == saved.number,
+                  controller.groups.first(where: { $0.number == duplicate.number })?.waitingApps.count == 1
+            else { throw Failure(message: "Missing active and unmatched copies") }
+            try await quit(active)
+            let again = try await launch()
+            try await wait("Unmatched profile entry blocked the actual previous group") {
+                controller.owner(of: again)?.number == saved.number &&
+                    controller.groups.first(where: { $0.number == duplicate.number })?.waitingApps.count == 1
+            }
+            try await quit(again)
+            print("PASS: a confirmed quit overrides an unmatched copy without deleting it")
         }
     }
 }

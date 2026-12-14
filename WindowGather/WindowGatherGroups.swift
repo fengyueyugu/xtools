@@ -149,6 +149,9 @@ struct WindowGatherGroup: Identifiable, Equatable {
         let name: String
         let region: Int
         var normalizedFrame: CGRect? = nil
+        // Only a termination observed in this session proves which of
+        // several saved groups actually owned the process.
+        var observedExit = false
 
         func region(in layout: WindowGatherLayout) -> Int {
             layout.preset.regions.indices.contains(region) ? region : 0
@@ -219,7 +222,7 @@ struct WindowGatherGroup: Identifiable, Equatable {
         replaceMembers(members.compactMap { member in
             guard case .running(let app) = member, app.pid == pid else { return member }
             guard let identity = app.identity else { return nil }
-            return .waiting(.init(identity: identity, name: app.name, region: layout.region(for: pid)))
+            return .waiting(.init(identity: identity, name: app.name, region: layout.region(for: pid), observedExit: true))
         })
     }
 
@@ -280,15 +283,17 @@ struct WindowGatherGroups {
     func owner(of pid: pid_t) -> WindowGatherGroup? { groups.first { $0.apps.contains { $0.pid == pid } } }
 
     func destination(for identity: WindowAppIdentity) -> WindowGatherGroup? {
-        var match: WindowGatherGroup?
+        var saved: [WindowGatherGroup] = []
+        var exited: [WindowGatherGroup] = []
         for group in groups {
             if group.apps.contains(where: { $0.identity == identity }) { return nil }
             for app in group.waitingApps where app.identity == identity {
-                guard match == nil else { return nil }
-                match = group
+                if app.observedExit { exited.append(group) }
+                else { saved.append(group) }
             }
         }
-        return match
+        let candidates = exited.isEmpty ? saved : exited
+        return candidates.count == 1 ? candidates.first : nil
     }
 
     func create(at location: WindowGatherLocation, customFrame: CGRect?,
