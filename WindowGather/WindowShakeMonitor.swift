@@ -7,7 +7,8 @@ import ApplicationServices
     private struct Drag {
         let window: DragSourceWindow
         let app: NSRunningApplication
-        let offset: CGPoint
+        let fromTitle: Bool
+        var size: CGSize
         var gesture = WindowShakeGesture()
         var recognized = false
         var moved = false
@@ -58,29 +59,35 @@ import ApplicationServices
             cancel()
             guard allowed, AXIsProcessTrusted(), let cg = event.cgEvent else { return }
             let point = cg.location
-            let number = CGWindowID(exactly: cg.getIntegerValueField(.mouseEventWindowUnderMousePointer)) ?? 0
-            guard let source = DragSourceWindow.at(point, eventWindow: number), source.pid != getpid(),
+            // The first event can name a title-bar overlay rather than the
+            // regular window receiving the drag.
+            let ids = [CGEventField.mouseEventWindowUnderMousePointerThatCanHandleThisEvent,
+                       .mouseEventWindowUnderMousePointer].compactMap {
+                CGWindowID(exactly: cg.getIntegerValueField($0))
+            }.filter { $0 != 0 }
+            let source = ids.lazy.compactMap { DragSourceWindow.at(point, eventWindow: $0) }.first
+                ?? DragSourceWindow.at(point)
+            guard let source, source.pid != getpid(),
                   let app = NSRunningApplication(processIdentifier: source.pid),
                   app.activationPolicy == .regular, !app.isTerminated else { return }
-            var next = Drag(window: source, app: app,
-                offset: CGPoint(x: point.x - source.frame.minX, y: point.y - source.frame.minY))
+            let fromTitle = (4...64).contains(point.y - source.frame.minY) &&
+                source.frame.insetBy(dx: 8, dy: 0).contains(point)
+            var next = Drag(window: source, app: app, fromTitle: fromTitle, size: source.frame.size)
             _ = next.gesture.observe(origin: source.frame.origin, time: ProcessInfo.processInfo.systemUptime)
             drag = next
-        case .leftMouseDragged:
-            guard drag != nil else { return }
-            sample()
-            // Some window managers coalesce drag events during a native move.
-            if timer == nil, drag != nil {
-                let t = Timer(timeInterval: 1.0 / 50, repeats: true) { [weak self] _ in
-                    MainActor.assumeIsolated {
-                        guard let self else { return }
-                        if NSEvent.pressedMouseButtons & 1 == 0 { self.end() }
-                        else { self.sample() }
-                    }
+            // WindowServer can coalesce the entire drag. Start sampling on
+            // press, including when no leftMouseDragged event reaches us.
+            let t = Timer(timeInterval: 1.0 / 50, repeats: true) { [weak self] timer in
+                MainActor.assumeIsolated {
+                    guard let self else { timer.invalidate(); return }
+                    if NSEvent.pressedMouseButtons & 1 == 0 { self.end() }
+                    else { self.sample() }
                 }
-                timer = t
-                RunLoop.main.add(t, forMode: .common)
             }
+            timer = t
+            RunLoop.main.add(t, forMode: .common)
+        case .leftMouseDragged:
+            sample()
         case .leftMouseUp:
             if drag != nil { end() }
         default: break
@@ -92,15 +99,21 @@ import ApplicationServices
         let now = ProcessInfo.processInfo.systemUptime
         guard now - session.lastSample >= 0.012 else { return }
         session.lastSample = now
-        guard allowed, !session.app.isTerminated, let rect = session.window.currentFrame(),
-              abs(rect.width - session.window.frame.width) <= 2,
-              abs(rect.height - session.window.frame.height) <= 2 else { cancel(); return }
+        guard allowed, !session.app.isTerminated, let rect = session.window.currentFrame() else { cancel(); return }
+        if abs(rect.width - session.size.width) > 2 || abs(rect.height - session.size.height) > 2 {
+            // A tiled window may return to its previous size when pulled
+            // by the title bar. Exclude the resize itself from the gesture.
+            guard session.fromTitle else { cancel(); return }
+            session.size = rect.size
+            session.gesture = WindowShakeGesture()
+        }
         if !session.moved && rect.origin != session.window.frame.origin {
             session.moved = true
             didMove?()
         }
         session.recognized = session.gesture.observe(origin: rect.origin, time: now)
         drag = session
+        if session.recognized { present(session, rect: rect) }
     }
 
     private func end() {
@@ -109,24 +122,33 @@ import ApplicationServices
         guard let session = drag else { return }
         drag = nil
         guard session.moved else { return }
-        // Let WindowServer commit the final position before anchoring the panel.
+        // The pointer can already have left the window when the final frame
+        // arrives. Anchor to the window we tracked, not to the current cursor.
         presentation = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(45)) } catch { return }
-            guard let self, self.allowed, AXIsProcessTrusted(), !session.app.isTerminated,
-                  let rect = session.window.currentFrame(), rect.size == session.window.frame.size,
-                  let cursor = CGEvent(source: nil)?.location else { return }
-            var gesture = session.gesture
-            guard session.recognized || gesture.observe(origin: rect.origin, time: ProcessInfo.processInfo.systemUptime),
-                  hypot(cursor.x - rect.minX - session.offset.x, cursor.y - rect.minY - session.offset.y) <= 60 else { return }
-            self.didMove?()
-            let item = GatheredAppItem(pid: session.window.pid, name: session.app.localizedName ?? "应用",
-                                       preferredTitle: "", windowID: session.window.id)
-            self.picker.show(for: rect, groups: self.controller.groups, title: self.controller.title(for:)) {
-                [weak self] id in
-                guard let self, self.allowed, !session.app.isTerminated,
-                      session.window.currentFrame() != nil else { return }
-                self.controller.moveShakenWindow(item, to: id)
+            guard let self else { return }
+            guard self.allowed, AXIsProcessTrusted(), !session.app.isTerminated,
+                  let rect = session.window.currentFrame() else { self.picker.close(); return }
+            if session.recognized {
+                self.picker.reposition(for: rect, count: self.controller.groups.count)
+            } else if rect.size == session.size {
+                var gesture = session.gesture
+                if gesture.observe(origin: rect.origin, time: ProcessInfo.processInfo.systemUptime) {
+                    self.present(session, rect: rect)
+                }
             }
+        }
+    }
+
+    private func present(_ session: Drag, rect: CGRect) {
+        didMove?()
+        let source = session.window
+        let app = session.app
+        let item = GatheredAppItem(pid: source.pid, name: app.localizedName ?? "应用",
+                                   preferredTitle: "", windowID: source.id)
+        picker.show(for: rect, groups: controller.groups, title: controller.title(for:)) { [weak self] id in
+            guard let self, self.allowed, !app.isTerminated, source.currentFrame() != nil else { return }
+            self.controller.moveShakenWindow(item, to: id)
         }
     }
 }

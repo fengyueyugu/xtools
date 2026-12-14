@@ -11,18 +11,27 @@ import AppKit
 
     var isVisible: Bool { panel?.isVisible == true }
 
-    func show(for windowAXFrame: CGRect, groups: [WindowGatherGroup],
-              title: @escaping (WindowGatherGroup) -> String, choose: @escaping (UUID) -> Void) {
-        close()
-        guard !groups.isEmpty, !windowAXFrame.isEmpty, !windowAXFrame.isInfinite else { return }
+    private func placement(for windowAXFrame: CGRect, count: Int) -> CGRect? {
+        guard count > 0, !windowAXFrame.isEmpty, !windowAXFrame.isInfinite else { return nil }
         let displays = NSScreen.screens.compactMap(MenuBarDisplay.init(screen:))
         guard let index = WindowGatherGeometry.matchingDisplayIndex(
             forAXRect: windowAXFrame, displayAXBounds: displays.map(\.bounds)
-        ) else { return }
+        ) else { return nil }
         let display = displays[index]
         let stage = WindowGatherStage(display: display, dock: WindowDockGeometry.dockFrame())
-        guard let frame = Self.frame(for: windowAXFrame, count: groups.count, display: display,
-                                     usable: stage.usable) else { return }
+        return Self.frame(for: windowAXFrame, count: count, display: display, usable: stage.usable)
+    }
+
+    func reposition(for windowAXFrame: CGRect, count: Int) {
+        guard let panel, panel.isVisible, let frame = placement(for: windowAXFrame, count: count) else { return }
+        panel.setFrameOrigin(frame.origin)
+        resetTimeout()
+    }
+
+    func show(for windowAXFrame: CGRect, groups: [WindowGatherGroup],
+              title: @escaping (WindowGatherGroup) -> String, choose: @escaping (UUID) -> Void) {
+        close()
+        guard let frame = placement(for: windowAXFrame, count: groups.count) else { return }
 
         let panel = PickerPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
                                 backing: .buffered, defer: false)

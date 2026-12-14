@@ -4,8 +4,8 @@ import Foundation
 /// One instance per drag. Samples are window origins in global AX points.
 struct WindowShakeGesture {
     private static let travel: CGFloat = 24
-    private static let window: TimeInterval = 1.8
-    private static let pause: TimeInterval = 0.38
+    private static let window: TimeInterval = 2.6
+    private static let pause: TimeInterval = 0.30
 
     private struct Sample {
         let point: CGPoint
@@ -37,37 +37,58 @@ struct WindowShakeGesture {
         }
         trail.removeAll { time - $0.time > Self.window }
         trail.append(sample)
-        fired = hasThreeRoundTrips(endingAt: origin)
+        fired = hasThreeRoundTrips()
         return fired
     }
 
-    private func hasThreeRoundTrips(endingAt end: CGPoint) -> Bool {
-        // Measure backwards so a long drag before the shake doesn't define its axis.
-        guard trail.count >= 7, let start = trail.reversed().first(where: {
-            hypot($0.point.x - end.x, $0.point.y - end.y) >= Self.travel
-        }) else { return false }
-        let length = hypot(start.point.x - end.x, start.point.y - end.y)
-        let axis = CGPoint(x: (start.point.x - end.x) / length, y: (start.point.y - end.y) / length)
-        var previousTurn = end, turn = end
-        var direction: CGFloat = 1
+    private func hasThreeRoundTrips() -> Bool {
+        // Estimate the direction from a complete stretch of movement, not a
+        // short tangent at the final turn. Inspect suffixes so the approach
+        // to the gesture does not determine its direction.
+        guard trail.count >= 7 else { return false }
+        var mean = CGPoint.zero
+        var xx: CGFloat = 0, yy: CGFloat = 0, xy: CGFloat = 0
+        var distance: CGFloat = 0
+        var previous = trail[trail.count - 1].point
+        for i in trail.indices.reversed() {
+            let p = trail[i].point
+            distance += hypot(p.x - previous.x, p.y - previous.y)
+            previous = p
+            let count = CGFloat(trail.count - i)
+            let dx = p.x - mean.x, dy = p.y - mean.y
+            mean.x += dx / count
+            mean.y += dy / count
+            xx += dx * (p.x - mean.x)
+            yy += dy * (p.y - mean.y)
+            xy += dx * (p.y - mean.y)
+            guard count >= 7, distance >= 6 * Self.travel else { continue }
+
+            // A near-circle has similar variance along both principal axes.
+            let spread = xx + yy
+            let contrast = hypot(xx - yy, 2 * xy)
+            guard spread > 0, contrast >= 0.48 * spread else { continue }
+            let angle = atan2(2 * xy, xx - yy) / 2
+            let axis = CGPoint(x: cos(angle), y: sin(angle))
+            if sixStrokes(from: i, along: axis) { return true }
+        }
+        return false
+    }
+
+    private func sixStrokes(from start: Int, along axis: CGPoint) -> Bool {
+        var extreme: CGFloat = 0
+        var direction: CGFloat = 0
         var strokes = 0
-        for sample in trail.reversed().dropFirst() {
-            let dx = sample.point.x - turn.x, dy = sample.point.y - turn.y
-            let advance = (dx * axis.x + dy * axis.y) * direction
-            let sideways = abs(dx * axis.y - dy * axis.x)
-            // Longer strokes allow more drift. Circles reverse their projection
-            // too, but move across the axis by much more near each turn.
-            let span = hypot(previousTurn.x - turn.x, previousTurn.y - turn.y)
-            let drift = min(16, max(8, span / 4))
-            guard sideways <= max(drift, abs(advance) * 0.62) else { return false }
-            if advance < 0 {
-                turn = sample.point
-            } else if advance >= Self.travel {
+        let first = trail[start].point
+        for sample in trail[(start + 1)...] {
+            let value = (sample.point.x - first.x) * axis.x + (sample.point.y - first.y) * axis.y
+            let delta = value - extreme
+            if direction != 0 && delta * direction >= 0 {
+                extreme = value
+            } else if abs(delta) >= Self.travel {
+                direction = delta.sign == .minus ? -1 : 1
+                extreme = value
                 strokes += 1
                 if strokes == 6 { return true }
-                direction.negate()
-                previousTurn = turn
-                turn = sample.point
             }
         }
         return false

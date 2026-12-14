@@ -96,7 +96,8 @@ import ApplicationServices
                         }
                         candidates += windows.map { (app, $0) }
                     }
-                    if let id = matchingWindow(candidates.map(\.window), hint: entry.windowFrame, bounds: display.bounds),
+                    if let id = matchingWindow(candidates.map(\.window), hint: entry.windowFrame,
+                                               bounds: display.bounds, displays: displays),
                        let app = candidates.first(where: { $0.window.id == id })?.app {
                         return GatheredAppItem(pid: app.processIdentifier, name: app.localizedName ?? entry.name,
                                                preferredTitle: "", windowID: id)
@@ -144,14 +145,42 @@ import ApplicationServices
     }
 
     static func matchingWindow(_ candidates: [WindowGatherAX.ServerWindow], hint: WorkspaceNormalizedRect?,
-                               bounds: CGRect) -> CGWindowID? {
+                               bounds: CGRect, displays: [MenuBarDisplay] = []) -> CGWindowID? {
         if candidates.count == 1 { return candidates[0].id }
         guard let hint else { return nil }
         let reference = WorkspaceLayoutMapping.denormalize(hint, in: bounds)
-        let exact = candidates.filter {
-            abs($0.frame.minX - reference.minX) <= 2 && abs($0.frame.minY - reference.minY) <= 2 &&
-            abs($0.frame.width - reference.width) <= 2 && abs($0.frame.height - reference.height) <= 2
+        func same(_ lhs: CGFloat, _ rhs: CGFloat) -> Bool { abs(lhs - rhs) <= 2 }
+        let matches = candidates.filter { candidate in
+            let frame = candidate.frame
+            guard same(frame.minX, reference.minX), same(frame.minY, reference.minY),
+                  same(frame.width, reference.width) else { return false }
+            if same(frame.height, reference.height) { return true }
+
+            // Only the bottom edge of an originally bottom-aligned window may
+            // shrink. Compare the system's AppKit inset with the AX edge gap.
+            guard same(reference.maxY, bounds.maxY), bounds.contains(frame),
+                  let screen = displays.first(where: { $0.bounds == bounds }) else { return false }
+            let gap = bounds.maxY - frame.maxY
+            let bottom = screen.visibleFrame.minY - screen.frame.minY
+            guard gap > 2 else { return false }
+            if bottom > 0 { return same(gap, bottom) }
+
+            // After the Dock switches displays, macOS can leave windows at
+            // its former edge. Require independent evidence of that boundary:
+            // a second visible window with different width and the same top
+            // and bottom, plus a bottom Dock reservation on another display.
+            guard candidate.onScreen, same(reference.minX, bounds.minX), same(reference.maxX, bounds.maxX),
+                  displays.contains(where: { other in
+                      let reserve = other.visibleFrame.minY - other.frame.minY
+                      return other.id != screen.id && reserve > 0 && gap <= reserve + 2 &&
+                          gap >= reserve * min(1, bounds.width / other.bounds.width) - 2
+                  }) else { return false }
+            return candidates.contains { peer in
+                peer.id != candidate.id && peer.onScreen && bounds.contains(peer.frame) &&
+                    !same(peer.frame.width, frame.width) && same(peer.frame.minX, frame.minX) &&
+                    same(peer.frame.minY, frame.minY) && same(peer.frame.maxY, frame.maxY)
+            }
         }
-        return exact.count == 1 ? exact[0].id : nil
+        return matches.count == 1 ? matches[0].id : nil
     }
 }
