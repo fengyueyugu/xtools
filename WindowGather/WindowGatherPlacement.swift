@@ -29,6 +29,59 @@ import ApplicationServices
         var issues: [pid_t: String] = [:]
     }
 
+    /// Build the destination without transferring ownership until placement is verified.
+    struct ShakenMove {
+        let item: GatheredAppItem
+        let original: WindowGatherGroup
+        let target: WindowGatherGroup
+
+        init?(item: GatheredAppItem, into group: WindowGatherGroup) {
+            guard item.pid > 0, let id = item.windowID, id != kCGNullWindowID else { return nil }
+            self.item = item
+            original = group
+            var next = group
+            var apps = group.apps
+            if let index = apps.firstIndex(where: { $0.pid == item.pid }) { apps[index] = item }
+            else { apps.append(item) }
+            next.replaceApps(with: apps)
+            if next.mode == .tiled { next.layout.assign(item.pid, to: 0) }
+            next.bringToFront(item.pid)
+            target = next
+        }
+
+        func confirms(_ placed: [GatheredAppItem], live: WindowGatherGroup?) -> Bool {
+            live == original && placed.count == 1 && placed[0].pid == item.pid && placed[0].windowID == item.windowID
+        }
+
+        func accepts(_ actual: CGRect, on display: MenuBarDisplay, stage: WindowGatherStage) -> Bool {
+            guard !actual.isEmpty, stage.usable.contains(actual) else { return false }
+            let slot = target.frame(for: item.pid, in: stage.frame(for: target, display: display))
+            // A size constraint may move the origin inward. Secondary displays
+            // sometimes include the menu bar in visibleFrame while AX avoids it.
+            let anchored = stage.contained(CGRect(origin: slot.origin, size: actual.size))
+            let top = max(anchored.minY, display.bounds.minY + display.barHeight)
+            return abs(actual.minX - anchored.minX) <= 4 && actual.minY >= anchored.minY - 4 && actual.minY <= top + 4
+        }
+
+        // Never substitute the focused window, a matching title or a geometry guess.
+        func exactWindow() -> Window? {
+            guard AXIsProcessTrusted(), let id = item.windowID,
+                  WindowGatherAX.serverWindows(for: [item.pid])[item.pid]?.contains(where: {
+                      $0.id == id && $0.onScreen
+                  }) == true else { return nil }
+            let matches = WindowGatherAX.windows(for: item.pid).filter { WindowGatherAX.windowID(of: $0) == id }
+            var movable = DarwinBoolean(false)
+            var pid: pid_t = 0
+            guard matches.count == 1, let element = matches.first,
+                  AXUIElementGetPid(element, &pid) == .success, pid == item.pid,
+                  !WindowGatherAX.isMinimized(element), !WindowGatherAX.isFullscreen(element),
+                  WindowGatherAX.frame(of: element)?.isEmpty == false,
+                  AXUIElementIsAttributeSettable(element, kAXPositionAttribute as CFString, &movable) == .success,
+                  movable.boolValue else { return nil }
+            return Window(item: item, element: element)
+        }
+    }
+
     nonisolated static func window(for pid: pid_t, name: String, preferred: GatheredAppItem?,
                                    candidates: [WindowGatherAX.ServerWindow] = [], sourceBounds: CGRect? = nil) -> Window? {
         guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
@@ -106,6 +159,7 @@ import ApplicationServices
     enum PlacementPolicy: Equatable {
         case allowSpaceMigration
         case currentDesktopOnly
+        case confirmedWindow
     }
 
     static func place(
@@ -126,7 +180,7 @@ import ApplicationServices
         let bounds = displays.map(\.bounds)
         let targetIndex = displays.firstIndex { $0.id == display.id }
         var proxies = Dictionary(uniqueKeysWithValues: eligible.map { ($0.item.pid, $0) })
-        if policy == .allowSpaceMigration, let space = group.location.spaceID {
+        if policy != .currentDesktopOnly, let space = group.location.spaceID {
             let moving = items.filter { !belongs($0, to: space, on: display) }
             let ids = moving.compactMap(\.windowID)
             if WindowGatherSpaceManager.requestMove(ids, to: space) {
@@ -139,7 +193,7 @@ import ApplicationServices
             }
             for window in eligible where !belongs(window.item, to: space, on: display) {
                 let slot = group.frame(for: window.item.pid, in: frame)
-                await moveViaDisplays(window, to: slot, on: display, space: space)
+                await moveViaDisplays(window, to: slot, on: display, space: space, prepare: policy == .allowSpaceMigration)
             }
             let refresh = Set((moving + offSpace).map(\.pid))
             let reached = items.filter { refresh.contains($0.pid) && belongs($0, to: space, on: display) }
@@ -166,26 +220,28 @@ import ApplicationServices
             }
             let proxy = proxies[pid]?.element
             var before: CGRect?
-            if policy == .currentDesktopOnly {
+            if policy != .allowSpaceMigration {
+                var owner: pid_t = 0
                 guard !Task.isCancelled, AXIsProcessTrusted(), let proxy, let id = item.windowID,
+                      AXUIElementGetPid(proxy, &owner) == .success, owner == pid,
                       WindowGatherAX.windowID(of: proxy) == id,
                       !WindowGatherAX.isMinimized(proxy), !WindowGatherAX.isFullscreen(proxy),
                       let original = WindowGatherAX.frame(of: proxy) else {
                     result.issues[pid] = "窗口或权限已变化，未调整"
                     continue
                 }
-                before = original
+                if policy == .currentDesktopOnly { before = original }
             }
             let didWrite: Bool
             if let proxy {
-                didWrite = await stage.place(slot, on: proxy, prepare: policy != .currentDesktopOnly)
+                didWrite = await stage.place(slot, on: proxy, prepare: policy == .allowSpaceMigration)
             } else { didWrite = false }
             let actual = proxy.flatMap(WindowGatherAX.frame(of:)) ?? serverWindow(for: item)?.frame
             guard let actual else {
                 result.issues[pid] = "系统暂未返回窗口位置"
                 continue
             }
-            if policy == .currentDesktopOnly && !didWrite && !WindowGatherAX.matches(actual, intended: slot) {
+            if policy != .allowSpaceMigration && !didWrite && !WindowGatherAX.matches(actual, intended: slot) {
                 result.issues[pid] = "应用拒绝调整窗口位置"
                 continue
             }
@@ -246,7 +302,8 @@ import ApplicationServices
     }
 
     /// Moving to a different physical display places the window on its current Space.
-    private static func moveViaDisplays(_ window: Window, to slot: CGRect, on display: MenuBarDisplay, space: Int) async {
+    private static func moveViaDisplays(_ window: Window, to slot: CGRect, on display: MenuBarDisplay, space: Int,
+                                        prepare: Bool) async {
         guard WindowGatherSpaceManager.currentSpaceID(for: display.id) == space,
               let original = WindowGatherAX.frame(of: window.element) else { return }
         let displays = NSScreen.screens.compactMap(MenuBarDisplay.init(screen:))
@@ -258,14 +315,16 @@ import ApplicationServices
             let bounds = transit.bounds.insetBy(dx: 40, dy: 40)
             let parked = CGRect(x: bounds.minX, y: bounds.minY, width: min(original.width, bounds.width),
                                 height: min(original.height, bounds.height))
-            await WindowGatherAX.placeFrame(parked, on: window.element)
+            await WindowGatherAX.placeFrame(parked, on: window.element, prepareWindow: prepare)
             guard await waitForSpace(transitSpace, window: window) else {
-                await WindowGatherAX.placeFrame(original, on: window.element)
+                await WindowGatherAX.placeFrame(original, on: window.element, prepareWindow: prepare)
                 return
             }
         }
-        await WindowGatherAX.placeFrame(slot, on: window.element)
-        if !(await waitForSpace(space, window: window, on: display)) { await WindowGatherAX.placeFrame(original, on: window.element) }
+        await WindowGatherAX.placeFrame(slot, on: window.element, prepareWindow: prepare)
+        if !(await waitForSpace(space, window: window, on: display)) {
+            await WindowGatherAX.placeFrame(original, on: window.element, prepareWindow: prepare)
+        }
     }
 
     private static func waitForSpace(_ space: Int, window: Window, on display: MenuBarDisplay? = nil) async -> Bool {

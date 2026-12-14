@@ -6,6 +6,7 @@ import Combine
     private let model = ToolModel()
     private lazy var menuBarExpansion = MenuBarExpansion(preferences: model.menuBarPreferences)
     private lazy var statusItem = XToolsStatusItem(model.menuBarPreferences)
+    private lazy var shakeMonitor = WindowShakeMonitor(controller: model.windowGather)
     private var statusMenu: NSMenu?
     private var window: NSWindow?
     private var launched = false
@@ -51,6 +52,7 @@ import Combine
             self.actions.close()
             self.frontAppShortcutPanel.close(restoreFocus: false)
             self.menuBarExpansion.close()
+            self.shakeMonitor.cancel()
             self.notices.close()
             self.window?.orderOut(nil)
         }
@@ -163,6 +165,16 @@ import Combine
         }
         model.refresh()
         model.windowGather.startGroupProfiles()
+        model.windowGather.onShakenWindowFeedback = { [weak self] message in
+            self?.notices.show(message, on: self?.currentInteractionScreen())
+        }
+        shakeMonitor.canPresent = { [weak self] in
+            guard let self else { return false }
+            return !self.model.screenshots.busy && !self.model.isMigratingConfiguration &&
+                self.model.screenshots.shortRecording.state != .recording
+        }
+        shakeMonitor.didMove = { [weak self] in self?.model.cancelWindowDragSelection() }
+        shakeMonitor.start()
         menuBarExpansion.preferencesChanged()
         launched = true
         if !UserDefaults.standard.bool(forKey: "hasOpenedPanel") {
@@ -439,6 +451,7 @@ import Combine
         actions.close()
         notices.close()
         statusItem.stop()
+        shakeMonitor.stop()
         menuBarExpansion.stop()
         shelfPanel.shutdown()
         model.toolCommandHotKeys.shutdown()
@@ -447,6 +460,7 @@ import Combine
     }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
+        shakeMonitor.cancel()
         menuBarExpansion.close()
         shelfPanel.repositionIfNeeded()
         model.menuBarPreferences.refreshDisplays()

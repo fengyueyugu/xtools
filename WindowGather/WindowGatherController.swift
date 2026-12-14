@@ -87,6 +87,7 @@ struct WindowGatherIssue: Identifiable {
     @Published private var excludedDraftPIDs: Set<pid_t> = []
 
     var onOpenWorkbench: ((MenuBarDisplay?) -> Void)?
+    var onShakenWindowFeedback: ((String) -> Void)?
     var onGatheringCompleted: (() -> Void)?
     var affectedBindingsForWorkspace: ((UUID) -> [String])?
 
@@ -1601,5 +1602,74 @@ extension WindowGatherController {
             guard !Task.isCancelled else { return }
             previousStages[group.id] = stage
         }
+    }
+}
+
+extension WindowGatherController {
+    func moveShakenWindow(_ item: GatheredAppItem, to groupID: UUID) {
+        guard !isBusy, !isPreviewingStage else { return reportShakenMove("正在调整窗口，请稍后重试。") }
+        guard AXIsProcessTrusted() else { return reportShakenMove("请先授予 XTools 辅助功能权限。") }
+        guard let destination = group(id: groupID) else { return reportShakenMove("目标分组已解散。") }
+        guard let display = display(for: destination.location.displayID) else {
+            return reportShakenMove("目标显示器已断开。")
+        }
+        guard item.pid != getpid(), let move = WindowGatherPlacement.ShakenMove(item: item, into: destination),
+              let app = NSRunningApplication(processIdentifier: item.pid), !app.isTerminated, !app.isHidden,
+              let launch = WorkspaceWindowMove.launchIdentity(app) else {
+            return reportShakenMove("原窗口已不可用，请重新选择。")
+        }
+        isBusy = true
+        dockTask?.cancel()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.isBusy = false
+                self.groupsChanged()
+            }
+            @MainActor func stillValid() -> Bool {
+                !Task.isCancelled && AXIsProcessTrusted() && !app.isTerminated && !app.isHidden &&
+                    WorkspaceWindowMove.launchIdentity(app) == launch &&
+                    self.group(id: groupID) == destination && self.display(for: display.id)?.bounds == display.bounds
+            }
+            // Resolve the exact window while its source desktop is still visible.
+            guard let window = await Task.detached(priority: .userInitiated, operation: { move.exactWindow() }).value,
+                  stillValid() else {
+                return self.reportShakenMove("原窗口无法移动。请确认它仍在当前桌面且未最小化或全屏。")
+            }
+            if !self.isVisible(destination), !(await self.visit(destination.location, on: display)) {
+                return self.reportShakenMove(self.statusNotice ?? "无法切换到目标桌面。")
+            }
+            guard stillValid(), self.isVisible(destination),
+                  WindowGatherAX.serverWindows(for: [item.pid])[item.pid]?.contains(where: { $0.id == item.windowID }) == true else {
+                return self.reportShakenMove("窗口、分组或目标桌面已变化，请重试。")
+            }
+            let stage = self.stageAXFrame(for: move.target, on: display)
+            let result = await WindowGatherPlacement.place(.init(accessible: [window], offSpace: []),
+                in: move.target, frame: stage, on: display, policy: .confirmedWindow)
+            guard move.confirms(result.placed, live: self.group(id: groupID)) else {
+                return self.reportShakenMove(result.issues[item.pid] ?? "未能移入目标分组，已保留原分组。")
+            }
+            // A proxy may change across Spaces. Raise only the verified destination window.
+            guard let moved = await Task.detached(priority: .userInitiated, operation: { move.exactWindow() }).value,
+                  stillValid(), self.isVisible(destination),
+                  let live = WindowGatherStage.current(on: display.id),
+                  let actual = WindowGatherAX.frame(of: moved.element), move.accepts(actual, on: display, stage: live),
+                  destination.location.spaceID.map({ WindowGatherPlacement.belongs(item, to: $0, on: display) }) ?? true else {
+                return self.reportShakenMove("无法确认窗口已移到目标桌面的可用区域，已保留原分组。")
+            }
+            self.groupStore.submit(move.target)
+            WindowGatherAX.bringApplicationToFront(pid: item.pid)
+            WindowGatherAX.raise(moved.element)
+            app.activate()
+            self.switchers[groupID]?.orderFrontRegardless()
+            let message = "已将「\(item.name)」移入\(destination.name)。"
+            self.statusNotice = message
+            if !result.constrained.isEmpty { self.reportShakenMove(message + "窗口大小受应用限制。") }
+        }
+    }
+
+    private func reportShakenMove(_ message: String) {
+        statusNotice = message
+        onShakenWindowFeedback?(message)
     }
 }

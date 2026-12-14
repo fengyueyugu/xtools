@@ -13,22 +13,32 @@ private struct SelectionRuntime {
 
 /// The window under the initial press must still be under the release point.
 /// AppKit can deliver the mouse-up before the window's final move notification.
-private struct SelectionPointerWindow: Equatable {
+struct DragSourceWindow: Equatable {
+    let pid: pid_t
     let id: CGWindowID
     let frame: CGRect
 
-    static func at(_ point: CGPoint, pid: pid_t, eventWindow: CGWindowID = 0) -> Self? {
+    static func at(_ point: CGPoint, pid: pid_t? = nil, eventWindow: CGWindowID = 0) -> Self? {
         let options: CGWindowListOption = eventWindow == 0 ? [.optionOnScreenOnly, .excludeDesktopElements] : .optionIncludingWindow
         guard let rows = CGWindowListCopyWindowInfo(options, eventWindow) as? [[String: Any]] else { return nil }
         for row in rows {
             guard row[kCGWindowLayer as String] as? Int == 0,
                   let raw = row[kCGWindowBounds as String] as? NSDictionary,
                   let bounds = CGRect(dictionaryRepresentation: raw), bounds.contains(point) else { continue }
-            guard row[kCGWindowOwnerPID as String] as? pid_t == pid,
+            guard let owner = row[kCGWindowOwnerPID as String] as? pid_t, pid == nil || owner == pid,
                   let number = row[kCGWindowNumber as String] as? CGWindowID else { return nil }
-            return Self(id: number, frame: bounds)
+            return Self(pid: owner, id: number, frame: bounds)
         }
         return nil
+    }
+
+    func currentFrame() -> CGRect? {
+        guard let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]],
+              let row = rows.first, row[kCGWindowNumber as String] as? CGWindowID == id,
+              row[kCGWindowOwnerPID as String] as? pid_t == pid,
+              let raw = row[kCGWindowBounds as String] as? NSDictionary,
+              let rect = CGRect(dictionaryRepresentation: raw), !rect.isEmpty else { return nil }
+        return rect
     }
 }
 
@@ -69,7 +79,8 @@ final class SelectionCopyController: NSObject {
     private var monitor: Any?
     private var observer: AXObserver?
     private var mouseDown: NSPoint?
-    private var pressedWindow: SelectionPointerWindow?
+    private var pressedWindow: DragSourceWindow?
+    private var lastDragCheck = -Double.infinity
     private var keyboardSelectionUntil = -Double.infinity
     private var version: UInt64 = 0
     private var delay: DispatchWorkItem?
@@ -95,7 +106,7 @@ final class SelectionCopyController: NSObject {
         let action: SelectionAction
         var press: SelectionPressCheck<SelectionSnapshot?>?
         var boardGeneration: Int?
-        var pointerWindow: SelectionPointerWindow?
+        var pointerWindow: DragSourceWindow?
     }
 
     func setEnabled(_ newValue: Bool) {
@@ -164,7 +175,7 @@ final class SelectionCopyController: NSObject {
             }
             CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(next), .commonModes)
         }
-        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseUp, .rightMouseDown, .scrollWheel, .keyDown]
+        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .scrollWheel, .keyDown]
         monitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
             self?.received(event)
         }
@@ -223,6 +234,18 @@ final class SelectionCopyController: NSObject {
 
     private func received(_ event: NSEvent) {
         guard phase != .committing else { return }
+        if event.type == .leftMouseDragged {
+            let now = ProcessInfo.processInfo.systemUptime
+            guard let pressedWindow, now - lastDragCheck >= 0.045 else { return }
+            lastDragCheck = now
+            // The window may be back at exactly its original location by mouse-up.
+            if pressedWindow.currentFrame() != pressedWindow.frame {
+                mouseDown = nil
+                self.pressedWindow = nil
+                invalidate()
+            }
+            return
+        }
         if event.type == .keyDown {
             mouseDown = nil
             pressedWindow = nil
@@ -256,7 +279,8 @@ final class SelectionCopyController: NSObject {
             mouseDown = position
             let point = CGPoint(x: position.x, y: desktop.frame.maxY - position.y)
             let number = event.cgEvent?.getIntegerValueField(.mouseEventWindowUnderMousePointer) ?? 0
-            pressedWindow = SelectionPointerWindow.at(point, pid: pid, eventWindow: CGWindowID(exactly: number) ?? 0)
+            lastDragCheck = -.infinity
+            pressedWindow = DragSourceWindow.at(point, pid: pid, eventWindow: CGWindowID(exactly: number) ?? 0)
         case .leftMouseUp:
             let start = mouseDown
             mouseDown = nil
@@ -293,6 +317,14 @@ final class SelectionCopyController: NSObject {
         displayedVerificationID = nil
         phase = .observing
         if hidePanel { panel?.orderOut(nil) }
+    }
+
+    func cancelWindowDrag() {
+        guard enabled, phase == .observing else { return }
+        mouseDown = nil
+        pressedWindow = nil
+        keyboardSelectionUntil = -.infinity
+        invalidate()
     }
 
     private func schedule(hint: AXUIElement?, mouse: CGPoint?, copy: SelectionSnapshot? = nil, action: SelectionAction = .copy,
@@ -350,7 +382,7 @@ final class SelectionCopyController: NSObject {
             let selection: SelectionSnapshot?
             let stable = hit.map { point in
                 guard let start = request.pointerWindow else { return false }
-                return SelectionPointerWindow.at(point, pid: request.pid) == start
+                return DragSourceWindow.at(point, pid: request.pid) == start
             } ?? true
             if let press = request.press { selection = press.result() }
             else { selection = stable ? read(request.pid, request.hint, hit, request.copy) : nil }

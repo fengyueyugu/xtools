@@ -183,6 +183,7 @@ struct PermissionStatus {
 
     private let gestureController = GestureController()
     private let selectionController = SelectionCopyController()
+    func cancelWindowDragSelection() { selectionController.cancelWindowDrag() }
     private let settings = UserDefaults.standard
     private var gesturesRunning = false
     private var selectionRunning = false
