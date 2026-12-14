@@ -7,6 +7,7 @@ import QuartzCore
 
 private extension Notification.Name {
     static let shelfPreview = Notification.Name("XTools.Shelf.PreviewSelected")
+    static let shelfWillCollapse = Notification.Name("XTools.Shelf.WillCollapse")
 }
 
 private final class ShelfFloatingPanel: NSPanel {
@@ -14,6 +15,16 @@ private final class ShelfFloatingPanel: NSPanel {
     var collapse: (() -> Void)?
     override func miniaturize(_ sender: Any?) { collapse?() }
     override func performMiniaturize(_ sender: Any?) { collapse?() }
+
+    // The nonactivating shelf can be key while XTools has no application menu.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, event.charactersIgnoringModifiers == "w",
+           event.modifierFlags.intersection([.command, .option, .shift, .control]) == .command {
+            if !event.isARepeat { performClose(nil) }
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, event.keyCode == 49,
@@ -122,6 +133,7 @@ final class ShelfPanel: NSObject, NSWindowDelegate {
 
     private func collapse() {
         guard !collapsed, !captureHidden, let panel, let screen = panel.screen ?? NSScreen.main else { return }
+        NotificationCenter.default.post(name: .shelfWillCollapse, object: store)
         restoreFrame = panel.frame
         collapsed = true
         cancelPendingPin()
@@ -216,7 +228,7 @@ final class ShelfPanel: NSObject, NSWindowDelegate {
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        close()
+        if store.isEmpty { close() } else { collapse() }
         return false
     }
 
@@ -495,7 +507,7 @@ private struct ShelfPanelView: View {
                 }
                 .controlSize(.small)
                 .disabled(store.items.isEmpty)
-                Button(action: { preview = nil; onCollapse() }) {
+                Button(action: onCollapse) {
                     Image(systemName: "sidebar.right").accessibilityHidden(true)
                 }.controlSize(.small).help("收起到屏幕右侧").accessibilityLabel("收起到屏幕右侧")
             }
@@ -544,6 +556,9 @@ private struct ShelfPanelView: View {
         .frame(minWidth: 340, minHeight: 340)
         .onReceive(store.$selection) { selectedIDs = $0 }
         .onAppear { focused = true }
+        .onReceive(NotificationCenter.default.publisher(for: .shelfWillCollapse)) { note in
+            if note.object as? ShelfStore === store { preview = nil }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .shelfPreview)) { _ in
             if preview != nil { preview = nil }
             else if selectedIDs.count == 1, let id = selectedIDs.first { previewSelected(id) }
