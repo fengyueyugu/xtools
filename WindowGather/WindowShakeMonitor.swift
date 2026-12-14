@@ -145,7 +145,7 @@ import ApplicationServices
         let source = session.window
         let app = session.app
         let item = GatheredAppItem(pid: source.pid, name: app.localizedName ?? "应用",
-                                   preferredTitle: "", windowID: source.id)
+                                   preferredTitle: "", windowID: source.id, identity: WindowAppIdentity(app))
         picker.show(for: rect, groups: controller.groups, title: controller.title(for:)) { [weak self] id in
             guard let self, self.allowed, !app.isTerminated, source.currentFrame() != nil else { return }
             self.controller.moveShakenWindow(item, to: id)

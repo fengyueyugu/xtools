@@ -81,8 +81,12 @@ struct WindowGatherIssue: Identifiable {
     private var saveTask: Task<Void, Never>?
     private var switchTask: Task<Void, Never>?
     private var dockTask: Task<Void, Never>?
+    private var relaunches: [pid_t: (group: UUID, task: Task<Void, Never>?)] = [:]
     private var previousStages: [UUID: WindowGatherStage] = [:]
     private var loadingProfile = false
+    // Permission and display changes may defer a local profile across several
+    // retries. Keep the stricter, all-members-present rule for new imports.
+    private var pendingProfileNumbers = Set<Int>()
     @Published private(set) var waitingGroups: [PortableWindowGroup] = []
     @Published private var excludedDraftPIDs: Set<pid_t> = []
 
@@ -104,6 +108,7 @@ struct WindowGatherIssue: Identifiable {
     var groups: [WindowGatherGroup] { groupStore.groups }
     var isActive: Bool { !groups.isEmpty }
     var assignedAppCount: Int { groups.reduce(0) { $0 + $1.apps.count } }
+    var waitingGroupCount: Int { waitingGroups.count + groups.filter { !$0.waitingApps.isEmpty }.count }
     var editingGroup: WindowGatherGroup? { editingGroupID.flatMap(groupStore.group(id:)) }
     var isPreviewingStage: Bool { previewStageAppKitFrame != nil }
     var workbenchDisplay: MenuBarDisplay? { availableDisplays.first { $0.id == workbenchDisplayID } }
@@ -152,8 +157,7 @@ struct WindowGatherIssue: Identifiable {
         observations.append(center.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) {
             [weak self] notification in
             guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
-            let pid = app.processIdentifier
-            Task { @MainActor [weak self] in self?.applicationExited(pid) }
+            MainActor.assumeIsolated { self?.applicationExited(app.processIdentifier) }
         })
         for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.screensDidWakeNotification] {
             observations.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -170,6 +174,7 @@ struct WindowGatherIssue: Identifiable {
     }
 
     func stop() {
+        cancelRelaunches()
         dockTask?.cancel()
         switchTask?.cancel()
         saveTask?.cancel()
@@ -628,6 +633,11 @@ struct WindowGatherIssue: Identifiable {
                 return
             }
 
+            // A member may have quit while the other windows were moving.
+            if let current = self.group(id: group.id) {
+                group.replaceMembers(current.members)
+                group.layout = layout
+            }
             group.replaceApps(with: placed + retained)
             self.groupStore.submit(group)
             self.editingGroupID = nil
@@ -721,7 +731,8 @@ struct WindowGatherIssue: Identifiable {
             || WindowGatherAX.isMinimized(window.element) || WindowGatherAX.isFullscreen(window.element) {
             await stage.place(frame, on: window.element, prepare: true)
         }
-        guard !Task.isCancelled, self.group(id: group.id) != nil, !app.isTerminated else { return }
+        guard !Task.isCancelled, let current = self.group(id: group.id), !app.isTerminated else { return }
+        group = current
         WindowGatherAX.bringApplicationToFront(pid: item.pid)
         WindowGatherAX.raise(window.element)
         app.activate()
@@ -735,6 +746,7 @@ struct WindowGatherIssue: Identifiable {
 
     private func recordActivation(_ pid: pid_t) {
         scheduleDockFit()
+        if relaunches[pid] != nil { scheduleReturn(pid) }
         guard !isBusy, var group = owner(of: pid), group.activePID != pid, isVisible(group) else { return }
         group.bringToFront(pid)
         groupStore.submit(group)
@@ -790,10 +802,17 @@ struct WindowGatherIssue: Identifiable {
     }
 
     private func applicationExited(_ pid: pid_t) {
+        relaunches.removeValue(forKey: pid)?.task?.cancel()
         selectedPIDs.remove(pid)
         excludedDraftPIDs.remove(pid)
         runningApps.removeAll { $0.pid == pid }
-        groupStore.removeApp(pid)
+        groupStore.applicationExited(pid)
+        groupsChanged()
+    }
+
+    func forget(_ app: WindowGatherGroup.WaitingApp, in groupID: UUID) {
+        guard !isBusy else { return }
+        groupStore.forget(app, in: groupID)
         groupsChanged()
     }
 
@@ -806,7 +825,9 @@ struct WindowGatherIssue: Identifiable {
 
     func dissolveAll() {
         guard !isBusy else { return }
+        cancelRelaunches()
         waitingGroups = []
+        pendingProfileNumbers.removeAll()
         groupStore.reserve([])
         groupStore.dissolveAll()
         saveProfile()
@@ -855,7 +876,7 @@ struct WindowGatherIssue: Identifiable {
         })
         var rows: [String: Int] = [:]
         for group in groups {
-            guard let display = displays.first(where: { $0.id == group.location.displayID }),
+            guard !group.apps.isEmpty, let display = displays.first(where: { $0.id == group.location.displayID }),
                   group.location.spaceID.map({ (currentSpaces[display.id] ?? nil) == $0 }) ?? true else {
                 switchers[group.id]?.orderOut(nil)
                 continue
@@ -1321,7 +1342,8 @@ extension WindowGatherController {
                 }
             }
             let title = WindowGatherAX.title(of: chosen)
-            let appItem = GatheredAppItem(pid: pid, name: item.entry.displayName, preferredTitle: title, windowID: wid)
+            let appItem = GatheredAppItem(pid: pid, name: item.entry.displayName, preferredTitle: title, windowID: wid,
+                                          identity: .bundle(item.entry.bundleID))
             accessibleWindows.append(WindowGatherPlacement.Window(item: appItem, element: chosen))
         }
 
@@ -1413,16 +1435,27 @@ extension WindowGatherController {
         observations.append(center.addObserver(forName: NSWorkspace.willPowerOffNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.saveProfile()
+                self?.cancelRelaunches()
                 // Subsequent per-app termination events during logout are not user edits.
                 self?.profiles = nil
             }
         })
         for event in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification,
                       NSWorkspace.screensDidWakeNotification] {
-            observations.append(center.addObserver(forName: event, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in
-                    guard let self, !self.waitingGroups.isEmpty else { return }
-                    self.scheduleProfileSwitch()
+            observations.append(center.addObserver(forName: event, object: nil, queue: .main) { [weak self] note in
+                MainActor.assumeIsolated {
+                    guard let self, self.profiles != nil else { return }
+                    if note.name == NSWorkspace.didLaunchApplicationNotification,
+                       let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                       self.relaunches[app.processIdentifier] == nil, let identity = WindowAppIdentity(app),
+                       let group = self.groupStore.destination(for: identity) {
+                        self.relaunches[app.processIdentifier] = (group.id, nil)
+                        self.scheduleReturn(app.processIdentifier)
+                    }
+                    if !self.waitingGroups.isEmpty ||
+                        (note.name != NSWorkspace.didLaunchApplicationNotification && self.waitingGroupCount > 0) {
+                        self.scheduleProfileSwitch()
+                    }
                 }
             })
         }
@@ -1454,12 +1487,14 @@ extension WindowGatherController {
         // Never serialize the remaining subset of an unplugged layout under
         // the new display set, even during a multi-step dock transition.
         saveTask?.cancel()
+        cancelRelaunches()
         loadingProfile = true
         defer { loadingProfile = false }
         profileDisplays = displays
         groupStore = WindowGatherGroups()
         waitingGroups = profiles.load(displays: displays)
-        groupStore.reserve(Set(waitingGroups.map(\.number)))
+        pendingProfileNumbers = Set(waitingGroups.map(\.number))
+        groupStore.reserve(pendingProfileNumbers)
         undoExpiry?.cancel()
         undoBatch = nil
         activeWorkspacePreview = nil
@@ -1471,14 +1506,18 @@ extension WindowGatherController {
     }
 
     func reconnectWaitingGroups() {
-        guard !waitingGroups.isEmpty, !isBusy,
-              Set(connectedDisplays.map(\.id)) == Set(profileDisplays.map(\.id)) else { return }
-        let result = WindowGroupMigration.resolve(waitingGroups, displays: connectedDisplays)
+        let displays = connectedDisplays
+        guard !isBusy, Set(displays.map(\.id)) == Set(profileDisplays.map(\.id)) else { return }
+        if !loadingProfile { reconnectWaitingMembers(on: displays) }
+        guard !waitingGroups.isEmpty else { return }
+        let result = WindowGroupMigration.resolve(waitingGroups, displays: displays,
+                                                  localGroupNumbers: pendingProfileNumbers)
         guard !result.groups.isEmpty else { return }
         var next = groupStore
         do {
             try next.reconnect(result.groups)
             waitingGroups = result.deferred
+            pendingProfileNumbers.formIntersection(waitingGroups.map(\.number))
             next.reserve(Set(waitingGroups.map(\.number)))
             groupStore = next
             if editingGroupID == nil && selectedPIDs.isEmpty { step = .active }
@@ -1486,6 +1525,30 @@ extension WindowGatherController {
         } catch {
             statusNotice = error.localizedDescription
         }
+    }
+
+    // Retry only vacant slots, keeping the UUID, layout, and live windows of
+    // each group. Launch-driven moves must finish their own verification.
+    private func reconnectWaitingMembers(on displays: [MenuBarDisplay]) {
+        let pending = groups.filter { !$0.waitingApps.isEmpty && $0.id != editingGroupID }
+        guard !pending.isEmpty, AXIsProcessTrusted() else { return }
+        let snapshots = pending.compactMap { try? WindowGroupMigration.snapshot([$0], displays: displays).first }
+        let matches = WindowGroupMigration.resolve(snapshots, displays: displays,
+                                                    localGroupNumbers: Set(snapshots.map(\.number)))
+        var next = groupStore
+        for match in matches.groups {
+            guard let source = pending.first(where: { $0.number == match.number && $0.location == match.location }) else { continue }
+            for (slot, resolved) in zip(source.members, match.members) {
+                guard let waiting = slot.waitingApp, let item = resolved.app, item.windowID != nil,
+                      relaunches[item.pid] == nil, next.owner(of: item.pid) == nil,
+                      let group = next.destination(for: waiting.identity), group.id == source.id,
+                      let restored = group.returning(item) else { continue }
+                next.submit(restored)
+            }
+        }
+        guard next.groups != groups else { return }
+        groupStore = next
+        groupsChanged()
     }
 
     func portableGroups() throws -> [PortableWindowGroup] {
@@ -1537,6 +1600,7 @@ extension WindowGatherController {
         return ({ [weak self] in
             guard let self else { return }
             self.waitingGroups = waiting
+            self.pendingProfileNumbers.subtract(applied)
             self.groupStore = next
             if !result.groups.isEmpty {
                 self.undoBatch = nil
@@ -1547,6 +1611,92 @@ extension WindowGatherController {
             self.layoutSwitcherWindow()
             self.saveProfile()
         }, result.summary)
+    }
+}
+
+extension WindowGatherController {
+    private func cancelRelaunches() {
+        for entry in relaunches.values { entry.task?.cancel() }
+        relaunches.removeAll()
+    }
+
+    // Only observed launches are eligible. Activation can retry a slow or
+    // initially windowless launch, but cannot pull in a pre-existing process.
+    private func scheduleReturn(_ pid: pid_t) {
+        guard let entry = relaunches[pid], entry.task == nil,
+              let app = NSRunningApplication(processIdentifier: pid), let identity = WindowAppIdentity(app),
+              let launch = WorkspaceWindowMove.launchIdentity(app) else { return }
+        let groupID = entry.group
+        relaunches[pid]?.task = Task { @MainActor [weak self] in
+            defer { if !Task.isCancelled { self?.relaunches[pid]?.task = nil } }
+            var attempts = 0
+            for delay in [350, 450, 700, 1000, 1500, 2000, 3000, 4000, 5000] {
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+                guard let self else { return }
+                guard !app.isTerminated, self.owner(of: pid) == nil,
+                      let group = self.groupStore.destination(for: identity), group.id == groupID else {
+                    self.relaunches[pid] = nil
+                    return
+                }
+                guard !self.isBusy, !self.isPreviewingStage, !app.isHidden, app.activationPolicy == .regular,
+                      app.isFinishedLaunching, AXIsProcessTrusted() else { continue }
+                let name = app.localizedName ?? group.waitingApps.first { $0.identity == identity }?.name ?? "应用"
+                let resolved = await Task.detached(priority: .utility) {
+                    await WindowGatherPlacement.SingleWindowMove.resolveReturn(
+                        pid: pid, name: name, identity: identity, launch: launch, into: group)
+                }.value
+                guard !Task.isCancelled, !app.isTerminated, WorkspaceWindowMove.launchIdentity(app) == launch else { return }
+                guard let (move, window) = resolved, !self.isBusy, !self.isPreviewingStage, !app.isHidden,
+                      self.owner(of: pid) == nil, self.groupStore.destination(for: identity) == group,
+                      let display = self.returnDisplay(for: group) else { continue }
+                guard !NSWorkspace.shared.runningApplications.contains(where: {
+                    !$0.isTerminated && $0.activationPolicy == .regular && $0.processIdentifier != pid &&
+                        WindowAppIdentity($0) == identity
+                }) else { return }
+
+                if await self.returnWindow(window, using: move, app: app, launch: launch, on: display) {
+                    self.relaunches[pid] = nil
+                    return
+                }
+                // Allow an initializing window one more placement attempt.
+                attempts += 1
+                if attempts == 2 { return }
+            }
+        }
+    }
+
+    private func returnDisplay(for group: WindowGatherGroup) -> MenuBarDisplay? {
+        let displays = connectedDisplays
+        guard Set(displays.map(\.id)) == Set(profileDisplays.map(\.id)),
+              let display = displays.first(where: { $0.id == group.location.displayID }) else { return nil }
+        if let space = group.location.spaceID,
+           !WindowGatherSpaceManager.listSpaces(for: display.id).contains(where: { $0.spaceID == space }) { return nil }
+        return display
+    }
+
+    private func returnWindow(_ window: WindowGatherPlacement.Window, using move: WindowGatherPlacement.SingleWindowMove,
+                              app: NSRunningApplication, launch: Date, on display: MenuBarDisplay) async -> Bool {
+        isBusy = true
+        defer { isBusy = false; groupsChanged() }
+        let pid = move.item.pid
+        let result = await WindowGatherPlacement.place(.init(accessible: [window], offSpace: []),
+            in: move.target, frame: stageAXFrame(for: move.target, on: display), on: display, policy: .confirmedWindow)
+        // Placement refreshes AX proxies when a window changes Spaces. Use the
+        // frame from the verified destination proxy, not the old source proxy.
+        guard !Task.isCancelled, !app.isTerminated, WorkspaceWindowMove.launchIdentity(app) == launch,
+              move.confirms(result.placed, live: group(id: move.original.id)),
+              returnDisplay(for: move.target)?.bounds == display.bounds,
+              let stage = WindowGatherStage.current(on: display.id), let frame = result.frames[pid],
+              move.accepts(frame, on: display, stage: stage) else { return false }
+        var restored = move.target
+        if app.isActive { restored.bringToFront(pid) }
+        groupStore.submit(restored)
+        if editingGroupID == restored.id {
+            selectedPIDs.insert(pid)
+            refreshDiscovery()
+            draftLayout.assign(pid, to: restored.layout.region(for: pid))
+        }
+        return true
     }
 }
 

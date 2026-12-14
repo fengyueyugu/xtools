@@ -2,7 +2,8 @@ import AppKit
 import ApplicationServices
 
 /// Reconnect switchers without launching applications, changing focus, or
-/// moving windows between Spaces. A group is connected only as a whole.
+/// moving windows between Spaces. Imports must match as a whole. A local
+/// profile can also contain places reserved for apps that haven't launched.
 @MainActor enum WindowGroupMigration {
     struct Result {
         var groups: [WindowGatherGroup] = []
@@ -37,23 +38,39 @@ import ApplicationServices
             guard group.location.spaceID == nil || desktop != nil else {
                 throw PortableConfigurationError.invalidWindowGroup("\(group.name) 所在的桌面不可用。")
             }
-            let apps = try group.apps.map { member -> PortableWindowGroup.App in
-                guard let app = NSRunningApplication(processIdentifier: member.pid), !app.isTerminated else {
-                    throw PortableConfigurationError.invalidWindowGroup("\(member.name) 已退出，请刷新后再导出。")
+            let apps = try group.members.map { slot -> PortableWindowGroup.App in
+                switch slot {
+                case .waiting(let saved):
+                    let region = saved.region(in: group.layout)
+                    let hint = saved.normalizedFrame.map(WorkspaceNormalizedRect.init)
+                    switch saved.identity {
+                    case .bundle(let id):
+                        return .init(bundleID: id, executableName: nil, name: saved.name, regionIndex: region, windowFrame: hint)
+                    case .executable(let name):
+                        return .init(bundleID: nil, executableName: name, name: saved.name, regionIndex: region, windowFrame: hint)
+                    }
+                case .running(let member):
+                    guard let app = NSRunningApplication(processIdentifier: member.pid), !app.isTerminated else {
+                        throw PortableConfigurationError.invalidWindowGroup("\(member.name) 已退出，请刷新后再导出。")
+                    }
+                    let frame = server[member.pid]?.first { $0.id == member.windowID }?.frame
+                    let bundle = app.bundleIdentifier.flatMap { $0.isEmpty ? nil : $0 }
+                    return .init(bundleID: bundle, executableName: bundle == nil ? app.executableURL?.lastPathComponent : nil,
+                                 name: member.name, regionIndex: group.layout.region(for: member.pid),
+                                 windowFrame: frame.flatMap { WorkspaceLayoutMapping.normalize($0, in: display.bounds) })
                 }
-                let frame = server[member.pid]?.first { $0.id == member.windowID }?.frame
-                let bundle = app.bundleIdentifier.flatMap { $0.isEmpty ? nil : $0 }
-                return .init(bundleID: bundle, executableName: bundle == nil ? app.executableURL?.lastPathComponent : nil,
-                             name: member.name, regionIndex: group.layout.region(for: member.pid),
-                             windowFrame: frame.flatMap { WorkspaceLayoutMapping.normalize($0, in: display.bounds) })
             }
             let layout = WorkspaceLayoutMapping.capture(group: group, display: display).layout
+            let active = group.activePID.flatMap { pid in
+                group.members.firstIndex { $0.app?.pid == pid }
+            }
             return PortableWindowGroup(number: group.number, displayName: displayName(display), desktopIndex: desktop,
-                layout: layout, apps: apps, activeIndex: group.apps.firstIndex { $0.pid == group.activePID })
+                layout: layout, apps: apps, activeIndex: active)
         }
     }
 
-    static func resolve(_ snapshots: [PortableWindowGroup], displays: [MenuBarDisplay]) -> Result {
+    static func resolve(_ snapshots: [PortableWindowGroup], displays: [MenuBarDisplay],
+                        localGroupNumbers: Set<Int> = []) -> Result {
         var result = Result()
         guard !snapshots.isEmpty else { return result }
         guard AXIsProcessTrusted() else {
@@ -74,7 +91,7 @@ import ApplicationServices
                 if let index = snapshot.desktopIndex, space == nil {
                     throw MatchIssue("等待「\(display.name)」的桌面 \(index + 1)。")
                 }
-                let members = try snapshot.apps.map { entry -> GatheredAppItem in
+                let members = try snapshot.apps.map { entry -> WindowGatherGroup.Member in
                     let apps = processes.filter { app in
                         if let bundle = entry.bundleID { return app.bundleIdentifier == bundle }
                         guard let name = entry.executableName, app.bundleIdentifier?.isEmpty != false else { return false }
@@ -99,19 +116,26 @@ import ApplicationServices
                     if let id = matchingWindow(candidates.map(\.window), hint: entry.windowFrame,
                                                bounds: display.bounds, displays: displays),
                        let app = candidates.first(where: { $0.window.id == id })?.app {
-                        return GatheredAppItem(pid: app.processIdentifier, name: app.localizedName ?? entry.name,
-                                               preferredTitle: "", windowID: id)
-                    }
-                    guard candidates.isEmpty else {
-                        throw MatchIssue("「\(entry.name)」有多个候选窗口，请核对布局后重试。")
+                        return .running(.init(pid: app.processIdentifier, name: app.localizedName ?? entry.name,
+                                              preferredTitle: "", windowID: id, identity: WindowAppIdentity(app)))
                     }
                     // A running app can outlive its last window.
-                    if apps.count == 1, let app = apps.first, entry.windowFrame == nil,
+                    if candidates.isEmpty, apps.count == 1, let app = apps.first, entry.windowFrame == nil,
                        server[app.processIdentifier, default: []].allSatisfy({ window in
                            !window.onScreen && WindowGatherSpaceManager.spaces(for: window.id)?.isEmpty == true
                        }) {
-                        return GatheredAppItem(pid: app.processIdentifier, name: app.localizedName ?? entry.name,
-                                               preferredTitle: "", windowID: nil)
+                        return .running(.init(pid: app.processIdentifier, name: app.localizedName ?? entry.name,
+                                              preferredTitle: "", windowID: nil, identity: WindowAppIdentity(app)))
+                    }
+                    // A missing or ambiguous window should not block other
+                    // members of a known local group. Never guess its PID.
+                    if localGroupNumbers.contains(snapshot.number),
+                       let identity = WindowAppIdentity(bundleID: entry.bundleID, executableName: entry.executableName) {
+                        return .waiting(.init(identity: identity, name: entry.name, region: entry.regionIndex,
+                                              normalizedFrame: entry.windowFrame?.cgRect))
+                    }
+                    guard candidates.isEmpty else {
+                        throw MatchIssue("「\(entry.name)」有多个候选窗口，请核对布局后重试。")
                     }
                     throw MatchIssue("等待「\(entry.name)」在原屏幕与桌面上打开。")
                 }
@@ -121,14 +145,17 @@ import ApplicationServices
                     WorkspaceTemplate.AppEntry(bundleID: String(i), displayName: app.name, regionIndex: app.regionIndex)
                 }
                 let template = WorkspaceTemplate(name: "分组 \(snapshot.number)", apps: entries, layout: snapshot.layout)
-                let pids = Dictionary(uniqueKeysWithValues: members.enumerated().map { (String($0.offset), $0.element.pid) })
-                guard Set(pids.values).count == members.count else { throw MatchIssue("应用实例无法唯一区分。") }
+                var pids: [String: pid_t] = [:]
+                for (i, member) in members.enumerated() {
+                    if case .running(let app) = member { pids[String(i)] = app.pid }
+                }
+                guard Set(pids.values).count == pids.count else { throw MatchIssue("应用实例无法唯一区分。") }
                 let layout = WorkspaceLayoutMapping.resolve(template, pidsByBundleID: pids, display: display)
                 var group = WindowGatherGroup(id: UUID(), number: snapshot.number,
                     location: .init(displayID: display.id, spaceID: space?.spaceID),
                     customFrame: layout.customAppKitFrame, mode: layout.mode, layout: layout.layout)
-                group.replaceApps(with: members)
-                if let active = snapshot.activeIndex, members.indices.contains(active) { group.bringToFront(members[active].pid) }
+                group.replaceMembers(members)
+                if let active = snapshot.activeIndex, let pid = pids[String(active)] { group.bringToFront(pid) }
                 result.groups.append(group)
             } catch {
                 result.deferred.append(snapshot)

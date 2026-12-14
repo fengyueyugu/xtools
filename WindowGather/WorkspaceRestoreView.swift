@@ -31,11 +31,11 @@ struct WorkspaceRestoreView: View {
                     .font(.callout)
                     .foregroundStyle(.orange)
             }
-            Text("XTools 按连接的显示器组合记住分组。换屏后只关联原桌面上的窗口，其他组合的分组会保留。")
+            Text("分组中的应用退出后，重新打开会回到原桌面和分区。换屏时按显示器组合切换分组，只关联原桌面上的窗口。")
                 .font(.caption).workbenchSecondaryText()
-            if !controller.waitingGroups.isEmpty {
+            if controller.waitingGroupCount > 0 {
                 HStack {
-                    Text("有 \(controller.waitingGroups.count) 个分组等待应用或桌面就绪。").font(.caption)
+                    Text("有 \(controller.waitingGroupCount) 个分组等待应用或桌面就绪。").font(.caption)
                     Spacer()
                     Button("重新关联") { controller.reconnectWaitingGroups() }
                         .workbenchActionButton().controlSize(.small).disabled(controller.isBusy)

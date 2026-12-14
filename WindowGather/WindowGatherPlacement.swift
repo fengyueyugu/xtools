@@ -24,16 +24,50 @@ import ApplicationServices
 
     struct Result {
         var placed: [GatheredAppItem] = []
+        var frames: [pid_t: CGRect] = [:]
         var constrained: [String] = []
         var reversible: [WorkspaceWindowMove] = []
         var issues: [pid_t: String] = [:]
     }
 
+    typealias ShakenMove = SingleWindowMove
+
     /// Build the destination without transferring ownership until placement is verified.
-    struct ShakenMove {
+    struct SingleWindowMove {
         let item: GatheredAppItem
         let original: WindowGatherGroup
         let target: WindowGatherGroup
+
+        init?(returning item: GatheredAppItem, into group: WindowGatherGroup) {
+            guard item.pid > 0, let id = item.windowID, id != kCGNullWindowID,
+                  let next = group.returning(item) else { return nil }
+            self.item = item
+            original = group
+            target = next
+        }
+
+        static func resolveReturn(pid: pid_t, name: String, identity: WindowAppIdentity, launch: Date,
+                                  into group: WindowGatherGroup) async -> (move: Self, window: Window)? {
+            let id: CGWindowID
+            let alreadyOnDesktop: Bool
+            if let target = WorkspaceWindowTarget.resolve([pid])[pid], target.launch == launch {
+                id = target.id
+                alreadyOnDesktop = false
+            } else {
+                // macOS can reopen a window on its original inactive Space.
+                // Accept only a unique window already on that exact desktop.
+                guard let space = group.location.spaceID,
+                      let candidates = WindowGatherAX.serverWindows(for: [pid])[pid],
+                      candidates.count == 1, let only = candidates.first, !only.onScreen,
+                      await WindowGatherSpaceManager.spaces(for: only.id) == [space] else { return nil }
+                id = only.id
+                alreadyOnDesktop = true
+            }
+            let item = GatheredAppItem(pid: pid, name: name, preferredTitle: "", windowID: id, identity: identity)
+            guard let move = Self(returning: item, into: group),
+                  let window = move.exactWindow(requireOnScreen: !alreadyOnDesktop) else { return nil }
+            return (move, window)
+        }
 
         init?(item: GatheredAppItem, into group: WindowGatherGroup) {
             guard item.pid > 0, let id = item.windowID, id != kCGNullWindowID else { return nil }
@@ -64,10 +98,10 @@ import ApplicationServices
         }
 
         // Never substitute the focused window, a matching title or a geometry guess.
-        func exactWindow() -> Window? {
+        func exactWindow(requireOnScreen: Bool = true) -> Window? {
             guard AXIsProcessTrusted(), let id = item.windowID,
                   WindowGatherAX.serverWindows(for: [item.pid])[item.pid]?.contains(where: {
-                      $0.id == id && $0.onScreen
+                      $0.id == id && (!requireOnScreen || $0.onScreen)
                   }) == true else { return nil }
             let matches = WindowGatherAX.windows(for: item.pid).filter { WindowGatherAX.windowID(of: $0) == id }
             var movable = DarwinBoolean(false)
@@ -89,7 +123,8 @@ import ApplicationServices
                                                          preferredID: preferred?.windowID,
                                                          candidates: candidates, sourceBounds: sourceBounds) else { return nil }
         let item = GatheredAppItem(pid: pid, name: name, preferredTitle: WindowGatherAX.title(of: window),
-                                   windowID: WindowGatherAX.windowID(of: window, candidates: candidates))
+                                   windowID: WindowGatherAX.windowID(of: window, candidates: candidates),
+                                   identity: WindowAppIdentity(app))
         return Window(item: item, element: window)
     }
 
@@ -152,7 +187,8 @@ import ApplicationServices
                 return selected
             }
             guard inOtherDesktops.count == 1, let only = inOtherDesktops.first else { return nil }
-            return GatheredAppItem(pid: request.pid, name: request.name, preferredTitle: "", windowID: only.id)
+            return GatheredAppItem(pid: request.pid, name: request.name, preferredTitle: "", windowID: only.id,
+                                   identity: NSRunningApplication(processIdentifier: request.pid).flatMap(WindowAppIdentity.init))
         }
     }
 
@@ -255,6 +291,7 @@ import ApplicationServices
                 continue
             }
             result.placed.append(proxies[pid]?.item ?? item)
+            result.frames[pid] = actual
             if let before, let bundle = app.bundleIdentifier, let launch = WorkspaceWindowMove.launchIdentity(app), let wid = item.windowID {
                 result.reversible.append(WorkspaceWindowMove(pid: pid, bundleID: bundle, launch: launch, windowID: wid,
                                                              original: before, applied: actual))

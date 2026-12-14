@@ -116,11 +116,23 @@ struct WindowGatherLayout: Equatable {
     }
 }
 
+enum WindowAppIdentity: Hashable, Sendable {
+    case bundle(String)
+    case executable(String)
+
+    init?(bundleID: String?, executableName: String?) {
+        if let bundleID, !bundleID.isEmpty { self = .bundle(bundleID) }
+        else if let executableName, !executableName.isEmpty { self = .executable(executableName) }
+        else { return nil }
+    }
+}
+
 struct GatheredAppItem: Identifiable, Equatable, Sendable {
     let pid: pid_t
     let name: String
     let preferredTitle: String
     let windowID: CGWindowID?
+    var identity: WindowAppIdentity? = nil
 
     var id: pid_t { pid }
 }
@@ -131,15 +143,46 @@ struct WindowGatherLocation: Hashable {
 }
 
 struct WindowGatherGroup: Identifiable, Equatable {
+    struct WaitingApp: Identifiable, Equatable {
+        let id = UUID()
+        let identity: WindowAppIdentity
+        let name: String
+        let region: Int
+        var normalizedFrame: CGRect? = nil
+
+        func region(in layout: WindowGatherLayout) -> Int {
+            layout.preset.regions.indices.contains(region) ? region : 0
+        }
+    }
+
+    enum Member: Equatable {
+        case running(GatheredAppItem)
+        case waiting(WaitingApp)
+
+        var app: GatheredAppItem? {
+            if case .running(let item) = self { return item }
+            return nil
+        }
+
+        var waitingApp: WaitingApp? {
+            if case .waiting(let item) = self { return item }
+            return nil
+        }
+    }
+
     let id: UUID
     let number: Int
     let location: WindowGatherLocation
     var customFrame: CGRect?
     var mode: WindowGatherMode
     var layout: WindowGatherLayout
-    private(set) var apps: [GatheredAppItem] = []
+    // Keep the switcher order even when every process has exited. Waiting
+    // members never provide a PID or window ID to the window manager.
+    private(set) var members: [Member] = []
     private var focusOrder: [pid_t] = []
 
+    var apps: [GatheredAppItem] { members.compactMap(\.app) }
+    var waitingApps: [WaitingApp] { members.compactMap(\.waitingApp) }
     var name: String { "分组 \(number)" }
     var activePID: pid_t? { focusOrder.last ?? apps.first?.pid }
 
@@ -155,9 +198,42 @@ struct WindowGatherGroup: Identifiable, Equatable {
 
     mutating func replaceApps(with apps: [GatheredAppItem]) {
         var seen: Set<pid_t> = []
-        self.apps = apps.filter { seen.insert($0.pid).inserted }
-        focusOrder.removeAll { !seen.contains($0) }
-        layout.reconcile(self.apps.map(\.pid))
+        var next = apps.filter { seen.insert($0.pid).inserted }.map(Member.running)
+        var index = 0
+        for member in members {
+            if let app = member.app, !seen.contains(app.pid) { continue }
+            if case .waiting = member { next.insert(member, at: index) }
+            index += 1
+        }
+        replaceMembers(next)
+    }
+
+    mutating func replaceMembers(_ members: [Member]) {
+        self.members = members
+        let pids = apps.map(\.pid)
+        focusOrder.removeAll { !pids.contains($0) }
+        layout.reconcile(pids)
+    }
+
+    mutating func markExited(_ pid: pid_t) {
+        replaceMembers(members.compactMap { member in
+            guard case .running(let app) = member, app.pid == pid else { return member }
+            guard let identity = app.identity else { return nil }
+            return .waiting(.init(identity: identity, name: app.name, region: layout.region(for: pid)))
+        })
+    }
+
+    func returning(_ item: GatheredAppItem) -> Self? {
+        guard let identity = item.identity, !apps.contains(where: { $0.pid == item.pid }) else { return nil }
+        let matches = waitingApps.filter { $0.identity == identity }
+        guard matches.count == 1, let saved = matches.first else { return nil }
+        var next = self
+        next.replaceMembers(members.map { $0 == .waiting(saved) ? .running(item) : $0 })
+        next.layout.assign(item.pid, to: saved.region(in: layout))
+        // Inserting at the first position must not change the implicit front
+        // member. The controller updates focus if the new process is active.
+        if let activePID, next.activePID != activePID { next.bringToFront(activePID) }
+        return next
     }
 
     // Keep the UUID of the existing switcher when reconnecting the same windows.
@@ -165,7 +241,7 @@ struct WindowGatherGroup: Identifiable, Equatable {
         customFrame = incoming.customFrame
         mode = incoming.mode
         layout = incoming.layout
-        apps = incoming.apps
+        members = incoming.members
         focusOrder = incoming.focusOrder
     }
 
@@ -203,6 +279,18 @@ struct WindowGatherGroups {
     func group(id: UUID) -> WindowGatherGroup? { groups.first { $0.id == id } }
     func owner(of pid: pid_t) -> WindowGatherGroup? { groups.first { $0.apps.contains { $0.pid == pid } } }
 
+    func destination(for identity: WindowAppIdentity) -> WindowGatherGroup? {
+        var match: WindowGatherGroup?
+        for group in groups {
+            if group.apps.contains(where: { $0.identity == identity }) { return nil }
+            for app in group.waitingApps where app.identity == identity {
+                guard match == nil else { return nil }
+                match = group
+            }
+        }
+        return match
+    }
+
     func create(at location: WindowGatherLocation, customFrame: CGRect?,
                 mode: WindowGatherMode, layout: WindowGatherLayout) -> WindowGatherGroup {
         WindowGatherGroup(id: UUID(), number: nextNumber, location: location, customFrame: customFrame,
@@ -229,7 +317,7 @@ struct WindowGatherGroups {
         var highestNewNumber = 0
         for group in incoming {
             guard (1..<Int.max).contains(group.number), numbers.insert(group.number).inserted,
-                  ids.insert(group.id).inserted, !group.apps.isEmpty else {
+                  ids.insert(group.id).inserted, !group.members.isEmpty else {
                 throw ReconnectError(message: "导入的分组编号无效、分组重复或缺少成员。")
             }
             guard group.apps.allSatisfy({ $0.pid > 0 && pids.insert($0.pid).inserted }) else {
@@ -241,6 +329,7 @@ struct WindowGatherGroups {
             if let index = groups.firstIndex(where: { $0.number == group.number }) {
                 let local = groups[index]
                 guard local.location == group.location,
+                      local.waitingApps == group.waitingApps,
                       local.apps.elementsEqual(group.apps, by: { $0.pid == $1.pid && $0.windowID == $1.windowID }) else {
                     throw ReconnectError(message: "\(group.name) 已存在，所在桌面、显示器或成员窗口不一致。")
                 }
@@ -259,16 +348,45 @@ struct WindowGatherGroups {
 
     mutating func submit(_ group: WindowGatherGroup) {
         let pids = Set(group.apps.map(\.pid))
-        for index in groups.indices where groups[index].id != group.id {
-            let remaining = groups[index].apps.filter { !pids.contains($0.pid) }
-            if remaining.count != groups[index].apps.count { groups[index].replaceApps(with: remaining) }
+        // An explicit assignment of a newly opened app takes precedence over
+        // its old slot, including when the user chose a different group.
+        let previous = Set(self.group(id: group.id)?.apps.map(\.pid) ?? [])
+        var claimed = Set<UUID>()
+        for app in group.apps where !previous.contains(app.pid) {
+            guard let identity = app.identity else { continue }
+            let local = group.waitingApps.first { $0.identity == identity && !claimed.contains($0.id) }
+            let slot = local ?? destination(for: identity)?.waitingApps.first { $0.identity == identity }
+            if let slot { claimed.insert(slot.id) }
         }
         if let index = groups.firstIndex(where: { $0.id == group.id }) { groups[index] = group }
-        else if !group.apps.isEmpty {
+        else if !group.members.isEmpty {
             groups.append(group)
             advanceNumber(past: group.number)
         }
-        groups.removeAll { $0.apps.isEmpty }
+        for index in groups.indices {
+            let isDestination = groups[index].id == group.id
+            if isDestination && claimed.isEmpty { continue }
+            let remaining = groups[index].members.filter { member in
+                switch member {
+                case .running(let app): return isDestination || !pids.contains(app.pid)
+                case .waiting(let app): return !claimed.contains(app.id)
+                }
+            }
+            if remaining.count != groups[index].members.count { groups[index].replaceMembers(remaining) }
+        }
+        groups.removeAll { $0.members.isEmpty }
+    }
+
+    mutating func applicationExited(_ pid: pid_t) {
+        guard var group = owner(of: pid) else { return }
+        group.markExited(pid)
+        submit(group)
+    }
+
+    mutating func forget(_ app: WindowGatherGroup.WaitingApp, in id: UUID) {
+        guard var group = group(id: id) else { return }
+        group.replaceMembers(group.members.filter { $0 != .waiting(app) })
+        submit(group)
     }
 
     mutating func removeApp(_ pid: pid_t) {

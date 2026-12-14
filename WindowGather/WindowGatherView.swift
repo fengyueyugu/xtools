@@ -537,7 +537,7 @@ struct WindowGatherView: View {
     private var activeSessionSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("已汇聚 \(controller.groups.count) 组 · \(controller.assignedAppCount) 个应用")
+                Text("共 \(controller.groups.count) 个分组 · \(controller.assignedAppCount) 个应用运行中")
                     .font(.headline)
                 Spacer()
                 Button("新建分组", systemImage: "plus") { controller.beginNewGroup() }
@@ -565,6 +565,7 @@ struct WindowGatherView: View {
                     savingGroupID = group.id
                 }
                 .workbenchActionButton().controlSize(.small)
+                .disabled(group.apps.isEmpty)
                 Button("编辑分组") { controller.beginEditing(group.id) }
                     .workbenchActionButton().controlSize(.small)
                 Menu {
@@ -591,6 +592,27 @@ struct WindowGatherView: View {
                     }
                     .buttonStyle(WorkbenchPress())
                     .help("切换到 " + app.name)
+                }
+                ForEach(group.waitingApps) { app in
+                    HStack(spacing: 7) {
+                        Image(systemName: "clock")
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(app.name).font(.callout).lineLimit(1)
+                            Text(group.mode == .tiled
+                                ? "待归组 · " + group.layout.preset.regions[app.region(in: group.layout)]
+                                : "待归组")
+                                .font(.caption)
+                        }
+                        Spacer(minLength: 0)
+                        Button { controller.forget(app, in: group.id) } label: {
+                            Image(systemName: "xmark.circle")
+                        }
+                        .buttonStyle(.plain)
+                        .help("从分组移除，重开时不再自动归组")
+                        .accessibilityLabel("从分组移除" + app.name)
+                    }
+                    .workbenchSecondaryText()
+                    .padding(.horizontal, 8).padding(.vertical, 5)
                 }
             }
         }

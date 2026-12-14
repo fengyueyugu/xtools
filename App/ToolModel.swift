@@ -138,7 +138,7 @@ struct PermissionStatus {
             return UpdateActivityState(
                 screenshotBusy: self.screenshots.busy,
                 windowGatherBusy: self.windowGather.isBusy,
-                windowGatherHasActiveGroups: self.windowGather.isActive,
+                windowGatherHasActiveGroups: self.windowGather.assignedAppCount > 0,
                 pinnedScreenshotCount: self.screenshots.pinnedCount,
                 shelfItemCount: self.shelfItemCountProvider?() ?? 0,
                 ocrPreviewOpen: self.screenshots.isOCRPreviewOpen,

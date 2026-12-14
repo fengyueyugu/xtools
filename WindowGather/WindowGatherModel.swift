@@ -2,6 +2,12 @@ import AppKit
 import ApplicationServices
 import CoreGraphics
 
+extension WindowAppIdentity {
+    init?(_ app: NSRunningApplication) {
+        self.init(bundleID: app.bundleIdentifier, executableName: app.executableURL?.lastPathComponent)
+    }
+}
+
 enum WindowGatherGeometry {
     static func primaryDisplayHeight(screens: [CGRect]) -> CGFloat {
         screens.first(where: { $0.origin == .zero })?.height ?? screens.first?.height ?? 0
