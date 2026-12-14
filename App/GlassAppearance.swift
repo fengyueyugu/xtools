@@ -219,6 +219,9 @@ private struct WindowVibrancy: NSViewRepresentable {
 }
 
 @MainActor func configureGlassWindow(_ window: NSWindow) {
+    if window.styleMask.contains(.titled) {
+        window.styleMask.insert(.fullSizeContentView)
+    }
     window.titlebarAppearsTransparent = true
     window.titlebarSeparatorStyle = .none
     window.isOpaque = false

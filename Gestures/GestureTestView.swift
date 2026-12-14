@@ -263,7 +263,9 @@ struct GestureTestView: View {
                     .help("为所选范围配置动作")
             }
         }
-        .padding(24)
+        .padding(.horizontal, 24)
+        .padding(.bottom, 24)
+        .padding(.top, 12)
         .frame(minWidth: 550, minHeight: 425)
         .background { WorkbenchBackdrop().ignoresSafeArea() }
     }
