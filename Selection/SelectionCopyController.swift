@@ -11,6 +11,27 @@ private struct SelectionRuntime {
     var normalBoard: () -> NSPasteboard = { .general }
 }
 
+/// The window under the initial press must still be under the release point.
+/// AppKit can deliver the mouse-up before the window's final move notification.
+private struct SelectionPointerWindow: Equatable {
+    let id: CGWindowID
+    let frame: CGRect
+
+    static func at(_ point: CGPoint, pid: pid_t, eventWindow: CGWindowID = 0) -> Self? {
+        let options: CGWindowListOption = eventWindow == 0 ? [.optionOnScreenOnly, .excludeDesktopElements] : .optionIncludingWindow
+        guard let rows = CGWindowListCopyWindowInfo(options, eventWindow) as? [[String: Any]] else { return nil }
+        for row in rows {
+            guard row[kCGWindowLayer as String] as? Int == 0,
+                  let raw = row[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: raw), bounds.contains(point) else { continue }
+            guard row[kCGWindowOwnerPID as String] as? pid_t == pid,
+                  let number = row[kCGWindowNumber as String] as? CGWindowID else { return nil }
+            return Self(id: number, frame: bounds)
+        }
+        return nil
+    }
+}
+
 private enum SelectionResult {
     case copied, verified, dictionary, changed, unavailable, failed, verificationEnded, superseded, noNativeText
 
@@ -48,6 +69,8 @@ final class SelectionCopyController: NSObject {
     private var monitor: Any?
     private var observer: AXObserver?
     private var mouseDown: NSPoint?
+    private var pressedWindow: SelectionPointerWindow?
+    private var keyboardSelectionUntil = -Double.infinity
     private var version: UInt64 = 0
     private var delay: DispatchWorkItem?
     private var pending: Request?
@@ -56,7 +79,6 @@ final class SelectionCopyController: NSObject {
     private var nativeSelection: NativeSelectionCopy?
     private var pressCheck: SelectionPressCheck<SelectionSnapshot?>?
     private var nativePress: SelectionPressCheck<NativeSelectionCopy.Outcome?>?
-    private var lastPointerRelease = -Double.infinity
     private var displayedVerificationID: UUID?
     private var panelStyle: SelectionStyle?
     private var panel: SelectionPanel?
@@ -73,6 +95,7 @@ final class SelectionCopyController: NSObject {
         let action: SelectionAction
         var press: SelectionPressCheck<SelectionSnapshot?>?
         var boardGeneration: Int?
+        var pointerWindow: SelectionPointerWindow?
     }
 
     func setEnabled(_ newValue: Bool) {
@@ -136,12 +159,12 @@ final class SelectionCopyController: NSObject {
             observer = next
             let reference = Unmanaged.passUnretained(self).toOpaque()
             for name in [kAXSelectedTextChangedNotification, kAXFocusedUIElementChangedNotification,
-                         kAXFocusedWindowChangedNotification] {
+                         kAXFocusedWindowChangedNotification, kAXWindowMovedNotification, kAXWindowResizedNotification] {
                 AXObserverAddNotification(next, app, name as CFString, reference)
             }
             CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(next), .commonModes)
         }
-        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseUp, .rightMouseDown, .scrollWheel]
+        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseUp, .rightMouseDown, .scrollWheel, .keyDown]
         monitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
             self?.received(event)
         }
@@ -150,7 +173,8 @@ final class SelectionCopyController: NSObject {
     private func detach(preservingCopy: Bool = false) {
         if !(preservingCopy && phase == .committing) { invalidate() }
         mouseDown = nil
-        lastPointerRelease = -.infinity
+        pressedWindow = nil
+        keyboardSelectionUntil = -.infinity
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
         if let observer {
@@ -174,11 +198,17 @@ final class SelectionCopyController: NSObject {
             return
         }
         if name == kAXSelectedTextChangedNotification {
-            guard (UserDefaults.standard.string(forKey: "selection.direction") ?? "any") == "any", mouseDown == nil, NSEvent.pressedMouseButtons & 1 == 0 else { return }
-            // The mouse-up carries the selection point; a duplicate browser notification does not.
-            guard ProcessInfo.processInfo.systemUptime - lastPointerRelease > 0.35 else { return }
+            // Caret motion, composition and editor redraws also emit this
+            // notification. Only a recent selection key may refine a read.
+            guard ProcessInfo.processInfo.systemUptime <= keyboardSelectionUntil,
+                  mouseDown == nil, NSEvent.pressedMouseButtons & 1 == 0 else { return }
             schedule(hint: element, mouse: nil)
         } else {
+            keyboardSelectionUntil = -.infinity
+            if name == kAXWindowMovedNotification || name == kAXWindowResizedNotification {
+                mouseDown = nil
+                pressedWindow = nil
+            }
             invalidate()
         }
     }
@@ -193,20 +223,44 @@ final class SelectionCopyController: NSObject {
 
     private func received(_ event: NSEvent) {
         guard phase != .committing else { return }
+        if event.type == .keyDown {
+            mouseDown = nil
+            pressedWindow = nil
+            keyboardSelectionUntil = -.infinity
+            // Inspect only the selection shortcuts. Never read typed characters.
+            let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+            let code = Int(event.keyCode)
+            let selecting = (flags == .command && code == kVK_ANSI_A) ||
+                (flags.contains(.shift) && [kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow,
+                    kVK_Home, kVK_End, kVK_PageUp, kVK_PageDown].contains(code))
+            if selecting, (UserDefaults.standard.string(forKey: "selection.direction") ?? "any") == "any" {
+                keyboardSelectionUntil = ProcessInfo.processInfo.systemUptime + 0.45
+                schedule(hint: nil, mouse: nil, modifiers: event.modifierFlags)
+            } else if displayed != nil || nativeSelection != nil || pending != nil || busy || delay != nil || expiry != nil {
+                invalidate()
+            }
+            return
+        }
         guard let desktop = NSScreen.screens.first else { return }
         let position = Self.mouseLocation(for: event, desktopTop: desktop.frame.maxY)
+        keyboardSelectionUntil = -.infinity
         if event.type == .leftMouseDown || event.type == .leftMouseUp,
            let panel, panel.isVisible, panel.frame.contains(position) {
             mouseDown = nil
+            pressedWindow = nil
             return
         }
         switch event.type {
         case .leftMouseDown:
             invalidate()
             mouseDown = position
+            let point = CGPoint(x: position.x, y: desktop.frame.maxY - position.y)
+            let number = event.cgEvent?.getIntegerValueField(.mouseEventWindowUnderMousePointer) ?? 0
+            pressedWindow = SelectionPointerWindow.at(point, pid: pid, eventWindow: CGWindowID(exactly: number) ?? 0)
         case .leftMouseUp:
             let start = mouseDown
             mouseDown = nil
+            defer { pressedWindow = nil }
             let end = position
             let dragged = start.map { hypot(end.x - $0.x, end.y - $0.y) >= 3 } ?? false
             let direction = UserDefaults.standard.string(forKey: "selection.direction") ?? "any"
@@ -214,10 +268,11 @@ final class SelectionCopyController: NSObject {
                 guard dragged, let start, (direction == "right" ? end.x - start.x >= 3 : start.x - end.x >= 3) else { return }
             }
             if dragged || event.clickCount >= 2 || event.modifierFlags.contains(.shift) {
-                lastPointerRelease = ProcessInfo.processInfo.systemUptime
                 schedule(hint: nil, mouse: end, modifiers: event.modifierFlags)
             }
         case .rightMouseDown, .scrollWheel:
+            mouseDown = nil
+            pressedWindow = nil
             if displayed != nil || nativeSelection != nil || pending != nil || busy || delay != nil { invalidate() }
         default:
             break
@@ -260,6 +315,7 @@ final class SelectionCopyController: NSObject {
         }
         var request = Request(version: version, verificationID: verification?.id, pid: pid, hint: hint, mouse: mouse,
                               desktopTop: desktop.frame.maxY, copy: copy, action: action, press: preflight)
+        if mouse != nil { request.pointerWindow = pressedWindow }
         if copy != nil {
             if verification == nil && action != .dictionary { request.boardGeneration = runtime.normalBoard().changeCount }
             phase = .committing
@@ -292,15 +348,19 @@ final class SelectionCopyController: NSObject {
         let allowNative = hit != nil && request.verificationID == nil && NativeSelectionCopy.supports(bundleID: runtime.frontBundle())
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let selection: SelectionSnapshot?
+            let stable = hit.map { point in
+                guard let start = request.pointerWindow else { return false }
+                return SelectionPointerWindow.at(point, pid: request.pid) == start
+            } ?? true
             if let press = request.press { selection = press.result() }
-            else { selection = read(request.pid, request.hint, hit, request.copy) }
+            else { selection = stable ? read(request.pid, request.hint, hit, request.copy) : nil }
             // Web content can retain an old DOM/AX range after the user selects new
             // text in a canvas. Its own Copy command resolves the active selection.
-            let native = allowNative ? hit.flatMap { NativeSelectionCopy.candidate(pid: request.pid, point: $0) } : nil
+            let native = stable && allowNative ? hit.flatMap { NativeSelectionCopy.candidate(pid: request.pid, point: $0) } : nil
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.busy = false
-                if request.version == self.version, self.enabled {
+                if stable, request.version == self.version, self.enabled {
                     self.complete(request, selection: selection, native: native)
                 }
                 self.beginNext()
@@ -353,6 +413,10 @@ final class SelectionCopyController: NSObject {
                 finish(selection.copyIfUnchanged(since: original, to: board, action: request.action))
             }
         } else if request.verificationID == nil || check.receive(selection.text, bundle: runtime.frontBundle()) {
+            if let mouse = request.mouse, let bounds = selection.bounds,
+               !bounds.insetBy(dx: -14, dy: -14).contains(CGPoint(x: mouse.x, y: request.desktopTop - mouse.y)) {
+                return
+            }
             present(selection, mouse: request.mouse, desktopTop: request.desktopTop)
         }
     }
@@ -681,6 +745,13 @@ private enum SelectionReader {
         let deadline = ProcessInfo.processInfo.systemUptime + 0.8
         guard let verified = verifiedSources(focus: focus, hit: resolvedHit.origin, hint: hint, pid: pid, deadline: deadline)
         else { return nil }
+        // A focused editor may retain its selection when a title bar or
+        // another control in the window was dragged.
+        if let target = resolvedHit.origin.element, let role = attribute(kAXRoleAttribute, of: target) as? String {
+            guard role != kAXWindowRole, role != kAXApplicationRole,
+                  NativeSelectionCopy.permitsHit(role, subrole: attribute(kAXSubroleAttribute, of: target) as? String)
+            else { return nil }
+        }
         let candidates = previous.map { [$0.element] } ?? verified
 
         var seen: [AXUIElement] = []

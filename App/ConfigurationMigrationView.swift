@@ -99,9 +99,18 @@ struct ConfigurationMigrationView: View {
         )
     }
 
+    private static func exportFileName(_ date: Date = Date(), timeZone: TimeZone = .current) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "yyyyMMddHHmmss"
+        return "xtools-config-\(formatter.string(from: date)).json"
+    }
+
     private func exportConfiguration() {
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = "xtools-config.xtools-config.json"
+        panel.nameFieldStringValue = Self.exportFileName()
         panel.allowedContentTypes = [.json]
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {

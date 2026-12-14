@@ -80,10 +80,12 @@ import ApplicationServices
                         guard let name = entry.executableName, app.bundleIdentifier?.isEmpty != false else { return false }
                         return app.executableURL?.lastPathComponent == name
                     }
-                    var matches: [GatheredAppItem] = []
+                    // Multiple instances can share a bundle ID. Resolve the
+                    // saved geometry against all their windows together.
+                    var candidates: [(app: NSRunningApplication, window: WindowGatherAX.ServerWindow)] = []
                     for app in apps {
                         let pid = app.processIdentifier
-                        let candidates = server[pid, default: []].filter { window in
+                        let windows = server[pid, default: []].filter { window in
                             guard window.frame.width >= 40, window.frame.height >= 40,
                                   display.bounds.contains(CGPoint(x: window.frame.midX, y: window.frame.midY)) else { return false }
                             guard let space else { return window.onScreen }
@@ -92,25 +94,25 @@ import ApplicationServices
                             }
                             return space.isCurrent && window.onScreen
                         }
-                        if let id = matchingWindow(candidates, hint: entry.windowFrame, bounds: display.bounds) {
-                            matches.append(GatheredAppItem(pid: pid, name: app.localizedName ?? entry.name,
-                                                           preferredTitle: "", windowID: id))
-                        } else if !candidates.isEmpty {
-                            throw MatchIssue("「\(entry.name)」有多个候选窗口，请核对布局后重试。")
-                        } else if apps.count == 1, entry.windowFrame == nil,
-                                  server[pid, default: []].allSatisfy({ window in
-                                      !window.onScreen && WindowGatherSpaceManager.spaces(for: window.id)?.isEmpty == true
-                                  }) {
-                            // A running app can outlive its last window. Keep
-                            // its switcher slot without binding a different Space.
-                            matches.append(GatheredAppItem(pid: pid, name: app.localizedName ?? entry.name,
-                                                           preferredTitle: "", windowID: nil))
-                        }
+                        candidates += windows.map { (app, $0) }
                     }
-                    guard matches.count == 1, let member = matches.first else {
-                        throw MatchIssue("等待「\(entry.name)」在原屏幕与桌面上打开。")
+                    if let id = matchingWindow(candidates.map(\.window), hint: entry.windowFrame, bounds: display.bounds),
+                       let app = candidates.first(where: { $0.window.id == id })?.app {
+                        return GatheredAppItem(pid: app.processIdentifier, name: app.localizedName ?? entry.name,
+                                               preferredTitle: "", windowID: id)
                     }
-                    return member
+                    guard candidates.isEmpty else {
+                        throw MatchIssue("「\(entry.name)」有多个候选窗口，请核对布局后重试。")
+                    }
+                    // A running app can outlive its last window.
+                    if apps.count == 1, let app = apps.first, entry.windowFrame == nil,
+                       server[app.processIdentifier, default: []].allSatisfy({ window in
+                           !window.onScreen && WindowGatherSpaceManager.spaces(for: window.id)?.isEmpty == true
+                       }) {
+                        return GatheredAppItem(pid: app.processIdentifier, name: app.localizedName ?? entry.name,
+                                               preferredTitle: "", windowID: nil)
+                    }
+                    throw MatchIssue("等待「\(entry.name)」在原屏幕与桌面上打开。")
                 }
                 // Ordinals are local to this layout. They also cover applications
                 // without bundle identifiers, which ordinary templates skip.

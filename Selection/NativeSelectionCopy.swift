@@ -256,6 +256,7 @@ struct NativeSelectionCopy {
                 guard !branch.contains(where: { CFEqual($0,node) }),
                       let role = attribute(node,kAXRoleAttribute) as? String
                 else { return false }
+                if filterHit && branch.isEmpty && (role == kAXWindowRole || role == kAXApplicationRole) { return false }
                 let subrole = read(node,kAXSubroleAttribute)
                 guard NativeSelectionCopy.permitsRole(role, subrole: subrole,
                         protected: read(node,NSAccessibility.Attribute.containsProtectedContent.rawValue)),
