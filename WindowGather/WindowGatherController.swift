@@ -80,6 +80,8 @@ struct WindowGatherIssue: Identifiable {
     private var profileDisplays: [MenuBarDisplay] = []
     private var saveTask: Task<Void, Never>?
     private var switchTask: Task<Void, Never>?
+    private var dockTask: Task<Void, Never>?
+    private var previousStages: [UUID: WindowGatherStage] = [:]
     private var loadingProfile = false
     @Published private(set) var waitingGroups: [PortableWindowGroup] = []
     @Published private var excludedDraftPIDs: Set<pid_t> = []
@@ -157,6 +159,7 @@ struct WindowGatherIssue: Identifiable {
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     self.layoutSwitcherWindow()
+                    self.scheduleDockFit()
                     if !self.isBusy, let display = self.targetDisplay {
                         self.availableSpaces = WindowGatherSpaceManager.listSpaces(for: display.id)
                     }
@@ -166,6 +169,7 @@ struct WindowGatherIssue: Identifiable {
     }
 
     func stop() {
+        dockTask?.cancel()
         switchTask?.cancel()
         saveTask?.cancel()
         saveProfile()
@@ -709,11 +713,12 @@ struct WindowGatherIssue: Identifiable {
             return
         }
         if app.isHidden { app.unhide() }
-        let frame = group.frame(for: item.pid, in: stageAXFrame(for: group, on: display))
+        guard let stage = WindowGatherStage.current(on: display.id) else { return }
+        let frame = group.frame(for: item.pid, in: stage.frame(for: group, display: display))
         let actual = WindowGatherAX.frame(of: window.element)
-        if actual.map({ !WindowGatherAX.matches($0, intended: frame) }) ?? true
+        if actual.map({ !stage.usable.contains($0) || !WindowGatherAX.matches($0, intended: frame) }) ?? true
             || WindowGatherAX.isMinimized(window.element) || WindowGatherAX.isFullscreen(window.element) {
-            await WindowGatherAX.placeFrame(frame, on: window.element)
+            await stage.place(frame, on: window.element, prepare: true)
         }
         guard !Task.isCancelled, self.group(id: group.id) != nil, !app.isTerminated else { return }
         WindowGatherAX.bringApplicationToFront(pid: item.pid)
@@ -728,6 +733,7 @@ struct WindowGatherIssue: Identifiable {
     }
 
     private func recordActivation(_ pid: pid_t) {
+        scheduleDockFit()
         guard !isBusy, var group = owner(of: pid), group.activePID != pid, isVisible(group) else { return }
         group.bringToFront(pid)
         groupStore.submit(group)
@@ -748,16 +754,17 @@ struct WindowGatherIssue: Identifiable {
         guard var group = group(id: groupID), isVisible(group) else { return }
         group.mode = mode
         groupStore.submit(group)
-        let stage = stageAXFrame(for: group, on: display)
         let observed = WindowGatherAX.serverWindows(for: Set(group.apps.map(\.pid)))
         var constrained: [String] = []
         for item in group.apps {
             guard let window = WindowGatherPlacement.window(for: item.pid, name: item.name, preferred: item,
                                                              candidates: observed[item.pid, default: []]),
                   group.location.spaceID.map({ WindowGatherPlacement.belongs(window.item, to: $0, on: display) }) ?? true else { continue }
-            let frame = group.frame(for: item.pid, in: stage)
-            await WindowGatherAX.placeFrame(frame, on: window.element)
-            if let actual = WindowGatherAX.frame(of: window.element), !WindowGatherAX.matches(actual, intended: frame) {
+            guard let stage = WindowGatherStage.current(on: display.id) else { return }
+            let frame = group.frame(for: item.pid, in: stage.frame(for: group, display: display))
+            await stage.place(frame, on: window.element, prepare: true)
+            if let actual = WindowGatherAX.frame(of: window.element),
+               !stage.usable.contains(actual) || !WindowGatherAX.matches(actual, intended: frame) {
                 constrained.append(item.name)
             }
         }
@@ -828,8 +835,8 @@ struct WindowGatherIssue: Identifiable {
     }
 
     private func stageAXFrame(for group: WindowGatherGroup, on display: MenuBarDisplay) -> CGRect {
-        let height = WindowGatherGeometry.primaryDisplayHeight(screens: NSScreen.screens.map(\.frame))
-        return WindowGatherGeometry.appKitToAX(stageFrame(customFrame: group.customFrame, on: display), primaryHeight: height)
+        let live = self.display(for: display.id) ?? display
+        return WindowGatherStage(display: live, dock: WindowDockGeometry.dockFrame()).frame(for: group, display: live)
     }
 
     private func isVisible(_ group: WindowGatherGroup) -> Bool {
@@ -838,6 +845,7 @@ struct WindowGatherIssue: Identifiable {
     }
 
     func layoutSwitcherWindow() {
+        scheduleDockFit()
         let ids = Set(groups.map(\.id))
         for id in Array(switchers.keys) where !ids.contains(id) { switchers.removeValue(forKey: id)?.close() }
         let displays = NSScreen.screens.compactMap(MenuBarDisplay.init(screen:))
@@ -1538,5 +1546,60 @@ extension WindowGatherController {
             self.layoutSwitcherWindow()
             self.saveProfile()
         }, result.summary)
+    }
+}
+
+extension WindowGatherController {
+    /// Coalesce screen, Space and activation notifications while Dock settles.
+    /// Only touch a group's original window, without activating it.
+    private func scheduleDockFit() {
+        dockTask?.cancel()
+        guard !groups.isEmpty else {
+            previousStages.removeAll()
+            return
+        }
+        dockTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(550)) } catch { return }
+            guard let self, !self.isBusy, AXIsProcessTrusted() else { return }
+            await self.fitVisibleGroups()
+        }
+    }
+
+    private func fitVisibleGroups() async {
+        let displays = connectedDisplays
+        guard Set(displays.map(\.id)) == Set(profileDisplays.map(\.id)) else { return }
+        let dock = WindowDockGeometry.dockFrame()
+        let ids = Set(groups.map(\.id))
+        previousStages = previousStages.filter { ids.contains($0.key) }
+        for group in groups where isVisible(group) {
+            guard let display = displays.first(where: { $0.id == group.location.displayID }) else { continue }
+            let stage = WindowGatherStage(display: display, dock: dock)
+            let prior = previousStages[group.id]
+            guard prior != stage else { continue }
+            let observed = WindowGatherAX.serverWindows(for: Set(group.apps.map(\.pid)))
+            let target = stage.frame(for: group, display: display)
+            for item in group.apps {
+                guard !Task.isCancelled, !isBusy, self.group(id: group.id) == group, isVisible(group) else { return }
+                let candidates = observed[item.pid, default: []]
+                guard let id = item.windowID, let current = candidates.first(where: { $0.id == id && $0.onScreen }),
+                      stage.screen.contains(CGPoint(x: current.frame.midX, y: current.frame.midY)),
+                      group.location.spaceID.map({ WindowGatherPlacement.belongs(item, to: $0, on: display) }) ?? true else { continue }
+                let slot = group.frame(for: item.pid, in: target)
+                let wasTiled = prior.map {
+                    WindowGatherAX.matches(current.frame, intended: group.frame(for: item.pid, in: $0.frame(for: group, display: display)))
+                } ?? false
+                let overlapsDock = dock.map { display.bounds.contains($0) && $0.intersects(current.frame) } ?? false
+                guard wasTiled || overlapsDock,
+                      !stage.usable.contains(current.frame) || !WindowGatherAX.matches(current.frame, intended: slot),
+                      let element = WindowGatherAX.windows(for: item.pid).first(where: {
+                          WindowGatherAX.windowID(of: $0, candidates: candidates) == id
+                      }), !WindowGatherAX.isMinimized(element), !WindowGatherAX.isFullscreen(element),
+                      let actual = WindowGatherAX.frame(of: element),
+                      WindowGatherAX.matches(actual, intended: current.frame) else { continue }
+                await stage.place(slot, on: element)
+            }
+            guard !Task.isCancelled else { return }
+            previousStages[group.id] = stage
+        }
     }
 }

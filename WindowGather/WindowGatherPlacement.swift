@@ -122,7 +122,6 @@ import ApplicationServices
         }
         let offSpace = (policy == .currentDesktopOnly || group.location.spaceID == nil) ? [] : prepared.offSpace
         let items = eligible.map(\.item) + offSpace
-        let frames = Dictionary(uniqueKeysWithValues: items.map { ($0.pid, group.frame(for: $0.pid, in: frame)) })
         let displays = NSScreen.screens.compactMap(MenuBarDisplay.init(screen:))
         let bounds = displays.map(\.bounds)
         let targetIndex = displays.firstIndex { $0.id == display.id }
@@ -139,9 +138,8 @@ import ApplicationServices
                 await waitForMoves(missing, to: space, on: display)
             }
             for window in eligible where !belongs(window.item, to: space, on: display) {
-                if let slot = frames[window.item.pid] {
-                    await moveViaDisplays(window, to: slot, on: display, space: space)
-                }
+                let slot = group.frame(for: window.item.pid, in: frame)
+                await moveViaDisplays(window, to: slot, on: display, space: space)
             }
             let refresh = Set((moving + offSpace).map(\.pid))
             let reached = items.filter { refresh.contains($0.pid) && belongs($0, to: space, on: display) }
@@ -151,11 +149,17 @@ import ApplicationServices
 
         for item in items {
             let pid = item.pid
-            guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
-                  let slot = frames[pid] else {
+            guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else {
                 result.issues[pid] = "应用已退出"
                 continue
             }
+            // Moving a window or switching Spaces can change which display
+            // hosts the Dock. Refresh the bounds after all asynchronous moves.
+            guard let stage = WindowGatherStage.current(on: display.id), stage.screen == display.bounds else {
+                result.issues[pid] = "显示器布局已变化，请重试"
+                continue
+            }
+            let slot = group.frame(for: pid, in: stage.frame(for: group, display: display))
             if let space = group.location.spaceID, !belongs(item, to: space, on: display) {
                 result.issues[pid] = "窗口未到达目标桌面"
                 continue
@@ -174,7 +178,7 @@ import ApplicationServices
             }
             let didWrite: Bool
             if let proxy {
-                didWrite = await WindowGatherAX.placeFrame(slot, on: proxy, prepareWindow: policy != .currentDesktopOnly)
+                didWrite = await stage.place(slot, on: proxy, prepare: policy != .currentDesktopOnly)
             } else { didWrite = false }
             let actual = proxy.flatMap(WindowGatherAX.frame(of:)) ?? serverWindow(for: item)?.frame
             guard let actual else {
@@ -199,7 +203,7 @@ import ApplicationServices
                 result.reversible.append(WorkspaceWindowMove(pid: pid, bundleID: bundle, launch: launch, windowID: wid,
                                                              original: before, applied: actual))
             }
-            if !WindowGatherAX.matches(actual, intended: slot) { result.constrained.append(item.name) }
+            if !stage.usable.contains(actual) || !WindowGatherAX.matches(actual, intended: slot) { result.constrained.append(item.name) }
         }
         return result
     }
