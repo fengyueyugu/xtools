@@ -22,7 +22,9 @@
 
 **已有 0.1.x** 请保存工作并退出旧版，下载 [XTools-Upgrade.zip](https://github.com/fengyueyugu/xtools/releases/latest/download/XTools-Upgrade.zip)。解压进入目录后运行 `bash XTools-Upgrade.command`。0.1.x 没有更新源，无法自行显示新版。0.2.1 起点击「通用设置」旁的版本号检查并升级。
 
-右键点击**菜单栏的 XTools 图标**打开工具菜单，或从 Dock 打开工作台。顶部可直接截图、录制视频和取字，下方可继续上次任务。示意图为 0.1.55，0.1.67 起首页将「全部工具」收进侧栏。
+右键点击**菜单栏的 XTools 图标**，选择「打开 XTools 工作台」，工作台会在操作所在的屏幕打开。点击红色关闭按钮或按 ⌘W 后，XTools 继续驻留菜单栏，Dock 图标收起。重新打开工作台时 Dock 图标恢复。要完全退出，请在工具菜单选择「退出 XTools」。
+
+工作台顶部可直接截图、录制视频和取字，下方可继续上次任务。示意图为 0.1.55，0.1.67 起首页将「全部工具」收进侧栏。
 
 工作台按 **⌘K** 打开「快捷操作」，搜索动作、用方向键选择、按 Return 执行。点图钉固定常用项，点调节图标直达所属设置。想从其他应用呼出，可在「通用设置」录入独立全局键。默认不占用系统组合键。
 
@@ -96,6 +98,7 @@ cd xtools
 <summary>开发、验证与发布</summary>
 
 - `./test.sh` 运行仓库的自动化门禁，`./Scripts/verify-workflows.sh` 汇总体验回归与八组专项测试，`./build.sh` 生成 `build/XTools.zip`。
+- 在已登录且菜单栏有空位的 Mac 上运行 `./Scripts/verify-status-item.sh`，检查原生图标首次注册、显示器刷新和重新注册。该测试需要系统为对照按钮提供本地窗口。
 - 运行 `bash Scripts/ResourceScenarios/Clipboard/run.sh` 检查 4K 连续复制的内存与像素，运行 `./Scripts/test-experience.sh --measure-shelf` 测暂存架准备开销，运行 `bash Scripts/ExperienceTests/window-smoke.sh` 用独立验收窗口核对恢复、撤销和手动调整保护。最后一项需要辅助功能权限。
 - 已有构建包可用 `./Scripts/install.sh --from ./build/XTools.zip` 安装。计划在本机多次升级，可先运行 `python3 Scripts/local-signing.py setup` 建立持久签名。详见 [权限继承验收](docs/acceptance/xtools-0.1.9.md)。
 - [发布与在线更新](docs/release/xtools-online-update.md) · [开发计划](docs/plan/xtools-workflows-development-2026-12-11.md) · [功能验收记录](docs/acceptance)

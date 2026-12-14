@@ -7,6 +7,7 @@ import AppKit
     private var recovery: Task<Void, Never>?
     private var visibility: NSKeyValueObservation?
     private var observers: [NSObjectProtocol] = []
+    private weak var layoutWindow: NSWindow?
     private var layoutObservers: [NSObjectProtocol] = []
     private var layoutCheck: Task<Void, Never>?
     private var overflowTab: StatusOverflowTab?
@@ -53,22 +54,29 @@ import AppKit
                 Task { @MainActor in self?.scheduleAssessment() }
             })
         }
+        replace(requested: false)
+    }
+
+    // AppKit posts resize notifications while lazily creating NSStatusItem.button.
+    // Reading the button again inside that notification can detach it from its window.
+    private func observeLayout(of window: NSWindow?) {
+        guard window !== layoutWindow || (window == nil && !layoutObservers.isEmpty) else { return }
+        let center = NotificationCenter.default
+        for token in layoutObservers { center.removeObserver(token) }
+        layoutObservers.removeAll()
+        layoutWindow = window
+        guard let window else { return }
         for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification, NSWindow.didChangeScreenNotification] {
-            layoutObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
-                MainActor.assumeIsolated {
-                    guard let self, let window = note.object as? NSWindow, window === self.item?.button?.window else { return }
-                    self.scheduleAssessment()
-                }
+            layoutObservers.append(center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.scheduleAssessment() }
             })
         }
-        replace(requested: false)
     }
 
     func stop() {
         for token in observers { NSWorkspace.shared.notificationCenter.removeObserver(token) }
         observers.removeAll()
-        for token in layoutObservers { NotificationCenter.default.removeObserver(token) }
-        layoutObservers.removeAll()
+        observeLayout(of: nil)
         layoutCheck?.cancel()
         entryMonitor?.cancel()
         entryMonitor = nil
@@ -84,6 +92,7 @@ import AppKit
     private func replace(requested: Bool, retry: Bool = true) {
         recovery?.cancel()
         visibility = nil
+        observeLayout(of: nil)
         if let item { NSStatusBar.system.removeStatusItem(item) }
         let next = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         attachmentChecked = false
@@ -179,7 +188,9 @@ import AppKit
 
     private func assess() {
         guard let item else { return }
-        var frame = item.button.flatMap { button in
+        let button = item.button
+        observeLayout(of: button?.window)
+        var frame = button.flatMap { button in
             button.window.map { $0.convertToScreen(button.convert(button.bounds, to: nil)) }
         }
         if item.isVisible && attachmentChecked && ((frame?.width ?? 0) <= 1 || (frame?.height ?? 0) <= 1) {

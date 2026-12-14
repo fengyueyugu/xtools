@@ -322,6 +322,7 @@ import Combine
     private func presentPanel(on targetScreen: NSScreen?) {
         workbenchDismissedForCapture = false
         let resolvedScreen = targetScreen ?? currentInteractionScreen()
+        if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
         if window == nil {
             let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1048, height: 710),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
@@ -369,6 +370,8 @@ import Combine
             self.model.refreshOnActivation()
             self.statusItem.refresh()
             self.menuBarExpansion.preferencesChanged()
+            // A tool can activate XTools while the workbench is closed.
+            guard NSApp.activationPolicy() == .regular else { return }
             if !self.workbenchDismissedForCapture && !wasUsingTool && !self.actions.visible && !self.frontAppShortcutPanel.isOpen && NSApp.modalWindow == nil && !self.model.showingPermissions { self.restoreWindow() }
         }
     }
@@ -402,9 +405,10 @@ import Combine
     }
 
     func windowWillClose(_ notification: Notification) {
-        guard notification.object as? NSWindow === window else { return }
+        guard let closed = notification.object as? NSWindow, closed === window else { return }
         window = nil
         model.windowGather.closeStagePreview()
+        NSApp.setActivationPolicy(.accessory)
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
