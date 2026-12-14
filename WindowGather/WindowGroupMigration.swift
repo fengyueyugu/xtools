@@ -97,6 +97,14 @@ import ApplicationServices
                                                            preferredTitle: "", windowID: id))
                         } else if !candidates.isEmpty {
                             throw MatchIssue("「\(entry.name)」有多个候选窗口，请核对布局后重试。")
+                        } else if apps.count == 1, entry.windowFrame == nil,
+                                  server[pid, default: []].allSatisfy({ window in
+                                      !window.onScreen && WindowGatherSpaceManager.spaces(for: window.id)?.isEmpty == true
+                                  }) {
+                            // A running app can outlive its last window. Keep
+                            // its switcher slot without binding a different Space.
+                            matches.append(GatheredAppItem(pid: pid, name: app.localizedName ?? entry.name,
+                                                           preferredTitle: "", windowID: nil))
                         }
                     }
                     guard matches.count == 1, let member = matches.first else {
