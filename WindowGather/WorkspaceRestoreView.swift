@@ -5,6 +5,7 @@ struct WorkspaceRestoreView: View {
     @ObservedObject var controller: WindowGatherController
     @State private var pendingDeleteTemplate: WorkspaceTemplate?
     @State private var deleteImpactDescriptions: [String] = []
+    @State private var renamingTemplate: WorkspaceTemplate?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -30,6 +31,16 @@ struct WorkspaceRestoreView: View {
                     .font(.callout)
                     .foregroundStyle(.orange)
             }
+            Text("XTools 按连接的显示器组合记住分组。换屏后只关联原桌面上的窗口，其他组合的分组会保留。")
+                .font(.caption).workbenchSecondaryText()
+            if !controller.waitingGroups.isEmpty {
+                HStack {
+                    Text("有 \(controller.waitingGroups.count) 个分组等待应用或桌面就绪。").font(.caption)
+                    Spacer()
+                    Button("重新关联") { controller.reconnectWaitingGroups() }
+                        .workbenchActionButton().controlSize(.small).disabled(controller.isBusy)
+                }
+            }
 
             if controller.workspaceTemplates.isEmpty {
                 Text("在已汇聚的分组卡片点击「保存为工作区」，重启后可一键恢复布局与窗口位置。")
@@ -53,6 +64,9 @@ struct WorkspaceRestoreView: View {
         }
         .padding(16)
         .modifier(WorkbenchSurface())
+        .sheet(item: $renamingTemplate) { template in
+            WorkspaceRenameSheet(controller: controller, template: template)
+        }
         .alert("删除工作区模板？", isPresented: Binding(
             get: { pendingDeleteTemplate != nil },
             set: { if !$0 { pendingDeleteTemplate = nil } }
@@ -87,6 +101,12 @@ struct WorkspaceRestoreView: View {
             .workbenchActionButton(primary: true)
             .controlSize(.small)
             .disabled(controller.isBusy)
+
+            Button("重命名") { renamingTemplate = template }
+                .workbenchActionButton()
+                .controlSize(.small)
+                .disabled(controller.isBusy)
+                .accessibilityLabel("重命名工作区" + template.name)
 
             Button(role: .destructive) {
                 deleteImpactDescriptions = controller.affectedBindingsForWorkspace?(template.id) ?? []
@@ -222,5 +242,54 @@ struct WorkspaceRestoreView: View {
         }
         .padding(12)
         .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+private struct WorkspaceRenameSheet: View {
+    @ObservedObject var controller: WindowGatherController
+    let template: WorkspaceTemplate
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String
+    @State private var errorMessage: String?
+    @FocusState private var editing: Bool
+
+    init(controller: WindowGatherController, template: WorkspaceTemplate) {
+        self.controller = controller
+        self.template = template
+        _name = State(initialValue: template.name)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("重命名工作区").font(.headline)
+            TextField("工作区名称", text: $name)
+                .focused($editing)
+                .onChange(of: name) { _, _ in errorMessage = nil }
+            if let errorMessage {
+                Text(errorMessage).font(.callout).foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("已绑定的手势和快捷键会继续使用此工作区。")
+                    .font(.callout).workbenchSecondaryText()
+            }
+            HStack {
+                Spacer()
+                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("保存") {
+                    do {
+                        try controller.renameWorkspaceTemplate(template.id, to: name)
+                        dismiss()
+                    } catch {
+                        errorMessage = error.localizedDescription
+                        editing = true
+                    }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(controller.isBusy)
+            }
+        }
+        .padding(20)
+        .frame(width: 370)
+        .onAppear { editing = true }
     }
 }

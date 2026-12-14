@@ -160,6 +160,15 @@ struct WindowGatherGroup: Identifiable, Equatable {
         layout.reconcile(self.apps.map(\.pid))
     }
 
+    // Keep the UUID of the existing switcher when reconnecting the same windows.
+    fileprivate mutating func refresh(from incoming: Self) {
+        customFrame = incoming.customFrame
+        mode = incoming.mode
+        layout = incoming.layout
+        apps = incoming.apps
+        focusOrder = incoming.focusOrder
+    }
+
     mutating func bringToFront(_ pid: pid_t) {
         guard apps.contains(where: { $0.pid == pid }) else { return }
         focusOrder.removeAll { $0 == pid }
@@ -179,6 +188,17 @@ struct WindowGatherGroup: Identifiable, Equatable {
 struct WindowGatherGroups {
     private(set) var groups: [WindowGatherGroup] = []
     private var nextNumber = 1
+    private var reservedNumbers = Set<Int>()
+
+    mutating func reserve(_ numbers: Set<Int>) {
+        reservedNumbers = numbers
+        if numbers.contains(nextNumber) { advanceNumber(past: nextNumber) }
+    }
+
+    private struct ReconnectError: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
 
     func group(id: UUID) -> WindowGatherGroup? { groups.first { $0.id == id } }
     func owner(of pid: pid_t) -> WindowGatherGroup? { groups.first { $0.apps.contains { $0.pid == pid } } }
@@ -187,6 +207,54 @@ struct WindowGatherGroups {
                 mode: WindowGatherMode, layout: WindowGatherLayout) -> WindowGatherGroup {
         WindowGatherGroup(id: UUID(), number: nextNumber, location: location, customFrame: customFrame,
                           mode: mode, layout: layout)
+    }
+
+    private mutating func advanceNumber(past number: Int) {
+        guard number >= nextNumber else { return }
+        let used = Set(groups.map(\.number)).union(reservedNumbers)
+        var candidate = number
+        repeat {
+            candidate = candidate >= Int.max - 1 ? 1 : candidate + 1
+        } while used.contains(candidate)
+        nextNumber = candidate
+    }
+
+    /// Import never transfers a process out of another group, even if a later
+    /// group in the batch would put it back. Publish the entire batch at once.
+    mutating func reconnect(_ incoming: [WindowGatherGroup]) throws {
+        var merged = groups
+        var numbers = Set<Int>()
+        var ids = Set<UUID>()
+        var pids = Set<pid_t>()
+        var highestNewNumber = 0
+        for group in incoming {
+            guard (1..<Int.max).contains(group.number), numbers.insert(group.number).inserted,
+                  ids.insert(group.id).inserted, !group.apps.isEmpty else {
+                throw ReconnectError(message: "导入的分组编号无效、分组重复或缺少成员。")
+            }
+            guard group.apps.allSatisfy({ $0.pid > 0 && pids.insert($0.pid).inserted }) else {
+                throw ReconnectError(message: "\(group.name) 中存在无效或重复的应用进程。")
+            }
+            guard self.group(id: group.id).map({ $0.number == group.number }) ?? true else {
+                throw ReconnectError(message: "\(group.name) 的标识已被其他分组占用。")
+            }
+            if let index = groups.firstIndex(where: { $0.number == group.number }) {
+                let local = groups[index]
+                guard local.location == group.location,
+                      local.apps.elementsEqual(group.apps, by: { $0.pid == $1.pid && $0.windowID == $1.windowID }) else {
+                    throw ReconnectError(message: "\(group.name) 已存在，所在桌面、显示器或成员窗口不一致。")
+                }
+                merged[index].refresh(from: group)
+            } else {
+                guard !group.apps.contains(where: { owner(of: $0.pid) != nil }) else {
+                    throw ReconnectError(message: "\(group.name) 的成员已在其他分组中。")
+                }
+                merged.append(group)
+                highestNewNumber = max(highestNewNumber, group.number)
+            }
+        }
+        groups = merged
+        advanceNumber(past: highestNewNumber)
     }
 
     mutating func submit(_ group: WindowGatherGroup) {
@@ -198,7 +266,7 @@ struct WindowGatherGroups {
         if let index = groups.firstIndex(where: { $0.id == group.id }) { groups[index] = group }
         else if !group.apps.isEmpty {
             groups.append(group)
-            nextNumber += 1
+            advanceNumber(past: group.number)
         }
         groups.removeAll { $0.apps.isEmpty }
     }

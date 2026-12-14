@@ -152,9 +152,16 @@ final class ConfigurationAdapters {
         do {
             if modules.contains(.workspaces), let ws = config.workspaces {
                 do {
-                    try workspaceStore.replaceAll(ws)
+                    // Portable files omit screen IDs. An existing template on
+                    // this Mac can retain its own display preference by UUID.
+                    let local = backup.workspaces ?? []
+                    let restored = ws.map { entry in
+                        WorkspaceTemplate(id: entry.id, name: entry.name, apps: entry.apps, layout: entry.layout,
+                            preferredDisplayID: local.first { $0.id == entry.id }?.preferredDisplayID)
+                    }
+                    try workspaceStore.replaceAll(restored)
                     let readback = try workspaceStore.load()
-                    guard readback == ws else { throw ConfigurationAdapterError.readbackMismatch("workspaces") }
+                    guard readback == restored else { throw ConfigurationAdapterError.readbackMismatch("workspaces") }
                 } catch let err as ConfigurationAdapterError {
                     throw err
                 } catch {

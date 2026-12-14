@@ -71,7 +71,17 @@ struct WindowGatherIssue: Identifiable {
     @Published private(set) var undoBatch: WorkspaceUndoBatch?
     private var undoExpiry: Task<Void, Never>?
     @Published private(set) var workspaceError: String?
-    @Published private var groupStore = WindowGatherGroups()
+    @Published private var groupStore = WindowGatherGroups() {
+        didSet {
+            if !loadingProfile, oldValue.groups != groupStore.groups { scheduleProfileSave() }
+        }
+    }
+    private var profiles: WindowGroupProfiles?
+    private var profileDisplays: [MenuBarDisplay] = []
+    private var saveTask: Task<Void, Never>?
+    private var switchTask: Task<Void, Never>?
+    private var loadingProfile = false
+    @Published private(set) var waitingGroups: [PortableWindowGroup] = []
     @Published private var excludedDraftPIDs: Set<pid_t> = []
 
     var onOpenWorkbench: ((MenuBarDisplay?) -> Void)?
@@ -156,6 +166,9 @@ struct WindowGatherIssue: Identifiable {
     }
 
     func stop() {
+        switchTask?.cancel()
+        saveTask?.cancel()
+        saveProfile()
         targetTask?.cancel()
         undoExpiry?.cancel()
         undoBatch = nil
@@ -785,7 +798,10 @@ struct WindowGatherIssue: Identifiable {
 
     func dissolveAll() {
         guard !isBusy else { return }
+        waitingGroups = []
+        groupStore.reserve([])
         groupStore.dissolveAll()
+        saveProfile()
         groupsChanged()
         statusNotice = "已解散所有分组。"
     }
@@ -1372,5 +1388,155 @@ extension WindowGatherController {
         statusNotice = receipt.summary
         activeWorkspacePreview = nil
         return receipt
+    }
+}
+
+extension WindowGatherController {
+    private var connectedDisplays: [MenuBarDisplay] {
+        NSScreen.screens.compactMap(MenuBarDisplay.init(screen:))
+    }
+
+    func startGroupProfiles() {
+        guard profiles == nil else { return }
+        profiles = WindowGroupProfiles()
+        switchProfileIfNeeded()
+        let center = NSWorkspace.shared.notificationCenter
+        observations.append(center.addObserver(forName: NSWorkspace.willPowerOffNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.saveProfile()
+                // Subsequent per-app termination events during logout are not user edits.
+                self?.profiles = nil
+            }
+        })
+        for event in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification,
+                      NSWorkspace.screensDidWakeNotification] {
+            observations.append(center.addObserver(forName: event, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, !self.waitingGroups.isEmpty else { return }
+                    self.scheduleProfileSwitch()
+                }
+            })
+        }
+    }
+
+    func scheduleProfileSwitch() {
+        guard profiles != nil else { return }
+        switchTask?.cancel()
+        switchTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(750)) } catch { return }
+            guard let self else { return }
+            if self.isBusy { self.scheduleProfileSwitch(); return }
+            self.switchProfileIfNeeded()
+        }
+    }
+
+    private func switchProfileIfNeeded() {
+        let displays = connectedDisplays
+        guard let profiles, !displays.isEmpty else { return }
+        let missingSpace = groups.contains { group in
+            guard let id = group.location.spaceID else { return false }
+            let spaces = WindowGatherSpaceManager.listSpaces(for: group.location.displayID)
+            return !spaces.isEmpty && !spaces.contains { $0.spaceID == id }
+        }
+        if Set(displays.map(\.id)) == Set(profileDisplays.map(\.id)), !missingSpace {
+            reconnectWaitingGroups()
+            return
+        }
+        // Never serialize the remaining subset of an unplugged layout under
+        // the new display set, even during a multi-step dock transition.
+        saveTask?.cancel()
+        loadingProfile = true
+        defer { loadingProfile = false }
+        profileDisplays = displays
+        groupStore = WindowGatherGroups()
+        waitingGroups = profiles.load(displays: displays)
+        groupStore.reserve(Set(waitingGroups.map(\.number)))
+        undoExpiry?.cancel()
+        undoBatch = nil
+        activeWorkspacePreview = nil
+        lastWorkspaceReceipt = nil
+        if editingGroupID != nil || step == .active { beginNewGroup() }
+        closeStagePreview()
+        reconnectWaitingGroups()
+        layoutSwitcherWindow()
+    }
+
+    func reconnectWaitingGroups() {
+        guard !waitingGroups.isEmpty, !isBusy,
+              Set(connectedDisplays.map(\.id)) == Set(profileDisplays.map(\.id)) else { return }
+        let result = WindowGroupMigration.resolve(waitingGroups, displays: connectedDisplays)
+        guard !result.groups.isEmpty else { return }
+        var next = groupStore
+        do {
+            try next.reconnect(result.groups)
+            waitingGroups = result.deferred
+            next.reserve(Set(waitingGroups.map(\.number)))
+            groupStore = next
+            if editingGroupID == nil && selectedPIDs.isEmpty { step = .active }
+            layoutSwitcherWindow()
+        } catch {
+            statusNotice = error.localizedDescription
+        }
+    }
+
+    func portableGroups() throws -> [PortableWindowGroup] {
+        let active = try WindowGroupMigration.snapshot(groups, displays: connectedDisplays)
+        let numbers = Set(active.map(\.number))
+        return (active + waitingGroups.filter { !numbers.contains($0.number) }).sorted { $0.number < $1.number }
+    }
+
+    private func scheduleProfileSave() {
+        guard profiles != nil else { return }
+        saveTask?.cancel()
+        saveTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
+            self?.saveProfile()
+        }
+    }
+
+    private func saveProfile() {
+        guard let profiles, !profileDisplays.isEmpty,
+              Set(connectedDisplays.map(\.id)) == Set(profileDisplays.map(\.id)) else { return }
+        do {
+            let snapshot = try portableGroups()
+            profiles.save(snapshot, displays: profileDisplays)
+        } catch {
+            // During hot unplug or process termination, retain the last complete snapshot.
+            return
+        }
+    }
+
+    /// Validate the complete batch before committing any of the five preference modules.
+    func prepareGroupImport(_ incoming: [PortableWindowGroup]) throws -> (apply: () -> Void, summary: String) {
+        let displays = connectedDisplays
+        guard !isBusy, Set(displays.map(\.id)) == Set(profileDisplays.map(\.id)) else {
+            throw PortableConfigurationError.invalidWindowGroup("正在切换屏幕或调整窗口，请稍后重试。")
+        }
+        let result = WindowGroupMigration.resolve(incoming, displays: displays)
+        var next = groupStore
+        try next.reconnect(result.groups)
+        let applied = Set(result.groups.map(\.number))
+        var waiting = waitingGroups.filter { !applied.contains($0.number) }
+        // A snapshot from another office must not occupy a slot on the
+        // laptop-only profile. Keep only groups that belong to this setup.
+        let names = Set(displays.map { WindowGroupMigration.displayName($0) })
+        for pending in result.deferred where names.contains(pending.displayName) {
+            if !waiting.contains(where: { $0.number == pending.number }),
+               !next.groups.contains(where: { $0.number == pending.number }) { waiting.append(pending) }
+        }
+        next.reserve(Set(waiting.map(\.number)))
+        return ({ [weak self] in
+            guard let self else { return }
+            self.waitingGroups = waiting
+            self.groupStore = next
+            if !result.groups.isEmpty {
+                self.undoBatch = nil
+                self.activeWorkspacePreview = nil
+                self.lastWorkspaceReceipt = nil
+                self.step = .active
+            }
+            self.layoutSwitcherWindow()
+            self.saveProfile()
+        }, result.summary)
     }
 }

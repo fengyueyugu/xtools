@@ -68,7 +68,10 @@ import Combine
         menuBarExpansion.openSettings = { [weak self] display in
             self?.openMenuBarSettings(display: display)
         }
-        model.onTrustChange = { [weak self] in self?.menuBarExpansion.preferencesChanged() }
+        model.onTrustChange = { [weak self] in
+            self?.menuBarExpansion.preferencesChanged()
+            self?.model.windowGather.scheduleProfileSwitch()
+        }
         menuBarExpansion.requestAccessibility = { [weak self] in self?.model.requestAccessibility() }
         model.windowGather.onOpenWorkbench = { [weak self] display in
             guard let self else { return }
@@ -159,6 +162,7 @@ import Combine
             }
         }
         model.refresh()
+        model.windowGather.startGroupProfiles()
         menuBarExpansion.preferencesChanged()
         launched = true
         if !UserDefaults.standard.bool(forKey: "hasOpenedPanel") {
@@ -447,6 +451,7 @@ import Combine
         shelfPanel.repositionIfNeeded()
         model.menuBarPreferences.refreshDisplays()
         statusItem.refresh(afterHostChange: true)
+        model.windowGather.scheduleProfileSwitch()
         model.windowGather.refreshDiscovery()
         if model.windowGather.isActive {
             model.windowGather.layoutSwitcherWindow()

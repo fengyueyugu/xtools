@@ -5,6 +5,7 @@ enum PortableConfigurationError: LocalizedError, Equatable {
     case unsupportedSchemaVersion(Int)
     case invalidJSON(String)
     case invalidWorkspace(String)
+    case invalidWindowGroup(String)
     case invalidGestureBinding(String)
     case duplicateHotKeyChord(ShortcutChord)
     case invalidHotKeyCommand
@@ -20,6 +21,8 @@ enum PortableConfigurationError: LocalizedError, Equatable {
             return "配置文件无法解析：\(detail)"
         case .invalidWorkspace(let detail):
             return "工作区配置无效：\(detail)"
+        case .invalidWindowGroup(let detail):
+            return "窗口汇聚分组无效。\(detail)"
         case .invalidGestureBinding(let detail):
             return "手势配置无效：\(detail)"
         case .duplicateHotKeyChord(let chord):
@@ -57,12 +60,59 @@ struct PortableFinderConfig: Codable, Equatable, Sendable {
     let disabledCommands: [String]
 }
 
+// Portable grouping hints only. Local screen/Space IDs, PIDs and window titles
+// are resolved on the destination Mac and never belong in the export.
+struct PortableWindowGroup: Codable, Equatable, Sendable {
+    struct App: Codable, Equatable, Sendable {
+        let bundleID: String?
+        let executableName: String?
+        let name: String
+        let regionIndex: Int
+        var windowFrame: WorkspaceNormalizedRect? = nil
+    }
+
+    let number: Int
+    let displayName: String
+    let desktopIndex: Int?
+    let layout: WorkspaceLayoutSpec
+    let apps: [App]
+    let activeIndex: Int?
+
+    fileprivate func validate() throws {
+        func validName(_ value: String) -> Bool {
+            !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                value.rangeOfCharacter(from: .controlCharacters) == nil &&
+                !value.contains("/") && !value.contains("\\") && value != "." && value != ".."
+        }
+        guard number > 0, number < Int.max, validName(displayName), UUID(uuidString: displayName) == nil,
+              desktopIndex.map({ (0..<Int.max).contains($0) }) ?? true,
+              !apps.isEmpty, activeIndex.map(apps.indices.contains) ?? true else {
+            throw PortableConfigurationError.invalidWindowGroup("请检查分组编号、显示器、桌面序号及当前应用。")
+        }
+        for app in apps {
+            guard validName(app.name), (app.bundleID == nil) != (app.executableName == nil),
+                  let identity = app.bundleID ?? app.executableName, validName(identity),
+                  app.windowFrame?.isValid != false,
+                  (0..<layout.preset.regionCount).contains(app.regionIndex) else {
+                throw PortableConfigurationError.invalidWindowGroup("分组 \(number) 的应用标识或分区无效。")
+            }
+        }
+        let dividers = [0.0] + layout.columns + [1.0]
+        guard layout.columns.count == layout.preset.expectedColumnDividerCount,
+              zip(dividers, dividers.dropFirst()).allSatisfy({ $0 < $1 }),
+              layout.row > 0, layout.row < 1, layout.normalizedFrame?.isValid != false else {
+            throw PortableConfigurationError.invalidWindowGroup("分组 \(number) 的窗口布局无效。")
+        }
+    }
+}
+
 struct PortableConfiguration: Codable, Equatable, Sendable {
     static let currentSchemaVersion = 1
     static let maxFileBytes = 1_048_576
 
     let schemaVersion: Int
     var workspaces: [WorkspaceTemplate]?
+    var windowGroups: [PortableWindowGroup]?
     var gestures: PortableGesturesConfig?
     var hotkeys: PortableHotKeysConfig?
     var capture: PortableCaptureConfig?
@@ -71,6 +121,7 @@ struct PortableConfiguration: Codable, Equatable, Sendable {
     init(
         schemaVersion: Int = PortableConfiguration.currentSchemaVersion,
         workspaces: [WorkspaceTemplate]? = nil,
+        windowGroups: [PortableWindowGroup]? = nil,
         gestures: PortableGesturesConfig? = nil,
         hotkeys: PortableHotKeysConfig? = nil,
         capture: PortableCaptureConfig? = nil,
@@ -87,6 +138,7 @@ struct PortableConfiguration: Codable, Equatable, Sendable {
                 preferredDisplayID: nil
             )
         }
+        self.windowGroups = windowGroups
         self.gestures = gestures
         self.hotkeys = hotkeys
         self.capture = capture
@@ -108,6 +160,7 @@ enum PortableConfigurationCodec {
         let sanitized = PortableConfiguration(
             schemaVersion: PortableConfiguration.currentSchemaVersion,
             workspaces: config.workspaces,
+            windowGroups: config.windowGroups,
             gestures: config.gestures,
             hotkeys: config.hotkeys,
             capture: config.capture,
@@ -151,6 +204,16 @@ enum PortableConfigurationCodec {
             }
             normalized.workspaces = workspaces.map {
                 WorkspaceTemplate(id: $0.id, name: $0.name, apps: $0.apps, layout: $0.layout, preferredDisplayID: nil)
+            }
+        }
+
+        if let groups = config.windowGroups {
+            var numbers = Set<Int>()
+            for group in groups {
+                try group.validate()
+                guard numbers.insert(group.number).inserted else {
+                    throw PortableConfigurationError.invalidWindowGroup("分组编号 \(group.number) 重复。")
+                }
             }
         }
 

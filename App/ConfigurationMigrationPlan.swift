@@ -48,6 +48,8 @@ struct MigrationPreview: Equatable, Sendable {
     var hotKeyConflicts: [HotKeyConflictItem]
     let warnings: [String]
     let localReselectionNotes: [String]
+    // Runtime groups are associated after the persistent settings transaction.
+    var restoreWindowGroups = false
 
     var selectedModules: Set<MigrationModule> {
         Set(modules.filter(\.selected).map(\.module))
@@ -65,7 +67,12 @@ enum ConfigurationMigrationPlanner {
         var conflicts: [HotKeyConflictItem] = []
         var allWarnings = warnings
         var notes: [String] = []
+        let restoreWindowGroups = incoming.windowGroups?.isEmpty == false
+        if restoreWindowGroups {
+            notes.append("窗口汇聚只重新关联已运行的应用，不会启动应用。无法恢复时保留原分组。")
+        }
 
+        var targetWSIDs = Set((current.workspaces ?? []).map(\.id))
         if let nextWS = incoming.workspaces {
             let curWS = current.workspaces ?? []
             let curIDs = Set(curWS.map(\.id))
@@ -73,18 +80,21 @@ enum ConfigurationMigrationPlanner {
             for tpl in nextWS where !curIDs.contains(tpl.id) && curNames.contains(tpl.name.lowercased()) {
                 allWarnings.append("工作区「\(tpl.name)」与本机模板重名但 UUID 不同，应用前建议重命名或保留本机。")
             }
+            if nextWS.isEmpty, !curWS.isEmpty {
+                allWarnings.append("导入文件中的工作区模板为空，默认保留本机模板。勾选该项会清空本机模板。")
+            }
+            if !nextWS.isEmpty { targetWSIDs = Set(nextWS.map(\.id)) }
             diffs.append(ModuleDiffSummary(
                 module: .workspaces,
                 oldSummary: "\(curWS.count) 个本机模板",
                 newSummary: "\(nextWS.count) 个待导入模板（屏幕将按本机自动选择）",
-                selected: true
+                selected: !nextWS.isEmpty
             ))
-            notes.append("工作区目标显示器将按目标机当前屏幕自动选择。")
+            if !nextWS.isEmpty { notes.append("工作区目标显示器将按目标机当前屏幕自动选择。") }
         }
 
         if let nextGestures = incoming.gestures {
             let curGestures = current.gestures
-            let targetWSIDs = Set((incoming.workspaces ?? current.workspaces ?? []).map(\.id))
             for rule in nextGestures.bindings {
                 if case .toolCommand(let cmd) = rule.action, let wsID = cmd.workspaceID, !targetWSIDs.contains(wsID) {
                     allWarnings.append("手势「\(rule.trigger.label)」引用了目标配置中不存在的工作区 UUID。")
@@ -104,7 +114,6 @@ enum ConfigurationMigrationPlanner {
             if let cap = curHK?.capture { ownCurrentChords.insert(cap) }
             for item in curHK?.commands ?? [] { ownCurrentChords.insert(item.chord) }
 
-            let targetWSIDs = Set((incoming.workspaces ?? current.workspaces ?? []).map(\.id))
             if let cap = nextHK.capture, !ownCurrentChords.contains(cap) {
                 let slot = probeExternalSlot(cap)
                 if slot == .occupied {
@@ -164,7 +173,8 @@ enum ConfigurationMigrationPlanner {
             modules: diffs,
             hotKeyConflicts: conflicts,
             warnings: allWarnings,
-            localReselectionNotes: notes
+            localReselectionNotes: notes,
+            restoreWindowGroups: restoreWindowGroups
         )
     }
 }
