@@ -115,13 +115,13 @@ final class GestureController: NSObject, NSWindowDelegate {
             onAdopt(request)
         }
         preview = model
-        let newWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 690, height: 545),
-                                 styleMask: [.titled, .closable, .resizable, .miniaturizable],
+        let newWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 690, height: 565),
+                                 styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
                                  backing: .buffered, defer: false)
         newWindow.title = "XTools · 手势测试"
         configureGlassWindow(newWindow)
         newWindow.contentView = NSHostingView(rootView: GestureTestView(model: model))
-        newWindow.contentMinSize = NSSize(width: 570, height: 475)
+        newWindow.contentMinSize = NSSize(width: 570, height: 495)
         newWindow.isReleasedWhenClosed = false
         newWindow.delegate = self
         window = newWindow
