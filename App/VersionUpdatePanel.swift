@@ -8,6 +8,7 @@ struct VersionUpdatePanel: View {
     }
 
     private static let releases = [
+        Release(id: "0.2.18", title: "暂存架重启后恢复", detail: "放入暂存架的截图和 OCR 文字会保存在本机，可手动移除或清空。Finder 文件只记引用，清空不会删除原件。已保存的内容不再阻止在线升级。"),
         Release(id: "0.2.17", title: "多屏菜单栏与 Dock", detail: "修复外接显示器菜单栏中 XTools 图标空白、点击无响应的问题。关闭工作台后保留菜单栏图标，重新打开工作台时恢复 Dock 图标。"),
         Release(id: "0.2.13", title: "修复在线更新退出超时", detail: "安装器通过系统进程状态确认旧版是否已经退出，避免旧进程已结束却仍然等待。若有新实例启动，将保留现有安装。"),
         Release(id: "0.2.12", title: "安装失败后可重试", detail: "后台安装器会回报实际安装结果。如果仍有对话框或正在进行的任务阻止旧版退出，可以处理后再次更新。"),

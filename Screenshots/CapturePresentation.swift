@@ -332,7 +332,7 @@ import SwiftUI
         defer { closingPins.remove(id) }
         let alert = NSAlert()
         alert.messageText = "关闭前放入暂存架？"
-        alert.informativeText = "暂存架会保留这张图和当前标注，直到退出 XTools。"
+        alert.informativeText = "这张图和当前标注会保存在本机，退出 XTools 后仍可从暂存架取用。"
         alert.addButton(withTitle: "放入暂存架")
         alert.addButton(withTitle: "直接关闭")
         alert.addButton(withTitle: "取消").keyEquivalent = "\u{1b}"

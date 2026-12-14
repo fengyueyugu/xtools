@@ -7,7 +7,7 @@ struct WorkbenchPreferences: View {
 
     var body: some View {
         SettingsCard(title: "工作台") {
-            toggle("最近任务", "显示本次运行的截图、暂存架和未完成的剪辑。", $showTasks)
+            toggle("最近任务", "显示暂存架、本次运行的截图和未完成的剪辑。", $showTasks)
             SettingsDivider()
             toggle("截图缩略图", "关闭时只显示尺寸，不在首页展示图片内容。", $showPreview)
             SettingsDivider()

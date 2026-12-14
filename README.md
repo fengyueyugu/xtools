@@ -32,7 +32,9 @@
 
 从工作台开始截图、屏幕 OCR 或录屏时，主窗口自动隐藏。选区工具栏里，按 Return 复制，⌘S 保存，⌘P 钉图，⌘J 放入暂存架。钉图和入架不会覆盖剪贴板。关闭尚未入架的钉图时，可以选择暂存、直接关闭或取消，已入架的相同版本会直接关闭。
 
-在暂存架中单击选中，空格快速查看，点图钉或右键「钉图」把图片放回桌面。点击收起按钮可把暂存架缩到屏幕右侧，点侧边图标即可展开。暂存内容随本次会话保留，退出前请保存需要的文件。
+在暂存架中单击选中，空格快速查看，点图钉或右键「钉图」把图片放回桌面。点击收起按钮可把暂存架缩到屏幕右侧，点侧边图标即可展开。
+
+**暂存架会在重启后恢复。** 主动放入的截图和 OCR 文字保存在本机 `~/Library/Application Support/XTools/Shelf/`，可单独移除或清空。修改钉图后，旧图和对应的文字会失效，请将新版重新放入。Finder 文件只保存引用，移除或清空不会删除原件。原文件丢失或被替换时，引用会标为失效。暂存架最多保留 20 项，截图和文字合计不超过 128 MiB。
 
 - **截图**支持框选、窗口和滚动长图。用箭头、文字和步骤编号说明问题，用实心遮盖处理敏感区域。结果卡可复制、保存、钉图或直接拖出。[查看标注和遮盖示例](docs/acceptance/media/region-editor.webp)
 - **录屏**可框选单屏区域，录制最多 60 秒的无声片段。拖动两端裁剪后保存或拖出 MP4。点「稍后剪辑」会在本次运行中保留裁剪范围与播放位置。退出前请先保存需要的片段。
@@ -99,6 +101,7 @@ cd xtools
 
 - `./test.sh` 运行仓库的自动化门禁，`./Scripts/verify-workflows.sh` 汇总体验回归与八组专项测试，`./build.sh` 生成 `build/XTools.zip`。
 - 在已登录且菜单栏有空位的 Mac 上运行 `./Scripts/verify-status-item.sh`，检查原生图标首次注册、显示器刷新和重新注册。该测试需要系统为对照按钮提供本地窗口。
+- `bash App/Tests/ShelfPersistence/run.sh` 使用隔离目录和两个进程，验证暂存架重启恢复、原文件保护和异常写入处理。
 - 运行 `bash Scripts/ResourceScenarios/Clipboard/run.sh` 检查 4K 连续复制的内存与像素，运行 `./Scripts/test-experience.sh --measure-shelf` 测暂存架准备开销，运行 `bash Scripts/ExperienceTests/window-smoke.sh` 用独立验收窗口核对恢复、撤销和手动调整保护。最后一项需要辅助功能权限。
 - 已有构建包可用 `./Scripts/install.sh --from ./build/XTools.zip` 安装。计划在本机多次升级，可先运行 `python3 Scripts/local-signing.py setup` 建立持久签名。详见 [权限继承验收](docs/acceptance/xtools-0.1.9.md)。
 - [发布与在线更新](docs/release/xtools-online-update.md) · [开发计划](docs/plan/xtools-workflows-development-2026-12-11.md) · [功能验收记录](docs/acceptance)

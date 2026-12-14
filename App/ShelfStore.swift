@@ -35,10 +35,34 @@ enum ShelfError: LocalizedError, Equatable {
 
 struct ShelfFileIdentity: Equatable, Hashable, Sendable {
     let url: URL
-    let device: dev_t
-    let inode: ino_t
-    let birthSec: Int
-    let birthNsec: Int
+    struct Key: Codable, Hashable, Sendable {
+        enum Volume: Codable, Hashable, Sendable {
+            case uuid(String)
+            case device(dev_t)
+        }
+        let volume: Volume
+        let inode: ino_t
+        let birthSec: Int
+        let birthNsec: Int
+
+        init(_ info: stat, at url: URL) {
+            // Device numbers can be reassigned when macOS remounts a volume.
+            if let uuid = try? url.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString {
+                volume = .uuid(uuid)
+            } else {
+                volume = .device(info.st_dev)
+            }
+            inode = info.st_ino
+            birthSec = info.st_birthtimespec.tv_sec
+            birthNsec = info.st_birthtimespec.tv_nsec
+        }
+    }
+    let key: Key
+
+    fileprivate init(url: URL, key: Key) {
+        self.url = url
+        self.key = key
+    }
 
     init(regularFileURL url: URL) throws {
         guard url.isFileURL, url.path.hasPrefix("/"), !url.path.contains("\0") else {
@@ -52,10 +76,7 @@ struct ShelfFileIdentity: Equatable, Hashable, Sendable {
             throw ShelfError.nonRegularFile(url.lastPathComponent)
         }
         self.url = url.standardizedFileURL
-        self.device = info.st_dev
-        self.inode = info.st_ino
-        self.birthSec = info.st_birthtimespec.tv_sec
-        self.birthNsec = info.st_birthtimespec.tv_nsec
+        self.key = Key(info, at: self.url)
     }
 
     struct Version: Equatable, Sendable {
@@ -69,8 +90,7 @@ struct ShelfFileIdentity: Equatable, Hashable, Sendable {
     func version() -> Version? {
         var info = stat()
         guard lstat(url.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
-              info.st_dev == device, info.st_ino == inode,
-              info.st_birthtimespec.tv_sec == birthSec, info.st_birthtimespec.tv_nsec == birthNsec else { return nil }
+              Key(info, at: url) == key else { return nil }
         return Version(seconds: info.st_mtimespec.tv_sec, nanoseconds: info.st_mtimespec.tv_nsec, size: info.st_size,
                        changedSeconds: info.st_ctimespec.tv_sec, changedNanoseconds: info.st_ctimespec.tv_nsec)
     }
@@ -126,6 +146,125 @@ struct ShelfItem: Identifiable, Equatable, Sendable {
     }
 }
 
+/// Only completed deliveries enter the index. The index never supplies a path
+/// to delete: generated files have local names, Finder paths are references.
+private struct ShelfIndex: Codable {
+    struct Entry: Codable {
+        struct Capture: Codable {
+            let resultID: UUID
+            let revision: UUID
+            let bytes: Int
+            let modified: Date
+        }
+
+        let id: UUID
+        let addedAt: Date
+        let key: ShelfFileIdentity.Key
+        let path: String
+        let capture: Capture?
+
+        init(_ item: ShelfItem) throws {
+            id = item.id
+            addedAt = item.addedAt
+            switch item.source {
+            case .finder(let file):
+                key = file.key
+                path = file.url.path
+                capture = nil
+            case .capture(let resultID, let url, let bytes):
+                guard let file = item.generatedFile, let revision = item.revision,
+                      let modified = item.generatedModification else { throw ShelfError.staleRevision }
+                key = file.key
+                path = url.lastPathComponent
+                capture = Capture(resultID: resultID, revision: revision, bytes: bytes, modified: modified)
+            }
+        }
+
+        func restore(in directory: URL, budget: inout Int) throws -> ShelfItem {
+            if let capture {
+                guard path.range(of: #"\Acapture-[A-F0-9]{8}-[A-F0-9]{3}\.(png|txt)\z"#,
+                                 options: .regularExpression) != nil,
+                      capture.bytes > 0, capture.bytes <= budget else { throw CocoaError(.fileReadCorruptFile) }
+                budget -= capture.bytes
+                let url = directory.appendingPathComponent(path, isDirectory: false)
+                return ShelfItem(id: id, displayName: path,
+                    source: .capture(resultID: capture.resultID, fileURL: url, byteSize: capture.bytes),
+                    addedAt: addedAt, isInvalid: false, revision: capture.revision,
+                    generatedFile: ShelfFileIdentity(url: url, key: key), generatedModification: capture.modified)
+            }
+            guard path.hasPrefix("/"), !path.contains("\0") else { throw CocoaError(.fileReadCorruptFile) }
+            let url = URL(fileURLWithPath: path, isDirectory: false)
+            return ShelfItem(id: id, displayName: url.lastPathComponent,
+                source: .finder(identity: ShelfFileIdentity(url: url, key: key)), addedAt: addedAt, isInvalid: false)
+        }
+    }
+
+    let version: Int
+    let entries: [Entry]
+}
+
+private final class ShelfArchive {
+    let directory: URL
+    private var indexURL: URL { directory.appendingPathComponent("index.json", isDirectory: false) }
+    private var lastIndex: Data?
+    private(set) var loaded = false
+    private let files = FileManager.default
+
+    init(directory: URL) { self.directory = directory }
+
+    private func readIndex() throws -> Data? {
+        var info = stat()
+        guard lstat(indexURL.path, &info) == 0 else {
+            if errno == ENOENT { return nil }
+            throw CocoaError(.fileReadUnknown)
+        }
+        guard (info.st_mode & S_IFMT) == S_IFREG, info.st_uid == getuid(),
+              info.st_size <= 1024 * 1024 else { throw CocoaError(.fileReadCorruptFile) }
+        return try Data(contentsOf: indexURL)
+    }
+
+    func load(maxItems: Int, maxBytes: Int) throws -> [ShelfItem] {
+        try files.createDirectory(at: directory, withIntermediateDirectories: true,
+                                  attributes: [.posixPermissions: 0o700])
+        var info = stat()
+        guard lstat(directory.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR,
+              info.st_uid == getuid() else { throw CocoaError(.fileReadNoPermission) }
+        if info.st_mode & 0o777 != 0o700 {
+            try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        }
+        guard let data = try readIndex() else { loaded = true; return [] }
+        let index = try JSONDecoder().decode(ShelfIndex.self, from: data)
+        guard index.version == 1, index.entries.count <= maxItems,
+              Set(index.entries.map(\.id)).count == index.entries.count else { throw CocoaError(.fileReadCorruptFile) }
+        var budget = maxBytes
+        let items = try index.entries.map { try $0.restore(in: directory, budget: &budget) }
+        let generated = items.filter { $0.captureID != nil }
+        guard Set(generated.map(\.fileURL)).count == generated.count else { throw CocoaError(.fileReadCorruptFile) }
+        lastIndex = data
+        loaded = true
+        return items
+    }
+
+    func save(_ items: [ShelfItem]) throws {
+        guard loaded else { throw ShelfError.storageFailed("索引无法读取，已保留原文件。") }
+        let entries = try items.filter { !$0.superseded }.map(ShelfIndex.Entry.init)
+        let data = try JSONEncoder().encode(ShelfIndex(version: 1, entries: entries))
+        // Never overwrite a newer snapshot from another instance.
+        let fd = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        guard fd >= 0 else { throw CocoaError(.fileWriteNoPermission) }
+        defer { close(fd) }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0, try readIndex() == lastIndex else {
+            throw ShelfError.storageFailed("暂存架已在其他位置更改，请重新打开 XTools。")
+        }
+        let temp = directory.appendingPathComponent(".index-" + UUID().uuidString)
+        try data.write(to: temp, options: .withoutOverwriting)
+        defer { try? files.removeItem(at: temp) }
+        try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temp.path)
+        guard rename(temp.path, indexURL.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
+        lastIndex = data
+    }
+}
+
 @MainActor
 final class ShelfStore: ObservableObject {
     nonisolated static let maxItems = 20
@@ -134,10 +273,16 @@ final class ShelfStore: ObservableObject {
     @Published private(set) var items: [ShelfItem] = []
     @Published var highlightedID: UUID?
     @Published private(set) var selection: Set<UUID> = []
+    @Published private(set) var storageIssue: String?
+    private var archive: ShelfArchive?
     private var pending: [UUID: UUID] = [:]
+    // A revoked token no longer permits publication, but its encoder must
+    // still finish and dispose of the output before quitting or updating.
+    private var writing = Set<UUID>()
     private var currentRevisions: [UUID: UUID] = [:]
     private var revisionOrder: [UUID] = []
-    var hasPendingWrites: Bool { !pending.isEmpty }
+    var hasPendingWrites: Bool { !writing.isEmpty }
+    var updateBlockingCount: Int { writing.count + (archive == nil ? items.count : 0) }
 
     let sessionDirectory: URL
     let maxItemsLimit: Int
@@ -157,6 +302,34 @@ final class ShelfStore: ObservableObject {
         self.maxImageBytesLimit = maxImageBytes
     }
 
+    convenience init(persistentDirectory: URL) {
+        self.init(sessionDirectory: persistentDirectory)
+        let storage = ShelfArchive(directory: persistentDirectory)
+        archive = storage
+        do {
+            items = try storage.load(maxItems: maxItemsLimit, maxBytes: maxImageBytesLimit)
+            // Finder references may be on disconnected volumes. Check them on
+            // demand when the panel opens, not on every application launch.
+            for i in items.indices where items[i].captureID != nil {
+                items[i].isInvalid = !items[i].isCurrent
+            }
+        } catch {
+            storageIssue = "无法读取暂存架，原文件已保留。请检查暂存架目录后重新打开 XTools。"
+        }
+    }
+
+    private func save(_ next: [ShelfItem]) throws {
+        guard let archive else { return }
+        do {
+            try archive.save(next)
+            storageIssue = nil
+        } catch {
+            let failure = (error as? ShelfError) ?? .storageFailed(error.localizedDescription)
+            storageIssue = failure.localizedDescription
+            throw failure
+        }
+    }
+
     // A pinned edit invalidates both the PNG and any text derived from the previous pixels.
     func invalidateEarlierVersions(of result: CaptureResult) {
         pending.removeValue(forKey: result.id)
@@ -169,10 +342,22 @@ final class ShelfStore: ObservableObject {
         }) {
             currentRevisions.removeValue(forKey: revisionOrder.remove(at: index))
         }
-        for i in items.indices where items[i].captureID == result.id && items[i].revision != result.revision {
-            if items[i].isCurrent { try? FileManager.default.removeItem(at: items[i].fileURL) }
+        var retired: [ShelfItem] = []
+        for i in items.indices where items[i].captureID == result.id && items[i].revision != result.revision && !items[i].superseded {
+            retired.append(items[i])
             items[i].superseded = true
             items[i].isInvalid = true
+        }
+        guard !retired.isEmpty else { return }
+        do { try save(items) } catch { return }
+        removeGeneratedFiles(retired)
+    }
+
+    private func removeGeneratedFiles(_ rows: [ShelfItem]) {
+        for row in rows where row.captureID != nil && row.isCurrent {
+            if unlink(row.fileURL.path) != 0 && errno != ENOENT {
+                storageIssue = "部分旧文件未能删除，请检查暂存架目录的写入权限。"
+            }
         }
     }
 
@@ -242,6 +427,7 @@ final class ShelfStore: ObservableObject {
     }
 
     private func prepare(_ result: CaptureResult, text: String?) throws -> WriteJob {
+        if archive?.loaded == false { throw ShelfError.storageFailed(storageIssue ?? "暂存架不可用") }
         if let authoritative = currentRevisions[result.id], authoritative != result.revision {
             throw ShelfError.staleRevision
         }
@@ -254,19 +440,21 @@ final class ShelfStore: ObservableObject {
         guard items.count - old.count + count <= maxItemsLimit else {
             throw ShelfError.itemLimitExceeded(maxItems: maxItemsLimit)
         }
-        let job = WriteJob(result: result, text: text, directory: sessionDirectory,
+        let job = WriteJob(result: result, text: text, directory: sessionDirectory, temporary: archive == nil,
                            limit: maxImageBytesLimit, old: old)
         pending[result.id] = job.token
+        writing.insert(job.token)
         return job
     }
 
     private func finish(_ job: WriteJob) {
+        writing.remove(job.token)
         if pending[job.result.id] == job.token { pending[job.result.id] = nil }
     }
 
     private func publish(_ created: [ShelfItem], job: WriteJob) throws -> ShelfItem {
         var installed = false
-        defer { if !installed { for item in created { try? FileManager.default.removeItem(at: item.fileURL) } } }
+        defer { if !installed { removeGeneratedFiles(created) } }
         guard pending[job.result.id] == job.token, !Task.isCancelled else { throw ShelfError.staleRevision }
         let prior = items.filter { $0.captureID == job.result.id }
         var next = items.filter { $0.captureID != job.result.id }
@@ -276,11 +464,12 @@ final class ShelfStore: ObservableObject {
         guard next.reduce(0, { $0 + $1.captureBytes }) <= maxImageBytesLimit else {
             throw ShelfError.imageBudgetExceeded(maxBytes: maxImageBytesLimit)
         }
+        try save(next)
         items = next
         installed = true
         highlightedID = created[0].id
         selection = Set(created.map(\.id))
-        for old in prior where old.isCurrent { try? FileManager.default.removeItem(at: old.fileURL) }
+        removeGeneratedFiles(prior)
         return created[0]
     }
 
@@ -289,6 +478,7 @@ final class ShelfStore: ObservableObject {
         let result: CaptureResult
         let text: String?
         let directory: URL
+        let temporary: Bool
         let limit: Int
         let old: [ShelfItem]
 
@@ -303,7 +493,7 @@ final class ShelfStore: ObservableObject {
                 guard try fm.attributesOfItem(atPath: directory.path)[.type] as? FileAttributeType == .typeDirectory else {
                     throw ShelfError.nonRegularFile(directory.lastPathComponent)
                 }
-                try TemporaryMedia.track(directory)
+                if temporary { try TemporaryMedia.track(directory) }
                 func file(_ bytes: Data, _ ext: String) throws -> ShelfItem {
                     let name = "capture-\(token.uuidString.prefix(12)).\(ext)"
                     let url = directory.appendingPathComponent(name)
@@ -357,7 +547,11 @@ final class ShelfStore: ObservableObject {
             throw ShelfError.itemLimitExceeded(maxItems: maxItemsLimit)
         }
 
-        items.append(contentsOf: stagedNew)
+        if !stagedNew.isEmpty {
+            let next = items + stagedNew
+            try save(next)
+            items = next
+        }
         if let last = stagedNew.last ?? existingMatches.last {
             highlightedID = last.id
         }
@@ -395,16 +589,15 @@ final class ShelfStore: ObservableObject {
 
     func remove(ids: Set<UUID>) {
         let removed = items.filter { ids.contains($0.id) }
+        guard !removed.isEmpty else { return }
+        let next = items.filter { !ids.contains($0.id) }
+        do { try save(next) } catch { return }
         for item in removed {
             if let id = item.captureID { pending.removeValue(forKey: id) }
         }
         selection.subtract(ids)
-        items.removeAll { ids.contains($0.id) }
-        for item in removed {
-            if case .capture(_, let url, _) = item.source, item.isCurrent {
-                try? FileManager.default.removeItem(at: url)
-            }
-        }
+        items = next
+        removeGeneratedFiles(removed)
     }
 
     func clear() {
@@ -414,6 +607,8 @@ final class ShelfStore: ObservableObject {
     }
 
     func cleanupSession() {
+        pending.removeAll()
+        guard archive == nil else { return }
         clear()
         try? FileManager.default.removeItem(at: sessionDirectory)
     }

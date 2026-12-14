@@ -231,7 +231,7 @@ private struct QuickActionList: View {
     private var panel: NSPanel?
     private var dismissal: Task<Void, Never>?
 
-    func show(_ text: String, on screen: NSScreen?, repair: @escaping () -> Void) {
+    func show(_ text: String, on screen: NSScreen?, repair: (() -> Void)? = nil) {
         close()
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 376, height: 64),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -245,7 +245,9 @@ private struct QuickActionList: View {
             Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
             Text(text).font(.callout).lineLimit(2)
             Spacer(minLength: 5)
-            Button("查看设置") { [weak self] in self?.close(); repair() }.controlSize(.small)
+            if let repair {
+                Button("查看设置") { [weak self] in self?.close(); repair() }.controlSize(.small)
+            }
         }.padding(14).frame(width: 376, height: 64)
             .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
         panel.contentView = NSHostingView(rootView: body)

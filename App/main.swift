@@ -12,7 +12,9 @@ import Combine
     private var activationObserver: NSObjectProtocol?
     private var activeStatusMenuScreen: NSScreen?
     private var lastExternalApp: (running: ShortcutRunningApp, nsApp: NSRunningApplication)?
-    private lazy var shelfPanel = ShelfPanel()
+    private lazy var shelfPanel = ShelfPanel(store: ShelfStore(
+        persistentDirectory: URL.applicationSupportDirectory.appending(path: "XTools/Shelf", directoryHint: .isDirectory)
+    ))
     private let actions = QuickActionPanel()
     private let notices = ActionFeedback()
     private var shelfObservation: AnyCancellable?
@@ -91,10 +93,7 @@ import Combine
         shelfObservation = shelfPanel.store.$items.map(\.count).removeDuplicates().sink { [weak self] in
             self?.model.shelfCount = $0
         }
-        model.shelfItemCountProvider = { [weak self] in
-            guard let store = self?.shelfPanel.store else { return 0 }
-            return store.items.count + (store.hasPendingWrites ? 1 : 0)
-        }
+        model.shelfItemCountProvider = { [weak self] in self?.shelfPanel.store.updateBlockingCount ?? 0 }
         model.workbenchFocusedProvider = { [weak self] in self?.window?.isKeyWindow == true }
         model.screenshots.onRecordingState = { [weak self] state in
             self?.updateRecordingIndicator(state)
@@ -413,6 +412,10 @@ import Combine
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard model.onlineUpdater.mayTerminateForInstallation() else { return .terminateCancel }
+        if shelfPanel.store.hasPendingWrites {
+            notices.show("暂存架正在保存，请稍后再退出。", on: currentInteractionScreen())
+            return .terminateCancel
+        }
         let screen = model.powerSleep.blackout
         if screen.needsRestore && !screen.restore() {
             model.page = .power

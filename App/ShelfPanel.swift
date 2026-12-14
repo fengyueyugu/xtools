@@ -500,8 +500,13 @@ private struct ShelfPanelView: View {
                 }.controlSize(.small).help("收起到屏幕右侧").accessibilityLabel("收起到屏幕右侧")
             }
 
-            if let notice {
+            if let issue = store.storageIssue {
+                Text(issue).font(.caption).foregroundStyle(.orange)
+            } else if let notice {
                 Text(notice).font(.caption).foregroundStyle(.orange)
+            } else {
+                Text("截图和文字保存在本机，Finder 文件只保留引用。")
+                    .font(.caption).foregroundStyle(.secondary)
             }
 
             if store.items.isEmpty {
