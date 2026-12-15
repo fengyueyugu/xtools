@@ -1,0 +1,9 @@
+*{box-sizing:border-box}body{margin:0;background:#fffaf1;color:#3c2e25;font:14px/1.5 system-ui}
+main{max-width:560px;margin:auto;padding:20px 22px}h1{font-size:22px;margin:0}p{margin:4px 0 18px}
+#strip{display:grid;grid-template-columns:repeat(5,1fr);border-radius:13px;overflow:hidden}
+button{font:inherit;cursor:pointer;background:#382e26;border:0;padding:9px 15px;color:#fff;border-radius:8px}
+#strip button{background:#fff;color:inherit;border-radius:0;font:12px/1.6 ui-monospace,monospace;padding:0 0 8px}
+#strip button:focus-visible{outline-offset:-3px}i{display:block;height:128px;margin-bottom:8px}button[aria-pressed=true] i:before{content:"已锁";display:inline-block;background:#fff;padding:3px 6px;margin-top:10px;border-radius:20px}
+#refresh{margin-top:20px}button:hover{filter:brightness(.95)}
+@media(max-width:410px){main{padding:15px 10px}#strip button{font-size:10px}}
+@media(prefers-color-scheme:dark){body{background:#252122;color:#f7eadd}#strip button{background:#393334}#strip i:before{color:#322920}#refresh{background:#f5e6d8;color:#342a23}}

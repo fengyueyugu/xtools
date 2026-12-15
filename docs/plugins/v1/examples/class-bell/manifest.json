@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "apiVersion": 1,
+  "id": "example.class-bell",
+  "version": "1.0.0",
+  "name": "上课铃",
+  "sidebar": { "icon": "bell" },
+  "entry": "index.html",
+  "capabilities": ["notifications.weekly"]
+}
