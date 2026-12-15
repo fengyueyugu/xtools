@@ -147,8 +147,12 @@ enum CaptureDestination { case clipboard, file, pin, shelf }
         try await withCheckedThrowingContinuation { continuation in
             self.completion = continuation
             let initial = NSEvent.mouseLocation
+            // A background menu can open the picker before macOS grants app
+            // activation. The panel must still receive Esc before the first click.
+            let style: NSWindow.StyleMask = NSApp.isActive || editsPin
+                ? [.borderless] : [.borderless, .nonactivatingPanel]
             for (screen, frame) in surfaces() {
-                let panel = CaptureScreenPanel(contentRect: frame, styleMask: [.borderless],
+                let panel = CaptureScreenPanel(contentRect: frame, styleMask: style,
                                                backing: .buffered, defer: false, screen: screen)
                 panel.setFrame(frame, display: false)
                 panel.level = editsPin ? .floating : .screenSaver

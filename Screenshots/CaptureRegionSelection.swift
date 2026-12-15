@@ -77,7 +77,17 @@ enum CaptureRegionSelection {
         guard !initialDisplays.isEmpty else {
             throw CaptureRegionSelectionError.displayChanged
         }
+        let previousApp = NSWorkspace.shared.frontmostApplication
         var pickedRect: CGRect?
+        // The picker may be the only XTools window. Give the keyboard back on
+        // cancellation unless the user has already switched to another app.
+        defer {
+            if pickedRect == nil, let previousApp, !previousApp.isTerminated,
+               previousApp.processIdentifier != getpid(), NSApp.isActive,
+               NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() {
+                previousApp.activate()
+            }
+        }
         let editor = AreaCaptureEditor(
             initialSelection: initialSelection,
             initialMessage: initialMessage,

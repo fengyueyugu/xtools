@@ -8,6 +8,7 @@ struct VersionUpdatePanel: View {
     }
 
     private static let releases = [
+        Release(id: "0.2.31", title: "取消框选后回到原应用", detail: "从其他应用发起框选时，选区可直接接收 Esc。取消录屏或取字后，键盘焦点回到原来的应用。"),
         Release(id: "0.2.30", title: "快捷菜单选区支持立即取消", detail: "从其他应用晃动鼠标打开快捷菜单，选择截图或录屏后，拖选前也能按 Esc 取消。"),
         Release(id: "0.2.29", title: "晃动鼠标打开快捷菜单", detail: "松开鼠标按键，4 秒内连续往返 6 次，即可在指针旁选择截图、录屏、取字和暂存架等操作。可在「通用设置」关闭。拖动窗口往返 3 次仍可选择分组。"),
         Release(id: "0.2.28", title: "修复玻璃窗口标题栏断层", detail: "手势测试和 Finder 文件传输结果窗口的背景现在覆盖标题栏，调整了窗口高度和内容间距。感谢 Anothers 提交修复。"),
