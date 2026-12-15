@@ -34,23 +34,27 @@ if [[ -f VERSION ]]; then
         ref=$(head -1 Scripts/archive-ref)
         # A previous series' last tag cannot identify a snapshot after a VERSION reset.
         line="${version%.*}"
-        if [[ "$ref" == "v$line."* && "$ref" =~ ^v(0\.[1-9][0-9]{0,3}\.[1-9][0-9]{0,3})(-([0-9]+)-g[0-9a-f]+)?$ ]]; then
+        snapshot='[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}'
+        if [[ "$ref" == "v$line."* && "$ref" =~ ^v($snapshot)(-([0-9]+)-g[0-9a-f]+)?$ ]]; then
             version="${BASH_REMATCH[1]}"
             offset="${BASH_REMATCH[3]:-0}"
-        elif [[ "$(basename "$PWD")" == "xtools-$line."* && "$(basename "$PWD")" =~ ^xtools-(0\.[1-9][0-9]{0,3}\.[1-9][0-9]{0,3})$ ]]; then
+        elif [[ "${PWD##*/}" == "xtools-$line."* && "${PWD##*/}" =~ ^xtools-($snapshot)$ ]]; then
             version="${BASH_REMATCH[1]}"
             source_label="GitHub 标签源码目录"
         elif [[ "$ref" != '$Format:'* ]]; then
             fail '源码快照无法确定精确版本。'
         fi
     fi
-    [[ "$version" =~ ^0\.([1-9][0-9]{0,3})\.([1-9][0-9]{0,3})$ ]] || fail 'VERSION 或 SOURCE_VERSION 格式无效。'
-    minor=${BASH_REMATCH[1]}
-    patch=$((BASH_REMATCH[2] + offset))
-    (( minor >= 2 )) || fail 'VERSION 或 SOURCE_VERSION 格式无效。'
+    # Reserve four decimal digits per component. Keep the 0.x build numbers unchanged.
+    part='0|[1-9][0-9]{0,3}'
+    [[ "$version" =~ ^($part)\.($part)\.($part)$ ]] || fail 'VERSION 或 SOURCE_VERSION 格式无效。'
+    major=${BASH_REMATCH[1]}
+    minor=${BASH_REMATCH[2]}
+    patch=$((BASH_REMATCH[3] + offset))
+    (( major > 0 || minor >= 2 )) || fail 'VERSION 或 SOURCE_VERSION 格式无效。'
     (( patch < 10000 )) || fail '当前版本序列已用完，请更新版本基线。'
-    version="0.$minor.$patch"
-    build=$((minor * 10000 + patch))
+    version="$major.$minor.$patch"
+    build=$(((major * 10000 + minor) * 10000 + patch))
 else
     # Preserve the historical numbering of pre-0.2 checkouts.
     anchor=ee32fc8c5664a0eb6787561278f590a452d97d36

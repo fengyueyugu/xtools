@@ -20,9 +20,11 @@
 
 ## 快速上手
 
-**从 0.1.x 或 0.2.x 升到 0.3.1**，请保存工作并完全退出旧版。下载最新的 [XTools-Upgrade.zip](https://github.com/fengyueyugu/xtools/releases/latest/download/XTools-Upgrade.zip)，解压后在终端进入解压目录，运行 `bash XTools-Upgrade.command`。0.2.x 的内置更新器只识别 0.2 系列，因此跨版本需要用新版升级助手一次。也可以[从源码安装](#安装)。
+**从 0.1.x 或 0.2.x 升级**，请保存工作并完全退出旧版。下载最新的 [XTools-Upgrade.zip](https://github.com/fengyueyugu/xtools/releases/latest/download/XTools-Upgrade.zip)，解压后在终端进入解压目录，运行 `bash XTools-Upgrade.command`。0.2.x 的内置更新器只识别 0.2 系列，因此跨版本需要用新版升级助手一次。也可以[从源码安装](#安装)。
 
-**已安装 0.3.1 或更高版本**，点击「通用设置」旁的版本号检查并在线升级。
+**使用 0.3.1**，现在可点击「通用设置」旁的版本号，在线升级到 0.3.2。如果跳过此更新，遇到「版本号格式不受支持」，请使用上面的新版升级助手。
+
+**从 0.3.2 起**，应用内更新支持修订号为零和跨主版本的正式版本号，例如 `0.4.0` 和 `1.0.0`。
 
 右键点击**菜单栏的 XTools 图标**，选择「打开 XTools 工作台」，工作台会在操作所在的屏幕打开。点击红色关闭按钮或按 ⌘W 后，XTools 继续驻留菜单栏，Dock 图标收起。重新打开工作台时 Dock 图标恢复。要完全退出，请在工具菜单选择「退出 XTools」。
 

@@ -4,9 +4,11 @@
 
 自 0.2.1 起，每次推送到 main，`.github/workflows/source-release.yml` 会按第一父链推进版本号，验证独立源码包和升级助手，生成 GitHub 构建证明，成功后发布并更新 Latest。一次推送多个提交时发布末次提交。`VERSION` 只记录版本系列的起始值，切换系列时更新一次。发布失败时检查 Actions，未发布的同一提交可重跑。
 
-本次从 `0.3.1`（构建号 `30001`）开始。写入 `VERSION` 的提交使用起始版本，后续沿 main 第一父链每个提交递增一次，包括合并提交。例如下两个提交对应 `0.3.2`、`0.3.3`。对于 `0.N.P`，构建号为 `N × 10000 + P`，N 为 2 至 9999，P 为 1 至 9999。GitHub Release 的离线包由 `SOURCE_VERSION` 和 `SOURCE_REVISION` 锁定精确版本。
+当前 `VERSION` 基线是 `0.3.1`，对应构建号 `30001`。写入基线的提交使用该版本，后续沿 main 第一父链每个提交递增一次，合并提交只计一次。之后依次生成 `0.3.2`、`0.3.3`。切换系列时可直接将基线改为 `0.4.0` 或 `1.0.0`，下一个提交的末段从 0 增至 1。GitHub Release 的离线包由 `SOURCE_VERSION` 和 `SOURCE_REVISION` 锁定精确版本。
 
-**旧版用户首次升级**。0.1.x 没有当前更新源，0.2.x 只接受本系列标签。保存工作并完全退出旧版，下载 [新版升级助手](https://github.com/fengyueyugu/xtools/releases/latest/download/XTools-Upgrade.zip)，解压后运行 `bash XTools-Upgrade.command`。已安装 0.3.1 的用户可继续在应用内升级。
+从 0.3.2 起，构建脚本、应用和升级助手识别 `M.N.P` 三段十进制正式版本。每段为 0 至 9999，不允许前导零、预发布后缀或附加元数据。源码更新通道最低识别 `0.2.0`。构建号为 `(M × 10000 + N) × 10000 + P`，旧版构建号不变。修订号超出 9999 时停止构建，需显式切换系列。使用 `bash Scripts/FirstInstallTests/VersionLine/run.sh` 验证基线、归档、序号和格式边界。
+
+**旧版用户首次升级**。0.1.x 没有当前更新源，0.2.x 只接受本系列标签。0.3.1 可以直接更新到 0.3.2，但无法识别 0.4.0、1.0.0 等标签。若错过 0.3.2 且内置更新器无法识别最新版，保存工作并完全退出旧版，下载 [最新升级助手](https://github.com/fengyueyugu/xtools/releases/latest/download/XTools-Upgrade.zip)，解压后运行 `bash XTools-Upgrade.command`。
 
 本地源码版从 GitHub Releases 的 XTools-Release.json 发现新版本，点击后验证下载摘要与 Sigstore 证明，限定仓库、工作流、main 引用、源提交与 GitHub 托管构建器。源码包在临时目录编译，复用本机签名。更新备份位于 `~/Library/Application Support/XTools/Rollback/`。见[源码版发行说明](source-release-notes.md)。
 

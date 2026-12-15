@@ -32,10 +32,14 @@ CACHE = HOME / "Library/Caches/XTools/SourceUpdates"
 MAX_ZIP = 96 * 1024 * 1024
 
 def build(version):
-    match = re.fullmatch(r"0\.([1-9][0-9]{0,3})\.([1-9][0-9]{0,3})", version)
-    if not match or int(match[1]) < 2:
+    part = r"(0|[1-9][0-9]{0,3})"
+    match = re.fullmatch(r"\.".join([part] * 3), version)
+    if not match:
         raise ValueError("版本号格式不受支持")
-    return int(match[1]) * 10000 + int(match[2])
+    major, minor, patch = map(int, match.groups())
+    if major == 0 and minor < 2:
+        raise ValueError("版本号格式不受支持")
+    return (major * 10000 + minor) * 10000 + patch
 
 def release(data):
     if data.get("draft") is not False or data.get("prerelease") is not False:
