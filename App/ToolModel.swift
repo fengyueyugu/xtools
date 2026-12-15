@@ -67,6 +67,9 @@ struct PermissionStatus {
     @Published var shelfCount = 0
     @Published var actionsKey: ShortcutChord?
     @Published var actionKeyError: String?
+    @Published var pointerShakeMenuEnabled: Bool {
+        didSet { settings.set(pointerShakeMenuEnabled, forKey: "actions.shakeMenu") }
+    }
     private var clearHighlight: Task<Void, Never>?
     private let quickActionKey = CaptureHotKey(purpose: .actions)
     var showActions: (() -> Void)?
@@ -190,6 +193,7 @@ struct PermissionStatus {
 
     init(permissions: PermissionProbe = .init()) {
         self.permissions = permissions
+        pointerShakeMenuEnabled = settings.object(forKey: "actions.shakeMenu") as? Bool ?? true
         wantsGestures = settings.bool(forKey: "gestures.enabled")
         wantsSelection = settings.bool(forKey: "selection.enabled")
         selectionController.onOutcome = { [weak self] result in

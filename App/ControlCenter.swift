@@ -213,6 +213,12 @@ struct ControlCenter: View {
                     }
                 }.shortcutDestination("actions.shortcut")
                 if let issue = model.actionKeyError { SettingsNotice(text: issue, tone: .orange) }
+                SettingsDivider()
+                SettingsRow(title: "晃动鼠标打开快捷菜单", caption: "松开鼠标按键，4 秒内连续往返 6 次，在指针旁选择截图、录屏等操作。",
+                            symbol: "computermouse") {
+                    Toggle("晃动鼠标打开快捷菜单", isOn: $model.pointerShakeMenuEnabled)
+                        .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                }
             }
             SettingsCard {
                 SettingsRow(title: "登录时启动", caption: model.loginStatus == .requiresApproval ? "等待系统批准" : nil,

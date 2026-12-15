@@ -7,6 +7,8 @@ import Combine
     private lazy var menuBarExpansion = MenuBarExpansion(preferences: model.menuBarPreferences)
     private lazy var statusItem = XToolsStatusItem(model.menuBarPreferences)
     private lazy var shakeMonitor = WindowShakeMonitor(controller: model.windowGather)
+    private let pointerShakeMenu = PointerShakeMenu()
+    private var pointerShakeObservation: AnyCancellable?
     private var statusMenu: NSMenu?
     private var window: NSWindow?
     private var launched = false
@@ -43,6 +45,7 @@ import Combine
         }
         captureObservation = model.screenshots.$busy.removeDuplicates().sink { [weak self] busy in
             guard let self else { return }
+            if busy { self.pointerShakeMenu.cancel() }
             self.statusItem.setCapturing(busy)
             self.shelfPanel.setCaptureHidden(busy || self.model.screenshots.shortRecording.state == .recording)
         }
@@ -175,6 +178,24 @@ import Combine
         }
         shakeMonitor.didMove = { [weak self] in self?.model.cancelWindowDragSelection() }
         shakeMonitor.start()
+        pointerShakeMenu.canPresent = { [weak self] in
+            guard let self else { return false }
+            let recording = self.model.screenshots.shortRecording.state
+            return !self.model.screenshots.busy && (recording == .idle || recording.isReviewing) &&
+                !self.model.isMigratingConfiguration && !self.model.shortcutsSuspended &&
+                !self.actions.visible && !self.frontAppShortcutPanel.isOpen && self.activeStatusMenuScreen == nil
+        }
+        pointerShakeMenu.isReviewing = { [weak self] in self?.model.screenshots.shortRecording.state.isReviewing == true }
+        pointerShakeMenu.willPresent = { [weak self] in
+            self?.shakeMonitor.cancel()
+            self?.menuBarExpansion.close()
+        }
+        pointerShakeMenu.onCommand = { [weak self] command in
+            _ = self?.model.dispatch(command, source: .menu)
+        }
+        pointerShakeObservation = model.$pointerShakeMenuEnabled.removeDuplicates().sink { [weak self] enabled in
+            if enabled { self?.pointerShakeMenu.start() } else { self?.pointerShakeMenu.stop() }
+        }
         menuBarExpansion.preferencesChanged()
         launched = true
         if !UserDefaults.standard.bool(forKey: "hasOpenedPanel") {
@@ -452,6 +473,8 @@ import Combine
         notices.close()
         statusItem.stop()
         shakeMonitor.stop()
+        pointerShakeObservation?.cancel()
+        pointerShakeMenu.stop()
         menuBarExpansion.stop()
         shelfPanel.shutdown()
         model.toolCommandHotKeys.shutdown()
@@ -461,6 +484,7 @@ import Combine
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
         shakeMonitor.cancel()
+        pointerShakeMenu.cancel()
         menuBarExpansion.close()
         shelfPanel.repositionIfNeeded()
         model.menuBarPreferences.refreshDisplays()

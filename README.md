@@ -28,6 +28,8 @@
 
 工作台按 **⌘K** 打开「快捷操作」，搜索动作、用方向键选择、按 Return 执行。点图钉固定常用项，点调节图标直达所属设置。想从其他应用呼出，可在「通用设置」录入独立全局键。默认不占用系统组合键。
 
+**晃动鼠标打开快捷菜单**。松开所有鼠标按键，4 秒内连续往返 6 次，每程至少 24 点。指针旁会出现「框选截图」「录制视频」「滚动长截图」「屏幕取字 · OCR」等操作。点「更多操作…」可继续搜索，按 Esc 或点击菜单外取消。截图、录屏和拖拽期间暂停识别。默认开启，可在「通用设置 → 快捷操作」关闭。
+
 ### 截图标注、录屏复现、OCR 取字
 
 从工作台开始截图、屏幕 OCR 或录屏时，主窗口自动隐藏。选区工具栏里，按 Return 复制，⌘S 保存，⌘P 钉图，⌘J 放入暂存架。钉图和入架不会覆盖剪贴板。关闭尚未入架的钉图时，可以选择暂存、直接关闭或取消，已入架的相同版本会直接关闭。
@@ -110,6 +112,7 @@ cd xtools
 <summary>开发、验证与发布</summary>
 
 - `./test.sh` 运行仓库的自动化门禁，`./Scripts/verify-workflows.sh` 汇总体验回归与八组专项测试，`./build.sh` 生成 `build/XTools.zip`。
+- `bash App/Tests/PointerShakeMenu/run.sh` 验证晃动次数、拖拽排除、误触保护和快捷菜单动作。`bash WindowGather/Tests/ShakeGesture/run.sh` 和 `bash WindowGather/Tests/FreehandShake/run.sh` 验证原有拖窗手势。
 - 在已登录且菜单栏有空位的 Mac 上运行 `./Scripts/verify-status-item.sh`，检查原生图标首次注册、显示器刷新和重新注册。该测试需要系统为对照按钮提供本地窗口。
 - `bash App/Tests/ShelfPersistence/run.sh` 使用隔离目录和两个进程，验证暂存架重启恢复、原文件保护和异常写入处理。
 - 运行 `bash Scripts/ResourceScenarios/Clipboard/run.sh` 检查 4K 连续复制的内存与像素，运行 `./Scripts/test-experience.sh --measure-shelf` 测暂存架准备开销，运行 `bash Scripts/ExperienceTests/window-smoke.sh` 用独立验收窗口核对恢复、撤销和手动调整保护。最后一项需要辅助功能权限。
