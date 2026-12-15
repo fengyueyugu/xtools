@@ -3,6 +3,40 @@ import SwiftUI
 import WebKit
 
 @MainActor @main struct PluginWorkbenchCheck {
+    static func checkPromptDisplay(_ window: NSWindow) throws {
+        func textViews(_ view: NSView) -> [NSTextView] {
+            if let text = view as? NSTextView { return [text] }
+            return view.subviews.flatMap(textViews)
+        }
+        guard let editor = textViews(window.contentView!).first(where: { $0.isEditable && $0.string.contains("08:45") }),
+            let container = editor.textContainer, let layout = editor.layoutManager
+        else {
+            throw PluginFailure("没有找到原始需求")
+        }
+        layout.ensureLayout(for: container)
+        let first = layout.glyphRange(forCharacterRange: NSRange(location: 0, length: 1), actualCharacterRange: nil)
+        let ink = layout.boundingRect(forGlyphRange: first, in: container)
+            .offsetBy(dx: editor.textContainerOrigin.x, dy: editor.textContainerOrigin.y)
+        let inset = ink.minY - editor.visibleRect.minY
+        let line = layout.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil)
+        print("首字可见区顶部间距", inset, "行高", line.height, "pt")
+        guard inset >= 6, line.height >= 18, editor.visibleRect.contains(ink) else {
+            throw PluginFailure("输入首行缺少字形顶部保护空间")
+        }
+        guard editor.string.hasSuffix("继续提醒。"), let scroll = editor.enclosingScrollView,
+            scroll.hasVerticalScroller
+        else { throw PluginFailure("示例末尾或滚动条缺失") }
+        let last = NSRange(location: (editor.string as NSString).length - 1, length: 1)
+        let glyphs = layout.glyphRange(forCharacterRange: last, actualCharacterRange: nil)
+        let lastInk = layout.boundingRect(forGlyphRange: glyphs, in: container)
+            .offsetBy(dx: editor.textContainerOrigin.x, dy: editor.textContainerOrigin.y)
+        editor.scrollRangeToVisible(last)
+        guard editor.visibleRect.insetBy(dx: -1, dy: -1).contains(lastInk) else {
+            throw PluginFailure("最后一个字没有完整进入可视区域")
+        }
+        print("PASS · first glyph and last glyph fully visible, wrapped Chinese text")
+    }
+
     static func main() {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
@@ -48,10 +82,16 @@ import WebKit
                 guide.title = "XTools"
                 guide.isReleasedWhenClosed = false
                 guide.contentView = NSHostingView(
-                    rootView: PluginGuide(requirement: "我想要一个上课铃，每周一到五 08:00 提醒上课，08:45 提醒下课。时间可修改，关掉面板后继续提醒。"))
+                    rootView: PluginGuide(requirement: "做一个上课铃，每周一到五 08:00 提醒上课，08:45 提醒下课。时间可修改，关掉面板后继续提醒。"))
                 guide.appearance = NSAppearance(named: .aqua)
                 guide.orderBack(nil)
                 try await snap(guide, "guide")
+                try checkPromptDisplay(guide)
+                let longText = String(repeating: "早上 08:00 提醒上课，08:45 提醒下课。\n", count: 35) + "关掉面板后继续提醒。"
+                guide.contentView = NSHostingView(rootView: PluginGuide(requirement: longText))
+                guide.appearance = NSAppearance(named: .darkAqua)
+                try await snap(guide, "guide-multiline")
+                try checkPromptDisplay(guide)
                 guide.orderOut(nil)
                 guide.close()
                 let bell = library.enabled.first { $0.id == "example.class-bell" }!

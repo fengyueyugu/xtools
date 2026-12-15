@@ -209,6 +209,72 @@ struct PluginManager: View {
     }
 }
 
+/// Keep space for CJK ascenders *inside* the clip view, including when the caret scrolls into view.
+private struct PluginRequirementEditor: NSViewRepresentable {
+    @Binding var requirement: String
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var binding: Binding<String>
+
+        init(_ binding: Binding<String>) { self.binding = binding }
+
+        func textDidChange(_ notification: Notification) {
+            guard let editor = notification.object as? NSTextView, !editor.hasMarkedText() else { return }
+            binding.wrappedValue = editor.string
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator($requirement) }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.borderType = .noBorder
+        scroll.drawsBackground = false
+        scroll.automaticallyAdjustsContentInsets = false
+
+        let editor = NSTextView(frame: scroll.contentView.bounds)
+        editor.isRichText = false
+        editor.allowsUndo = true
+        editor.isAutomaticQuoteSubstitutionEnabled = false
+        editor.isAutomaticDashSubstitutionEnabled = false
+        editor.drawsBackground = false
+        editor.textColor = .labelColor
+        editor.insertionPointColor = .labelColor
+        editor.font = .systemFont(ofSize: 14)
+        editor.isHorizontallyResizable = false
+        editor.isVerticallyResizable = true
+        editor.autoresizingMask = [.width]
+        editor.textContainer?.widthTracksTextView = true
+        editor.textContainerInset = NSSize(width: 8, height: 12)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.minimumLineHeight = 20
+        paragraph.lineSpacing = 3
+        editor.defaultParagraphStyle = paragraph
+        editor.typingAttributes[.paragraphStyle] = paragraph
+        editor.setAccessibilityLabel("原始需求")
+        editor.delegate = context.coordinator
+        scroll.documentView = editor
+        DispatchQueue.main.async { [weak editor] in
+            guard let editor, let window = editor.window else { return }
+            window.makeFirstResponder(editor)
+        }
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.binding = $requirement
+        guard let editor = scroll.documentView as? NSTextView, !editor.hasMarkedText(),
+            editor.string != requirement
+        else { return }
+        // Only programmatic changes (the example or returning from preview) reset the viewport.
+        editor.string = requirement
+        editor.setSelectedRange(NSRange(location: 0, length: 0))
+        editor.scroll(.zero)
+    }
+}
+
 struct PluginGuide: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("plugins.packageOutput") private var folder = ""
@@ -217,7 +283,6 @@ struct PluginGuide: View {
     @State private var preview = false
     @State private var copied = false
     @State private var copyError = false
-    @FocusState private var focused: Bool
 
     init(requirement: String = "") { _requirement = State(initialValue: requirement) }
 
@@ -238,6 +303,7 @@ struct PluginGuide: View {
                 .font(.callout).workbenchSecondaryText().fixedSize(horizontal: false, vertical: true)
             HStack {
                 Text(preview ? "给 AI Agent 的完整提示词" : "我的需求").font(.headline)
+                if preview { Text("\(prompt.count) 字符").font(.caption).workbenchSecondaryText() }
                 Spacer()
                 if requirement.isEmpty {
                     Button("填入示例") {
@@ -246,7 +312,6 @@ struct PluginGuide: View {
                 } else {
                     Button(preview ? "编辑需求" : "预览提示词") {
                         preview.toggle()
-                        focused = !preview
                     }
                     .buttonStyle(.link).disabled(prompt.isEmpty)
                 }
@@ -254,17 +319,18 @@ struct PluginGuide: View {
             Group {
                 if preview {
                     ScrollView {
-                        Text(verbatim: prompt).textSelection(.enabled).font(.callout)
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(11)
+                        Text(verbatim: prompt).textSelection(.enabled).font(.system(size: 13)).lineSpacing(4)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(13)
                     }
                 } else {
                     ZStack(alignment: .topLeading) {
                         if requirement.isEmpty {
                             Text("例如，每个工作日下午 3 点提醒我休息，时间可以修改。")
-                                .foregroundStyle(.tertiary).padding(.horizontal, 13).padding(.top, 9)
+                                .font(.system(size: 14)).foregroundStyle(.tertiary)
+                                .padding(.horizontal, 13).padding(.top, 13).allowsHitTesting(false)
                         }
-                        TextEditor(text: $requirement).scrollContentBackground(.hidden).padding(8)
-                            .accessibilityLabel("原始需求").focused($focused)
+                        PluginRequirementEditor(requirement: $requirement)
                     }
                 }
             }
@@ -282,7 +348,7 @@ struct PluginGuide: View {
             Divider()
             HStack(spacing: 12) {
                 if copied {
-                    Label("已复制，粘贴到本机 Agent 即可。", systemImage: "checkmark.circle.fill")
+                    Label("已复制完整提示词，共 \(prompt.count) 字符。", systemImage: "checkmark.circle.fill")
                         .foregroundStyle(.green).font(.callout)
                 } else if copyError {
                     Text("复制失败，请在预览中手动复制。").font(.callout).foregroundStyle(.orange)
@@ -298,7 +364,6 @@ struct PluginGuide: View {
         }
         .padding(23).frame(width: 594, height: 410)
         .background { WorkbenchBackdrop().ignoresSafeArea() }
-        .onAppear { focused = true }
         .onChange(of: requirement) { _, _ in
             copied = false
             copyError = false

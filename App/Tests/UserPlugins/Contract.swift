@@ -21,6 +21,10 @@ enum PluginContract {
         precondition(board.string(forType: .string) == prompt)
         precondition(!gen.copy("  ", to: board))
         precondition(board.string(forType: .string) == prompt)
+        let longText = String(repeating: "每周一到五 08:00 提醒上课，08:45 提醒下课。\n", count: 500) + "最后一行。"
+        precondition(gen.copy(longText, to: board))
+        precondition(board.string(forType: .string) == gen.render(longText))
+        precondition(gen.render(longText).contains(longText))
         let proc = Process()
         let pipe = Pipe()
         proc.executableURL = URL(fileURLWithPath: "/bin/sh")
