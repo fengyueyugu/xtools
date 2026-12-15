@@ -20,7 +20,9 @@
 
 ## 快速上手
 
-**已有 0.1.x** 请保存工作并退出旧版，下载 [XTools-Upgrade.zip](https://github.com/fengyueyugu/xtools/releases/latest/download/XTools-Upgrade.zip)。解压进入目录后运行 `bash XTools-Upgrade.command`。0.1.x 没有更新源，无法自行显示新版。0.2.1 起点击「通用设置」旁的版本号检查并升级。
+**从 0.1.x 或 0.2.x 升到 0.3.1**，请保存工作并完全退出旧版。下载最新的 [XTools-Upgrade.zip](https://github.com/fengyueyugu/xtools/releases/latest/download/XTools-Upgrade.zip)，解压后在终端进入解压目录，运行 `bash XTools-Upgrade.command`。0.2.x 的内置更新器只识别 0.2 系列，因此跨版本需要用新版升级助手一次。也可以[从源码安装](#安装)。
+
+**已安装 0.3.1 或更高版本**，点击「通用设置」旁的版本号检查并在线升级。
 
 右键点击**菜单栏的 XTools 图标**，选择「打开 XTools 工作台」，工作台会在操作所在的屏幕打开。点击红色关闭按钮或按 ⌘W 后，XTools 继续驻留菜单栏，Dock 图标收起。重新打开工作台时 Dock 图标恢复。要完全退出，请在工具菜单选择「退出 XTools」。
 
@@ -122,6 +124,7 @@ cd xtools
 <summary>开发、验证与发布</summary>
 
 - `./test.sh` 运行仓库的自动化门禁，`./Scripts/verify-workflows.sh` 汇总体验回归与八组专项测试，`./build.sh` 生成 `build/XTools.zip`。
+- `bash Scripts/FirstInstallTests/VersionLine/run.sh` 验证主线递增、合并提交、归档版本和两种更新器的版本解析。
 - `bash App/Tests/UserPlugins/run.sh` 在临时目录验证提示词、打包安装、宿主回执、WebKit、存储、侧栏和提醒逻辑。另用 `bash App/Tests/UserPlugins/workbench.sh` 在图形会话中验收原生设置、管理窗口和插件页面。两组测试均不向系统登记通知。
 - `bash App/Tests/PointerShakeMenu/run.sh` 验证晃动次数、拖拽排除、误触保护和快捷菜单动作。`bash WindowGather/Tests/ShakeGesture/run.sh` 和 `bash WindowGather/Tests/FreehandShake/run.sh` 验证原有拖窗手势。
 - 在已登录且菜单栏有空位的 Mac 上运行 `./Scripts/verify-status-item.sh`，检查原生图标首次注册、显示器刷新和重新注册。该测试需要系统为对照按钮提供本地窗口。

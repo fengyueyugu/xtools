@@ -2,7 +2,11 @@
 
 ## 0. GitHub 源码更新
 
-自 0.2.1 起，每次推送到 main，`.github/workflows/source-release.yml` 会按第一父链推进版本号，验证独立源码包和升级助手，生成 GitHub 构建证明，成功后发布并更新 Latest。一次推送多个提交时发布末次提交。VERSION 记录 0.2 系列的起始值，无需每次提交重写。发布失败时检查 Actions，未发布的同一提交可重跑。
+自 0.2.1 起，每次推送到 main，`.github/workflows/source-release.yml` 会按第一父链推进版本号，验证独立源码包和升级助手，生成 GitHub 构建证明，成功后发布并更新 Latest。一次推送多个提交时发布末次提交。`VERSION` 只记录版本系列的起始值，切换系列时更新一次。发布失败时检查 Actions，未发布的同一提交可重跑。
+
+本次从 `0.3.1`（构建号 `30001`）开始。写入 `VERSION` 的提交使用起始版本，后续沿 main 第一父链每个提交递增一次，包括合并提交。例如下两个提交对应 `0.3.2`、`0.3.3`。对于 `0.N.P`，构建号为 `N × 10000 + P`，N 为 2 至 9999，P 为 1 至 9999。GitHub Release 的离线包由 `SOURCE_VERSION` 和 `SOURCE_REVISION` 锁定精确版本。
+
+**旧版用户首次升级**。0.1.x 没有当前更新源，0.2.x 只接受本系列标签。保存工作并完全退出旧版，下载 [新版升级助手](https://github.com/fengyueyugu/xtools/releases/latest/download/XTools-Upgrade.zip)，解压后运行 `bash XTools-Upgrade.command`。已安装 0.3.1 的用户可继续在应用内升级。
 
 本地源码版从 GitHub Releases 的 XTools-Release.json 发现新版本，点击后验证下载摘要与 Sigstore 证明，限定仓库、工作流、main 引用、源提交与 GitHub 托管构建器。源码包在临时目录编译，复用本机签名。更新备份位于 `~/Library/Application Support/XTools/Rollback/`。见[源码版发行说明](source-release-notes.md)。
 

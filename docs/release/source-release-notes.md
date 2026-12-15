@@ -1,3 +1,21 @@
+### 0.3.1 · 用户插件与鼠标快捷菜单
+
+- **用自己的话开发插件**。在「通用设置 → 用户插件开发说明」输入需求，预览并复制包含开发文档、示例和安装命令的提示词，交给这台 Mac 上的 Codex 或 Antigravity。优化了中文首行和多行显示。默认在 `~/XTools-Plugins/` 保留源码和插件包。
+- **随装随用**。安装后「用户自定义」分组会自动刷新，无需重启。侧栏最多显示 3 项，支持置顶 2 项，也可折叠。用 ⌘K 搜索已启用的插件。在「通用设置 → 插件管理」中可从文件安装、停用或卸载。
+- **独立页面与本机能力**。插件可以自行设计界面和交互，支持按插件隔离的本地存储和需本人确认的每周提醒。请只安装可信来源的插件。[开发文档](https://github.com/fengyueyugu/xtools/blob/v0.3.1/docs/plugins/v1/README.md) · [灵感配色](https://github.com/fengyueyugu/xtools/tree/v0.3.1/docs/plugins/v1/examples/palette) · [上课铃](https://github.com/fengyueyugu/xtools/tree/v0.3.1/docs/plugins/v1/examples/class-bell)
+- **晃动鼠标打开快捷菜单**。松开所有按键，在 4 秒内往返晃动 6 次，在指针旁选择截图、录屏、取字等操作。按 Esc 可取消框选并返回原应用。可在「通用设置 → 快捷操作」关闭。
+
+### 安装与升级
+
+- **从 0.1.x 或 0.2.x 升级**，请保存工作并完全退出旧版，下载新版 [XTools-Upgrade.zip](https://github.com/fengyueyugu/xtools/releases/latest/download/XTools-Upgrade.zip)，解压后在终端进入解压目录，运行 `bash XTools-Upgrade.command`。0.2.x 内置更新器只识别 0.2 系列，首次跨系列升级请使用本页的新助手。
+- **已有 0.3.1 或更高版本**，后续可点击「通用设置」旁的版本号在线更新。
+- **首次安装**，下载 [XTools-Source.zip](https://github.com/fengyueyugu/xtools/releases/latest/download/XTools-Source.zip)，解压后进入 xtools 目录，执行 `./build.sh && ./Scripts/install.sh`。需要 macOS 14+、带 macOS 27 SDK 的 Xcode、Python 3 和 Rust 1.85+。建议先执行 `python3 Scripts/local-signing.py setup` 保持本机签名一致。
+
+本次为带 GitHub 构建证明的源码发布。在线升级需要访问 GitHub 和 Sigstore，适用于安装在 `~/Applications/XTools.app` 的本地源码版。升级助手会验证来源、在本机编译并重新启动。未提供 Apple 公证的预编译二进制包。
+
+<details>
+<summary>此前版本的更新记录</summary>
+
 ### 0.2.28 更新
 
 - **应用重开后自动归组**。退出再打开应用，窗口会回到原显示器、桌面和分区。整组应用退出后，位置仍会保留。可在「窗口汇聚 → 管理分组」移除待归组的应用。跨桌面移动需要系统支持。
@@ -31,16 +49,10 @@
 - 窗口汇聚使用完整可用桌面。补充双指、三指和五指轻点双击、内置工具动作和快捷键预设。
 - 截图、屏幕 OCR 和录屏会隐藏工作台。截图工具栏增加钉图与暂存架，支持收起到屏幕侧边、空格预览、再次钉图和关闭前暂存。
 
-### 更新方式
-
-- **已经安装 0.2.1 或更高版本**，点击「通用设置」旁的版本号，检查更新并点击「在线更新」。保存手头的工作后，XTools 会验证来源，在本机编译并重新启动。
-- **从 0.1.x 升级**，先退出旧版。下载本页的 [XTools-Upgrade.zip](https://github.com/fengyueyugu/xtools/releases/latest/download/XTools-Upgrade.zip)，解压后从终端进入解压目录，执行 `bash XTools-Upgrade.command`。助手会显示已安装版本和可用新版。旧版没有更新源，需要这一次手动引导。
-- **首次安装**，下载 [XTools-Source.zip](https://github.com/fengyueyugu/xtools/releases/latest/download/XTools-Source.zip)，解压后进入 xtools 目录，执行 `./build.sh && ./Scripts/install.sh`。需要 Xcode、Python 3、Rust 1.85+。建议先执行 `python3 Scripts/local-signing.py setup` 保持本机签名一致。
-
-这是带 GitHub 构建证明的源码发布。下载与校验需要访问 GitHub、Sigstore。在线更新只支持安装在 `~/Applications/XTools.app` 的本地源码版。无需 GitHub 账号。未提供 Apple 公证的预编译二进制包。
-
 ### 自 0.2.1 起
 
 - 修复临时签名升级后同一次运行无法再次申请权限的问题。工作台分开显示两项状态。
 - 右键点击 Dock 中的 XTools，选择「状态栏图标」。macOS 27 上可使用系统双箭头，备用按钮仅在入口不可用时出现。可在工作台侧栏的同名页面设置快捷键和备用按钮。
 - 相比 0.1.26，已包含工作区、OCR、录屏、暂存架与快捷操作。发行包自带版本信息。
+
+</details>

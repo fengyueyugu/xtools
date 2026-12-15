@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light">
+<title>让用户自己为 XTools 增加一页 · 私有插件技术调研</title>
+<style>
+:root{--bg:#f8fafc;--card:#fff;--bd:#e2e8f0;--ink:#0f172a;--muted:#475569;--quiet:#94a3b8;--indigo:#4f46e5;--tint:#eef2ff;--mint:#ecfdf5;--green:#047857;--amber:#a45309;--red:#b91c1c}
+*{box-sizing:border-box}html{scroll-padding-top:20px}body{background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,BlinkMacSystemFont,"PingFang SC",system-ui,sans-serif;margin:0;overflow-wrap:anywhere}.wrap{max-width:1080px;margin:0 auto;padding:40px 24px 80px}
+header{border-top:3px solid var(--indigo);padding:22px 0 6px}.kicker{color:var(--indigo);font:700 12px/1.6 ui-monospace,monospace;letter-spacing:1.7px;text-transform:uppercase}h1{font-size:clamp(28px,4.6vw,42px);line-height:1.28;letter-spacing:-.04em;margin:13px 0 10px}
+h2{display:flex;align-items:center;gap:12px;font-size:22px;line-height:1.45;letter-spacing:-.02em;margin:0 0 15px}h3{font-size:16px;margin:0 0 6px;line-height:1.6}p{color:var(--muted);margin:4px 0 10px}p:last-child{margin-bottom:0}b,strong{color:var(--ink)}.no{flex:none;width:28px;height:28px;background:var(--indigo);color:#fff;border-radius:8px;text-align:center;font:700 14px/28px ui-monospace,monospace}
+section{margin:34px 0 0}.meta,nav,.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.meta{margin-top:14px}.meta span,nav a,.tag{display:inline-block;border-radius:30px;padding:3px 10px;font-size:12px;font-weight:600;white-space:nowrap}.meta span{background:#f1f5f9;color:var(--muted);border:1px solid var(--bd)}
+nav{margin-top:13px}nav a,.tag{background:var(--tint);color:#4338ca;text-decoration:none}nav a{font-size:13px;border:1px solid #dfe4ff}nav a:hover{background:#e0e7ff}.ok{background:var(--mint);color:var(--green)}.warn{background:#fffbeb;color:var(--amber)}.nope{background:#fef2f2;color:var(--red)}.dim{background:#f1f5f9;color:var(--muted)}
+.grid,.tldr,.decisions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}.three,.tldr{grid-template-columns:repeat(3,minmax(0,1fr))}.box,article,figure,.tbl,details,.demo,.split{background:#fff;border:1px solid var(--bd);border-radius:14px;min-width:0}article,.box,figure,details{padding:18px 20px;margin:0}article p{font-size:14px}article small{color:var(--indigo);font-weight:660;font-size:12px;display:block;margin-bottom:6px}
+.tbl{overflow:auto}table{border-collapse:collapse;width:100%;text-align:left;font-size:14px;line-height:1.6}th{background:#f1f5f9;color:#475569;font-size:13px;font-weight:650}th,td{padding:11px 13px;vertical-align:top;border-bottom:1px solid var(--bd)}tr:last-child td{border:0}td:first-child,.nowrap{white-space:nowrap;font-weight:600}tr.win{background:#f2f5ff}td:not(:first-child){color:#334155}.refs,.fine,figcaption,footer{font-size:13px;color:var(--muted);line-height:1.66}.fine,figcaption,.refs{margin-top:10px}.refs{font:12px/1.65 ui-monospace,monospace;color:#586383}code,pre{font-family:ui-monospace,"SFMono-Regular",Menlo,monospace}code{color:#3730a3;font-size:.9em}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#142039;color:#ecf4ff;font-size:12.5px;line-height:1.64;border-radius:10px;padding:15px;margin:10px 0 0}
+svg{display:block;width:100%;height:auto}svg text{text-anchor:middle;font-family:-apple-system,"PingFang SC",sans-serif;fill:var(--ink);font-size:16px;font-weight:650}svg text.sub{font-size:13px;fill:var(--muted);font-weight:450}.diagram{overflow:auto}.diagram svg{min-width:680px}
+.split{display:grid;grid-template-columns:1fr 1fr;overflow:hidden;margin-top:12px}.split>div{padding:17px 19px;min-width:0}.split>div+div{border-left:1px solid var(--bd);background:#fafaff}.split p{font-size:14px}.split p.refs{font-size:12px}
+summary{font-weight:650;cursor:pointer;color:#3730a3}details{margin-top:12px}details[open] summary{margin-bottom:12px}.note{border-left:3px solid var(--indigo);padding:8px 14px;background:var(--tint);margin:14px 0;color:#343964;font-size:14px}.good article{background:var(--mint);border-color:#c9eee0}.compact{margin-top:12px}.scores td,.scores th{text-align:center}.scores td:first-child,.scores th:first-child{text-align:left}.scores td:last-child{font-weight:700;color:#3730a3;font-variant-numeric:tabular-nums}
+button{font-weight:550;font-family:inherit;font-size:13px;line-height:1.5;color:#263450;background:#fff;border:1px solid #d6dfea;border-radius:8px;cursor:pointer;padding:7px 11px}button:hover{background:#edf2ff}button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #818cf8;outline-offset:3px}button.prime{background:#4f46e5;color:white;border-color:#4f46e5}button.prime:hover{background:#4338ca}
+.demo{overflow:hidden}.demoTop{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:14px 18px;background:#fafaff;border-bottom:1px solid var(--bd)}.shell{display:grid;grid-template-columns:185px minmax(0,1fr);min-height:430px}
+aside{padding:17px 12px;background:#f4f6fb;border-right:1px solid var(--bd)}aside strong{display:block;font-size:18px;margin:0 8px 15px}aside small{display:block;color:#64748b;margin:14px 8px 5px;font-weight:600}aside button{width:100%;text-align:left;background:transparent;border:0;margin-bottom:3px;font-size:14px}aside button[aria-current=true]{color:#4338ca;background:#e0e7ff;font-weight:650}.built{padding:6px 10px;font-size:14px;color:#64748b}.stage{min-width:0;position:relative}.bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 16px;border-bottom:1px solid var(--bd);font-size:14px}.bar span{color:#64748b;font-size:12px}
+#body{padding:19px}#body.live{padding:0}#body iframe{width:100%;height:376px;border:0;display:block}.package{display:flex;align-items:center;gap:10px;justify-content:space-between;padding:16px 0;border-top:1px solid var(--bd);flex-wrap:wrap}.package p{font-size:13px}.package .row{gap:6px}.sim{padding:12px 16px;border-top:1px solid var(--bd);font-size:13px;color:#475569;display:flex;gap:12px;justify-content:space-between;flex-wrap:wrap}.sim b{color:#047857}dialog{max-width:min(410px,90vw);border:1px solid var(--bd);box-shadow:0 24px 90px #24324c38;border-radius:18px;padding:22px;color:var(--ink)}dialog::backdrop{background:#14204666}dialog p{white-space:pre-line;font-size:14px}dialog .row{justify-content:flex-end;margin-top:14px}footer{padding-top:15px;margin-top:26px;border-top:1px solid var(--bd)}
+@media(max-width:820px){.wrap{padding:24px 15px 56px}.grid,.tldr,.decisions,.split{grid-template-columns:minmax(0,1fr)}.split>div+div{border-left:0;border-top:1px solid var(--bd)}h2{font-size:19px}.tbl table{min-width:640px}.shell{grid-template-columns:minmax(0,1fr)}aside{border:0;border-bottom:1px solid var(--bd);padding:8px;display:flex;align-items:center;flex-wrap:wrap;gap:4px}aside strong,aside .built{display:none}aside small{margin:0 3px}aside button{width:auto;margin:0}article,.box,figure,details{padding:15px}.bar{flex-wrap:wrap}.demoTop{padding:12px}#body{padding:12px}.sim{gap:4px}.stage{min-height:422px}.package{padding:12px 0}}
+@media print{body{background:white}.wrap{max-width:none;padding:0}article,.split,figure,tr{break-inside:avoid}nav,.demo,dialog{display:none}.tbl{overflow:visible}.tbl table{min-width:0}th,td{font-size:10px;padding:6px}}
+</style></head>
+<body><div class="wrap">
+<header><div class="kicker">XTools / PLUGIN RESEARCH &nbsp;·&nbsp; macOS</div>
+<h1>让用户自己为 XTools 增加一页</h1>
+<p>作者自由设计整页交互，安装后左侧出现入口。用上课铃与灵感配色两份独立样例，验证界面自由度、宿主权限和关页后的行为。</p>
+<div class="meta"><span>2026-12-15</span><span>main · 7f23f49 · 0.2.28</span><span>只读基线 · 未改业务</span><span>5 条路线 · 2 个真实 WebKit 页面</span><span>目标 · 新插件无需再编译 XTools</span></div>
+<nav><a href="#demo">试装两个样例 ↓</a><a href="#contract">查看插件规范</a><a href="#proof">查看实测结果</a><a href="#risks">检查安全边界</a><a href="#choices">讨论首版范围</a></nav></header>
+<section><h2><span class="no">0</span>三句话结论</h2>
+<div class="tldr"><article><small>01　作者怎么开发</small><h3>整页交给插件</h3><p>用 HTML、CSS、JavaScript 打包本地页面，原生工作台通过 WKWebView 展示它，作者可以自行布局、绘图、处理交互。</p></article>
+<article><small>02　用户怎么安装</small><h3>只显示装过且启用的工具</h3><p>在通用设置导入并确认，侧栏才出现「我的插件 → 上课铃」，普通用户的侧栏保持原样。</p></article>
+<article><small>03　谁负责准时提醒</small><h3>关页后由系统处理提醒</h3><p>插件提交周计划，XTools 经用户确认后登记本地通知，首版定位个人提醒，无法承诺教室准点有声。</p></article></div></section>
+<section><h2><span class="no">1</span>五条路线，先看能否自由设计整页</h2>
+<div class="tbl"><table><thead><tr><th>技术路线</th><th>全页自由</th><th>落地规模¹</th><th>取舍</th><th>判断依据与适用位置</th></tr></thead><tbody>
+<tr class="win"><td>本地 Web 插件</td><td>支持</td><td>中</td><td><span class="tag ok">首选</span></td><td>自定义页面和逻辑，原生宿主保留入口、授权与后台动作。两种交互已离屏跑通。〔W1〕</td></tr>
+<tr><td>Apple 原生扩展</td><td>支持</td><td>大</td><td><span class="tag">条件备选</span></td><td>ExtensionKit 可承载远程原生视图，扩展随包含应用安装。适合能维护签名应用的作者。〔A2〕</td></tr>
+<tr><td>JSON + 原生表单</td><td>受限</td><td>小</td><td><span class="tag dim">仅作清单</span></td><td>适合声明入口、权限和设置。若靠表单模板构造页面，新增交互会反复要求宿主发版。</td></tr>
+<tr><td>脚本 + 固定控件</td><td>受限</td><td>大</td><td><span class="tag warn">暂缓</span></td><td>隔离的脚本服务可计算规则，宿主绘制的控件仍限制布局。仅在需要离页运算时重评。〔A3〕</td></tr>
+<tr><td>进程内原生库</td><td>支持</td><td>大</td><td><span class="tag nope">排除</span></td><td>可直接实现原生页面，但加载任意第三方库会触及库校验、签名、崩溃和宿主权限问题。〔A1〕</td></tr>
+</tbody></table></div>
+<p class="fine">¹ 规模为相对工程判断。首版的硬条件是整页与交互可自定义、原生宿主不直接加载外来机器码、个人作者能单独分发。评分用于展示取舍，硬条件优先。</p>
+<details><summary>展开评分依据、权重与单项得分</summary>
+<p>每项 1–5 分，5 分最符合当前目标。总分为各项分数乘权重后求和再乘 20。依据来自宿主源码、苹果文档和本机样例，属于设计者判断，未做用户满意度调查或跨框架性能跑分。</p>
+<div class="tbl"><table class="scores"><thead><tr><th>路线</th><th>页面自由<br>30%</th><th>权限可控<br>20%</th><th>独立安装<br>15%</th><th>作者门槛低<br>15%</th><th>离页任务<br>10%</th><th>维护轻<br>10%</th><th>总分</th></tr></thead><tbody><tr><td>本地 Web 插件</td><td>5</td><td>4</td><td>5</td><td>4</td><td>5</td><td>4</td><td>91.00</td></tr><tr><td>Apple 原生扩展</td><td>5</td><td>4</td><td>2</td><td>2</td><td>4</td><td>2</td><td>70.00</td></tr><tr><td>JSON + 原生表单</td><td>2</td><td>5</td><td>5</td><td>5</td><td>5</td><td>4</td><td>80.00</td></tr><tr><td>脚本 + 固定控件</td><td>2</td><td>4</td><td>4</td><td>3</td><td>4</td><td>2</td><td>61.00</td></tr><tr><td>进程内原生库</td><td>5</td><td>1</td><td>2</td><td>2</td><td>4</td><td>1</td><td>56.00</td></tr></tbody></table></div>
+<p class="fine">Web 路线的权限分建立在受控资源加载、原生授权和可信来源上。原生扩展的独立安装分计入包含应用的负担。离页任务看能否交接给原生服务，不给保持网页常驻额外加分。若用户必须直接复用 SwiftUI 或原生能力，优先重评 Apple 扩展。</p></details></section>
+<section><h2><span class="no">2</span>一个固定入口，按需打开不同页面</h2>
+<figure><div class="diagram">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 970 316" role="img" aria-label="外部插件包由原生宿主校验注册，点击侧栏才加载网页，后台计划由宿主接管">
+<defs><marker id="head" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0 0L7 3L0 6Z" fill="#6966ce"/></marker></defs>
+<rect x="1" y="3" width="221" height="308" rx="14" fill="#f8fafc" stroke="#dbe2ec"/>
+<rect x="246" y="3" width="475" height="308" rx="14" fill="#f7f7ff" stroke="#c7d2fe"/>
+<rect x="746" y="3" width="223" height="308" rx="14" fill="#f2fcf7" stroke="#b7e7d5"/>
+<text x="111" y="35">作者独立交付</text><text x="483" y="35">XTools 原生工作台</text><text x="857" y="35">macOS 系统服务</text>
+<g fill="#fff" stroke="#d9dfeb"><rect x="17" y="60" width="189" height="85" rx="10"/><rect x="17" y="199" width="189" height="86" rx="10"/>
+<rect x="264" y="60" width="196" height="85" rx="10"/><rect x="505" y="60" width="198" height="85" rx="10"/>
+<rect x="264" y="199" width="196" height="86" rx="10"/><rect x="505" y="199" width="198" height="86" rx="10"/>
+<rect x="764" y="199" width="187" height="86" rx="10"/><rect x="764" y="60" width="187" height="85" rx="10"/></g>
+<g fill="none" stroke="#6966ce" stroke-width="1.8" marker-end="url(#head)">
+<path d="M206 102H262"/><path d="M460 102H503"/><path d="M206 241H262"/><path d="M604 145V170H362V197"/><path d="M460 241H503"/><path d="M703 241H762"/><path d="M857 199V147"/></g>
+<text x="111" y="95">安装清单</text><text class="sub" x="111" y="121">名称、图标、能力、入口</text>
+<text x="111" y="234">本地网页资源</text><text class="sub" x="111" y="260">HTML · CSS · JS</text>
+<text x="362" y="95">校验与安装</text><text class="sub" x="362" y="121">只读清单，用户确认</text>
+<text x="604" y="95">侧栏注册表</text><text class="sub" x="604" y="121">内置四组 + 已启用插件</text>
+<text class="sub" x="484" y="163">点击后才创建页面</text>
+<text x="362" y="234">WKWebView</text><text class="sub" x="362" y="260">插件设计整个内容区</text>
+<text x="604" y="234">受限消息接口</text><text class="sub" x="604" y="260">校验来源、权限与计划</text>
+<text x="857" y="234">登记本地通知</text><text class="sub" x="857" y="260">按安装实例撤销</text>
+<text x="857" y="95">到时处理提醒</text><text class="sub" x="857" y="121">无需网页保持运行</text>
+</svg></div><figcaption>现有内置页面继续走 SwiftUI。新分组来自安装记录。纯计算工具可以停在网页层，上课铃才需要走后面的通知流程。图中插件部分为拟议设计。</figcaption></figure></section>
+<section id="demo"><h2><span class="no">3</span>试装两个插件，看侧栏怎么变化</h2>
+<p>先安装上课铃，调整时间并确认计划，再安装灵感配色。切回课表时，已确认的计划仍在。试着停用上课铃，观察左侧菜单和底部计数。</p>
+<div class="demo"><div class="demoTop"><strong>工作台交互演示</strong><div class="row"><span class="tag warn">离线模拟 · 不会发通知</span><button id="reset">重置演示</button></div></div>
+<div class="shell"><aside id="sidebar" aria-label="模拟侧栏"></aside><div class="stage"><div class="bar"><b id="name">通用设置</b><span id="identity"></span></div><div id="body"></div></div></div>
+<div class="sim" role="status"><span id="event"></span><b id="count"></b></div></div>
+<dialog id="prompt"><h3 id="question"></h3><p id="message"></p><div class="row"><button id="cancel">取消</button><button class="prime" id="approve">确认</button></div></dialog>
+<p class="fine">页面来自随附的两份样例。此处用浏览器沙盒框架和内存模拟工作台与原生确认框，刷新后清空；真实 WKWebView 验证见第 5 节。演示侧栏仅保留少量内置项。</p>
+</section>
+<section id="contract"><h2><span class="no">4</span>给作者的最小插件规范草案</h2>
+<div class="grid"><article><small>一个包只贡献一个一级入口</small><h3>manifest.json</h3>
+<pre>{
+  "schemaVersion": 1,
+  "apiVersion": 1,
+  "id": "example.class-bell",
+  "version": "1.0.0",
+  "name": "上课铃",
+  "sidebar": { "icon": "bell" },
+  "entry": "index.html",
+  "capabilities": ["notifications.weekly"]
+}</pre><p class="fine">拟用 <code>.xtplugin</code> 作 ZIP 包后缀。根目录放清单、index.html、style.css 与 app.js。作者可用原生 JS，也可将 Vue、React 等工具的构建产物放入包内。样例仅实测普通脚本，模块脚本和字体需另测。</p></article>
+<article><small>只有需要系统功能时才调用</small><h3>app.js 提交一组通用规则</h3>
+<pre>const call = (method, params = {}) =&gt;
+  window.webkit.messageHandlers.xtools
+    .postMessage({ v: 1, method, params });
+
+const result = await call('weekly.replace', {
+  zone: 'Asia/Shanghai',
+  rules: [{
+    id: 'start', days: [1,2,3,4,5],
+    at: '08:00', title: '第一节上课'
+  }]
+});</pre>
+<p class="fine">上例在异步函数中调用。一次替换本插件的整套计划。<code>weekly.list</code> 读取自己的规则，空数组表示清除。配色插件没有这项能力，只用浏览器本地逻辑。</p></article></div>
+<div class="tbl compact"><table><thead><tr><th>契约</th><th>作者可以做什么</th><th>宿主必须负责什么</th></tr></thead><tbody>
+<tr><td>清单与版本</td><td>指定稳定 ID、显示名、版本、图标、入口和所需能力。</td><td>检查清单版本、桥协议主版本、唯一 ID 和保留名称。名称只作文本。图标只接受选定符号，缺失有默认值。未知能力或不兼容版本拒装。</td></tr>
+<tr><td>页面控制</td><td>在右侧内容区完全控制 DOM、样式、交互和计算。首版建议用页内状态管理子页面。带 hash 的路由须另验与入口 URL 的匹配。</td><td>保留侧栏、可信身份条、设置和系统确认，管理可用尺寸、焦点与卸载。网页不得覆盖授权 UI 或抢占全局快捷键。</td></tr>
+<tr><td>持久化</td><td>可选 <code>storage.local</code> 仅用于自己的配置，提议提供 get、set、remove。样例未实现该接口。</td><td>用宿主生成的安装实例 ID 隔离目录和配额。不得让网页指定路径或其他插件的身份。关页前显式保存，避免依赖 unload。</td></tr>
+<tr><td>每周提醒</td><td>规则包含唯一 id、周一至周日的整数 1–7、24 小时时分和纯文本标题。读取结果中的 rules 表示已生效计划，可选 draft 仅作草稿。示例时区固定上海。</td><td>对本次提交展示差异并授权，成功才返回数量。无效、拒绝、已撤销和部分失败分别报错；丢弃过期回调，部分失败重建上一个已确认计划。</td></tr>
+<tr><td>限制样例</td><td>当前实验证明一种小消息协议能工作。</td><td>可先试用 16 KiB 消息、每插件 48 个展开事件、标题 40 字。均为试验值，另加应用总量、频率和存储配额，需根据实测调整。</td></tr>
+</tbody></table></div>
+<p class="note">检验插件化是否成立的标准很简单。发布一次支持插件的 XTools 后，另一个人只改独立包就能交付新页面。宿主源码里不应出现 <code>schoolBell</code>、教师身份判断或课程类型分支。新系统能力仍需宿主评审和发版。</p>
+</section>
+<section id="proof"><h2><span class="no">5</span>本机验证了什么</h2>
+<p>macOS 27.0.1 · Apple Silicon · Swift 6.4.2，语言模式 5。两个独立实验都放在项目外。已安装的 0.2.28 经 <code>codesign --verify --deep --strict</code> 校验通过，主程序有 runtime 标志，未显示 Team ID 或 App Sandbox 授权。</p>
+<div class="tbl"><table><thead><tr><th>验证项</th><th>结果</th><th>实际观察与复核位置</th></tr></thead><tbody>
+<tr><td>整页 UI</td><td><span class="tag ok">2 / 2 通过</span></td><td>真实离屏 WKWebView 从独立自定义地址加载两份 HTML、CSS、JS。课表修改时间，配色锁定色块再随机换色。两页各有一次内联脚本被 CSP 阻止。<div class="refs">WebProbe.swift:32–75,96–119,125–145</div></td></tr>
+<tr><td>网页到 Swift</td><td><span class="tag ok">6 次拒绝</span></td><td>不支持的方法、25:00、夹带身份字段、无权限读课表，以及两个已失效页面的请求均被拒绝。正常修改仍为每周 10 次，随后清空成功。<div class="refs">WebProbe.swift:76–95,120–152 · samples/bell/app.js:17–34</div></td></tr>
+<tr><td>日期与去重</td><td><span class="tag ok">内存通过</span></td><td>用真实 UNCalendarNotificationTrigger 计算下一次日期。周一至五 08:00、08:45 共 10 条，第二实例加 1 条。改成 08:05 仍共 11 条，删除 A 后仅剩 B。覆盖与删除是在字典中模拟。<div class="refs">CalendarProbe.swift:14–46 · CalendarProbe.log:1–20</div></td></tr>
+<tr><td>真正的安装与响铃</td><td><span class="tag warn">待验证</span></td><td>没有接入 XTools，没有向通知中心登记请求或弹出系统授权。尚未验证签名升级、真实送达、投屏、专注、睡眠、macOS 14、任意第三方包及网络隔离。</td></tr>
+</tbody></table></div>
+<details><summary>复核命令和两次运行的输出</summary><p>解压实验附件后，在带 macOS SDK 的图形会话里复核。随附测试只加载两个固定样例，不适用于运行他人发来的代码。</p>
+<pre>swift -swift-version 5 WebProbe.swift
+PAGE bell ["index.html", "style.css", "app.js"] ready true denials []
+CSS rgb(246, 251, 249)
+Inline script CSP blocked
+MEMORY 已记录每周 10 次提醒。 已记录每周 10 次提醒。 08:05
+REJECT ["METHOD", "RULES", "FORMAT", "SESSION"]
+PAGE palette ["index.html", "style.css", "app.js"] ready true denials []
+CSS rgb(255, 250, 241)
+Inline script CSP blocked
+PALETTE locked
+REJECT ["CAPABILITY", "SESSION"]
+PASS · fixtures only · no notification center calls
+
+swift -swift-version 5 CalendarProbe.swift
+reference: 2026-12-15 Tue 17:29:05
+xt.A.start.1 2026-12-21 Mon 08:00:00
+xt.A.start.2 2026-12-22 Tue 08:00:00
+xt.A.start.3 2026-12-16 Wed 08:00:00
+xt.A.start.4 2026-12-17 Thu 08:00:00
+xt.A.start.5 2026-12-18 Fri 08:00:00
+xt.A.end.1 2026-12-21 Mon 08:45:00
+xt.A.end.2 2026-12-22 Tue 08:45:00
+xt.A.end.3 2026-12-16 Wed 08:45:00
+xt.A.end.4 2026-12-17 Thu 08:45:00
+xt.A.end.5 2026-12-18 Fri 08:45:00
+xt.B.start.7 2026-12-20 Sun 08:00:00
+count before edit: 11
+xt.A.start.1 2026-12-21 Mon 08:05:00
+xt.A.start.2 2026-12-22 Tue 08:05:00
+xt.A.start.3 2026-12-16 Wed 08:05:00
+xt.A.start.4 2026-12-17 Thu 08:05:00
+xt.A.start.5 2026-12-18 Fri 08:05:00
+count after edit: 11
+remaining after local filtering: ["xt.B.start.7"]</pre></details></section>
+<section><h2><span class="no">6</span>接入 XTools 时，改动集中在哪里</h2>
+<div class="split"><div><h3>侧栏与选中状态写死在内置枚举里</h3><p>13 个固定页面，四组共 11 个工具，工作台和设置另列。只往左边加一行，右边的标题、选中高亮、滚动和页面内容都不会自动跟上。</p><p class="refs">App/ToolModel.swift:7–46,64–65<br>App/ControlCenter.swift:32–37,59–107,142–175,182–205</p></div>
+<div><h3>保留内置页面，外层增加一种目的地</h3><p>建议用 <code>WorkbenchRoute.builtin(ToolPage)</code> 与 <code>.plugin(installID)</code> 表示唯一选中状态。内置四组下方追加动态分组，零启用时隐藏。插件独占右侧内容区，避免再包 SwiftUI 滚动视图。停用当前插件就返回管理页。</p></div></div>
+<div class="split"><div><h3>⌘K、菜单和通知回跳还有其他入口</h3><p>搜索遍历 allCases，未输入内容时只展示前五项。窗口汇聚、截图和快捷操作会直接写入 page。全局热键按内置命令数组解码。</p><p class="refs">App/QuickActions.swift:22–37,143–147<br>App/main.swift:78–96,107–117,525–530<br>App/ToolCommandHotKeys.swift:163–180<br>Gestures/GestureBindings.swift:174–184</p></div>
+<div><h3>让入口共用一份注册表</h3><p>在侧栏和 ⌘K 读取同一份启用列表。仅追加「打开插件」，保留原有排序与旧名搜索。统一处理内置回跳，避免插件页滞留。手势、全局热键和迁移文件首版维持现状，卸载清理失效固定项。</p></div></div>
+<div class="split"><div><h3>应用升级会替换整个 .app</h3><p>Finder 扩展随主程序编译签名，打开 URL 已交给 Finder。升级脚本替换整个应用包。现有配置导入有独立的结构与版本校验。</p><p class="refs">build.sh:27–35 · Finder/build.sh:5–15<br>Scripts/install.sh:88–103 · App/main.swift:371–373<br>App/PortableConfiguration.swift:109–119,179–192</p></div>
+<div><h3>先用「通用设置 → 插件 → 从本地安装」</h3><p>插件与用户配置分开保存在 <code>~/Library/Application Support/XTools/</code> 下的 <code>Plugins/</code> 和 <code>PluginData/</code>，分配实例目录。导入配置不得顺带安装代码或恢复授权。以后再做双击导入及 Finder 分流。</p></div></div>
+<div class="split"><div><h3>关窗和退出已经分开</h3><p>工作台关闭时切回菜单栏，退出时才停止服务。现有截屏提示音属于即时播放，本次检索的 Swift 源码里未发现系统通知排程。</p><p class="refs">App/main.swift:166–179,422–427,449–460<br>App/StatusItemController.swift:40–49<br>Screenshots/ScreenshotTool.swift:710–713<br>App/UpdateReadiness.swift:3–35</p></div>
+<div><h3>将提醒生命周期放在页面外</h3><p>宿主持有调度与授权状态。启动、唤醒、改时区和升级后对账。只对安装写入及计划切换中的短事务阻止更新，避免一个长期课表令升级永久等待。</p></div></div>
+</section>
+<section id="risks"><h2><span class="no">7</span>页面自由，系统权限逐项授予</h2>
+<div class="split"><div><h3><span class="tag nope">P0</span> 网页代码可能滥用宿主能力</h3><p>现有派发器对菜单来源跳过部分保护，可触发截图、录屏等内置操作。WebKit 的带回复消息处理器在指定脚本环境的所有 frame 中注册。〔W2〕</p><p class="refs">App/ToolCommandDispatcher.swift:55–91<br>App/ToolModel.swift:215–232,253–277</p></div>
+<div><h3>原生层逐次校验，插件没有通用执行权</h3><p>从宿主对象确定安装实例和会话，校验 WebView、主 frame、已提交入口、版本、权限、参数和频率。展示真实插件名和本次变更，再核对会话才执行。禁止传入他人 ID、任意 Swift 方法、菜单来源、Shell、Node 或通用文件路径。</p></div></div>
+<div class="split"><div><h3><span class="tag nope">P0</span> 本地页面仍可能发起网络请求</h3><p>自定义协议无法接管 HTTPS。内存数据仓只说明站点数据存储方式。不同内容环境共享 DOM。进程分离也不保证每个插件独占一个进程。〔W1–W3〕</p><p class="refs">WebProbe.swift:52–75<br>本机 WebKit.framework/Headers/WKWebViewConfiguration.h:110</p></div>
+<div><h3>默认限制联网，首版只装可信私有包</h3><p>每实例独立配置与内存数据仓。仅从本包资源表返回内容，原生响应头强制 CSP。叠加 WKContentRuleList、导航和弹窗策略，拒绝下载、文件选择及媒体权限。用受控接收端复核网络路径，无法确认前不宣称系统级断网。</p></div></div>
+<div class="split"><div><h3><span class="tag warn">P1</span> 升级、停用与异常可能留下旧任务</h3><p>通知的撤销是异步操作。资源加载被取消后继续回调也存在异常风险。现有应用安装前后会核对阻塞状态。〔N1、W3〕</p><p class="refs">App/OnlineUpdateController.swift:226–229,249–259<br>App/ToolModel.swift:135–153</p></div>
+<div><h3>一次只切换一个有效版本</h3><p>按实例串行变更，先持久化目标版本和待清理清单。切页销毁会话、移除消息处理器、取消资源任务。停用撤销权限及待发提醒并回查。清理失败保留记录，下次启动继续。异常循环退回设置，提供禁用全部插件的启动方式。</p></div></div>
+<div class="tbl compact"><table><thead><tr><th>动作</th><th>入口、数据与信任</th><th>待发提醒</th></tr></thead><tbody>
+<tr><td>安装</td><td>临时目录限量展开。拒绝绝对路径、越界路径、符号链接、大小写冲突、重复 ID 和超大包。先校验再确认，安装时不运行 JS。</td><td>初次为零。安装同意与系统通知权限分开。</td></tr>
+<tr><td>切页或关窗</td><td>撤销当前网页会话，销毁视图或受控回收；已确认数据保留。</td><td>保持。宿主退出后也只依赖已登记的系统请求。</td></tr>
+<tr><td>更新</td><td>仅手动更新。哈希只识别内容变化，无法证明作者。未签名同 ID 包拒绝静默覆盖，须明确选定旧实例、核对来源和能力差异。失败恢复旧版与数据快照。</td><td>新增权限须重新同意；旧规则不作隐式扩权，成功后按差异替换。</td></tr>
+<tr><td>停用或卸载</td><td>移除入口，停用保留设置，重新启用需重认计划。卸载明确提供「一并删除数据」，如保留则隔离旧数据，重装不自动继承。</td><td>只取消该安装实例的请求。回查为空才标记完成，不能撤回已响的声音。</td></tr>
+</tbody></table></div>
+<p class="fine">分发假设为现有源码及本机签名渠道。不要更改主程序的库校验，也不要写进已签名的应用包。若要上 Mac App Store，另行核对审核规则 2.4.5、2.5.2 和 4.7，尤其原生 API 暴露、用户同意及插件治理。这里没有作过审承诺。〔A1、A4〕</p></section>
+<section><h2><span class="no">8</span>上课铃真正的难点是怎样响</h2>
+<div class="grid"><article><small>建议首版 · 教师个人提醒</small><h3>每周课表交给系统</h3><p>用户确认整张计划后，按需申请通知和声音。以安装实例、规则 ID、星期生成稳定通知标识，使用 UNCalendarNotificationTrigger。前台使用 willPresent 明确展示策略。建议确认后显示下一次时间和声音设置，提供测试提醒。〔N1–N3〕</p></article>
+<article><small>另立验收 · 指定教室铃声</small><h3>先测投屏和音频输出，再承诺可靠性</h3><p>系统允许镜像、共享屏幕或显示器睡眠时暂停通知。专注模式、声音开关、输出设备也需核实。若必须播放指定音频，可另测宿主驻留且 Mac 清醒时的受控播放，不自动改音量、阻止睡眠或同时触发两条声音通路。〔N3〕</p></article></div>
+<div class="tbl compact"><table><thead><tr><th>边界条件</th><th>推荐处理与验收口径</th></tr></thead><tbody>
+<tr><td>自定义声音</td><td>首版默认提示音。苹果要求通知音频短于 30 秒、采用支持的编码并放在指定位置。不可假定插件目录里的 MP3 能直接使用。本机非沙箱分发还要单独验证资源解析。〔N3〕</td></tr>
+<tr><td>改课表、休眠与重启</td><td>生成期望请求，与系统待发列表比对。同标识替换，删除失效项，只补未来任务。宿主不主动补响过期课程；系统延迟送达、跨时区、改时钟和唤醒后的表现须实测。〔N1〕</td></tr>
+<tr><td>单双周、法定假期</td><td>每周重复无法表达调休。未来增设批量一次性事件接口，插件生成有限日期，宿主审核排程，明确显示覆盖截止日。退出后不能假设网页会自动续排。</td></tr>
+<tr><td>权限撤销与部分成功</td><td>被拒绝时保留课表草稿，显示「未生效」。区分计划已登记、系统已展示和教师听到三种结果。用学校实际投影、蓝牙及内置音箱测试，禁用后检查其他插件不受影响。</td></tr>
+</tbody></table></div></section>
+<section><h2><span class="no">9</span>成熟平台有哪些做法值得借用</h2>
+<div class="tbl"><table><thead><tr><th>参考对象</th><th>借鉴的设计</th><th>XTools 需要另做的判断</th></tr></thead><tbody>
+<tr><td>uTools</td><td>本地 HTML 入口与插件清单，用户确认定时任务。8.0.0 更新记录列出定时能力。〔P1〕</td><td>它会回调插件。上课铃可让宿主直接安排通知，减少后台运行网页的需要。首版不开放 Node preload。</td></tr>
+<tr><td>VS Code</td><td>从清单读取 commands、views、viewsContainers 等贡献项。〔P2〕</td><td>插件声明入口位置的方式值得借用。官方说明扩展宿主与应用权限相同，独立进程本身不能代表最小权限。</td></tr>
+<tr><td>Raycast</td><td>清单描述命令和偏好。公开的 Pomodoro 示例同时有菜单栏和页面命令。〔P3〕</td><td>借用可发现性与 API 边界。其运行时含独立 Node 子进程和工作线程，当前无需引入这套运行环境。</td></tr>
+<tr><td>Hammerspoon</td><td>区分已安装、已加载和主动使用的 Spoon。〔P4〕</td><td>把安装、启用和页面加载分开。首版不开放脚本自动化的广泛系统能力。</td></tr>
+</tbody></table></div>
+<details><summary>维护状况与证据索引 · 可离线查阅</summary>
+<p>GitHub GraphQL 查询于 2026-12-15。三个仓库均未归档。星标仅反映查询时的关注度，不计入技术评分。仓库授权信息不代表商业应用整体的许可证。没有引入这些项目作为运行时依赖。</p>
+<div class="tbl"><table><thead><tr><th>公开仓库</th><th>星标 / 许可</th><th>默认分支最近提交 · UTC</th><th>最近 Release</th></tr></thead><tbody>
+<tr><td>microsoft/vscode</td><td>194,354 · MIT</td><td>12-15 · ace7c90</td><td>1.150.0 · 12-09</td></tr>
+<tr><td>raycast/extensions</td><td>7,899 · MIT</td><td>12-15 · 0a59368</td><td>仓库无 latestRelease</td></tr>
+<tr><td>Hammerspoon/hammerspoon</td><td>16,561 · MIT</td><td>11-22 · f392895</td><td>1.1.1 · 02-26</td></tr>
+</tbody></table></div>
+<p class="fine">uTools 按官网开发文档与更新日志核查，未按开源宿主估算维护情况。Raycast 扩展仓活跃度不等于主程序开放程度。其变更日志有 Node / React 运行时升级记录。建议让插件协议版本独立于应用版本，本次不假定跨版本永远兼容。</p>
+<div class="tbl"><table><thead><tr><th>编号</th><th>官方文档题名、路径或源码版本</th></tr></thead><tbody>
+<tr><td>P1</td><td>uTools 开发者文档 · 插件应用架构、plugin.json 配置说明、定时任务 requestSchedule 和 onScheduleTrigger；官网更新日志 v8.0.0。</td></tr>
+<tr><td>P2</td><td>VS Code Extension API · Contribution Points、Extension Host、Extension runtime security。microsoft/vscode @ ace7c90 · extensions/git/package.json:74–75,1221。</td></tr>
+<tr><td>P3</td><td>Raycast Developers · Manifest、Security、Changelog。raycast/extensions @ 0a59368 · extensions/pomodoro/package.json:38–59,255–269。</td></tr>
+<tr><td>P4</td><td>Hammerspoon · hs.spoons。Hammerspoon/hammerspoon @ f392895 · extensions/spoons/spoons.lua:148–160,201–211,236–240。</td></tr>
+<tr><td>W1</td><td>Apple WebKit · WKURLSchemeHandler、setURLSchemeHandler(_:forURLScheme:)、WKWebsiteDataStore.nonPersistent()、webViewWebContentProcessDidTerminate(_:)。</td></tr>
+<tr><td>W2</td><td>Apple WebKit · WKScriptMessageHandlerWithReply、addScriptMessageHandler(_:contentWorld:name:)、WKFrameInfo.isMainFrame、WKContentWorld。</td></tr>
+<tr><td>W3</td><td>WKContentRuleList、WKNavigationDelegate、WKUIDelegate、WKURLSchemeHandler.webView(_:stop:)。WebKit Blog · App-Bound Domains。W3C · Content Security Policy Level 3。</td></tr>
+<tr><td>N1</td><td>Apple UserNotifications · Scheduling a notification locally from your app、UNCalendarNotificationTrigger、UNNotificationRequest.identifier、removePendingNotificationRequests(withIdentifiers:)。</td></tr>
+<tr><td>N2</td><td>Apple · Asking permission to use notifications、UNUserNotificationCenterDelegate.userNotificationCenter(_:willPresent:withCompletionHandler:)。</td></tr>
+<tr><td>N3</td><td>Apple · UNNotificationSound、Mac 上的“通知”设置（mh40583）、在 Mac 上设置专注模式（mchl613dc43f）。</td></tr>
+<tr><td>A1</td><td>Apple · Disable Library Validation Entitlement、Notarizing macOS software before distribution / Notarize plug-ins。仓库 README.md:86–107、Scripts/sign-code.sh:3–5。</td></tr>
+<tr><td>A2</td><td>Apple · ExtensionKit、Building an app extension to support a host app、AppExtensionPoint。最后一项标注 macOS 26+，不能直接覆盖当前 14+ 基线，需要核对较早接口。</td></tr>
+<tr><td>A3</td><td>Apple · XPC、App Sandbox、JavaScriptCore JSExport。进程间通信、系统沙箱和导出方法列表是三项独立控制。</td></tr>
+<tr><td>A4</td><td>Apple · App Review Guidelines §§ 2.4.5、2.5.2、4.7。分发方式有变化时应重新核查。</td></tr>
+</tbody></table></div></details></section>
+<section><h2><span class="no">10</span>从样例走到可发布的私有插件</h2>
+<div class="grid three"><article><small>PHASE 0 · 验证风险</small><h3>先证明自由页面可控</h3><p>已完成样例加载、桥和日期计算。下一步在最低系统和当前系统验证模块资源、键盘焦点、内存释放与崩溃恢复。用受控端点覆盖图片、表单、WebSocket、WebRTC、DNS 与本机访问。失败时限制试用范围。</p></article>
+<article><small>PHASE 1 · 最小闭环</small><h3>用同一构建安装两个包</h3><p>接通本地导入、侧栏、管理和授权。验收零插件无额外分组和页面实例；两个包无需改宿主即可使用。测试损坏包、同 ID、激活时停用、更新失败回滚和异常重启。</p></article>
+<article><small>PHASE 2 · 开放给作者</small><h3>让第三人独立做出第三个包</h3><p>交付 JSON Schema、类型声明、模板、离线校验器和错误码。换一名作者只读规范开发独立工具。按真实需求再讨论签名分发、联网权限、可调用动作和公开目录。</p></article></div>
+<details><summary>进入实现阶段后的回归清单</summary><p>先用新增用例证明旧宿主缺少插件能力，再实现。保留原有 <code>./test.sh</code>、<code>./Scripts/verify-workflows.sh</code>、<code>./build.sh</code>。此次未执行产品构建或回归。</p>
+<p>回归原有四组顺序、⌘K 首屏五项和固定项、紧凑窗口 808×568、深浅外观、截图回跳、Finder 打开文件和升级待机。新测插件弹窗取消、切页后迟到的消息、恶意资源路径、跨实例读写、连续切换 50 次后残留的 WebView、拒绝通知后不伪报成功、停用撤销和崩溃恢复。验证临时与持久签名下升级后的授权。</p>
+<p class="refs">Scripts/ExperienceTests/Input.swift:85–112 · Scripts/ExperienceTests/Workbench.swift:18–35 · README.md:109–116</p></details></section>
+<section><h2><span class="no">11</span>两处值得保留的现有设计</h2>
+<div class="grid good"><article><h3>固定的内置工具组织方式</h3><p>原有类型和搜索历史继续可用。用户没装插件时，左侧没有空分组，工作台启动也无需创建网页。</p><p class="refs">App/ControlCenter.swift:59–81 · App/QuickActions.swift:22–37</p></article><article><h3>菜单栏驻留与原生授权</h3><p>常驻服务可管理计划、回查与错误提示，用户在需要功能时才授权。保留用户对登录启动的控制。</p><p class="refs">App/main.swift:422–460 · App/ToolModel.swift:414–423</p></article></div></section>
+<section id="choices"><h2><span class="no">12</span>首版还有两个产品选择</h2>
+<div class="decisions"><article><small>分发边界</small><h3>只给自己和同事装，还是面向陌生人？</h3><p><b>建议先做可信私有包。</b> 只需本地安装与手动升级。若要面向陌生人，增加开发者身份、签名、审核、撤销与应急处置后再放开。</p></article>
+<article><small>提醒目标</small><h3>给老师个人提醒，还是给全班打铃？</h3><p><b>建议先验证个人提醒。</b> 若教师投屏时全班必须听到指定铃声，把真实音响、睡眠和故障恢复测试提前到第一轮；这会改变调度与音频设计。</p></article></div></section>
+<footer>技术调研与独立验证 · 2026-12-15 · 代码基线 7f23f491db7821a6ae5f85ce74a03422ecc68d25。本文的包后缀、接口名、配额与安装流程均为草案。当前 XTools 尚不能安装这些样例。离线页不读写应用数据。</footer>
+</div>
+<script>
+'use strict';
+const packages = {"bell": {"html": "\u003c!doctype html>\n\u003chtml lang=\"zh-CN\">\u003chead>\u003cmeta charset=\"UTF-8\">\u003cmeta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\u003ctitle>上课铃\u003c/title>\u003clink rel=\"stylesheet\" href=\"style.css\">\u003c/head>\n\u003cbody>\n\u003cmain>\n\u003ch1>我的课程表\u003c/h1>\u003cp>每周重复 · 上海时间 · 系统提示音\u003c/p>\n\u003cdiv id=\"days\" aria-label=\"重复日\">\u003c/div>\n\u003clabel>第一节上课\u003cinput type=\"time\" value=\"08:00\" id=\"start\">\u003c/label>\n\u003clabel>第一节下课\u003cinput type=\"time\" value=\"08:45\" id=\"end\">\u003c/label>\n\u003cdiv class=\"bar\">\u003cbutton id=\"apply\">预览并开启提醒\u003c/button>\u003cbutton id=\"clear\">清除提醒\u003c/button>\u003c/div>\n\u003cp id=\"result\" role=\"status\">正在读取计划…\u003c/p>\n\u003c/main>\n\u003cscript src=\"app.js\">\u003c/script>\n\u003c/body>\u003c/html>\n", "css": "*{box-sizing:border-box}body{margin:0;font:14px/1.5 system-ui;color:#193d39;background:#f6fbf9}main{max-width:560px;margin:auto;padding:20px 22px}\nh1{font-size:22px;margin:0}p{font-size:13px;color:#476b64;margin:4px 0 14px}\nbutton,input{color:inherit;font:inherit;border:1px solid #cfdfda;border-radius:8px;padding:6px 9px;background:#fff;cursor:pointer}\n#days{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;margin-bottom:10px}\n#days button{padding:6px 0}#days [aria-pressed=true]{background:#d5eee5;color:#095848;border-color:#a6dbcd;font-weight:600}\nlabel{display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid #dce9e4}\ninput{cursor:text;font-size:16px;font-variant-numeric:tabular-nums}\n.bar{display:flex;gap:8px;margin:15px 0 7px}#apply{background:#116953;color:#fff;border-color:#116953;font-weight:600}\nbutton:hover{filter:brightness(.94)}#result{margin-bottom:0}button:disabled{opacity:.45}\n@media(max-width:390px){main{padding:15px 12px}.bar button{font-size:13px}}\n", "js": "'use strict';\nconst el = id => document.getElementById(id);\nconst call = (method, params = {}) =>\n  window.webkit.messageHandlers.xtools.postMessage({ v: 1, method, params });\nconst keys = ['start','end'];\nconst labels = ['第一节上课','第一节下课'];\nconst statusText = text => { el('result').textContent = text; };\nconst dayButtons = [...'一二三四五六日'].map((label, i) => {\n  const button = document.createElement('button');\n  button.textContent = label;\n  button.setAttribute('aria-label', '周' + label);\n  button.setAttribute('aria-pressed', String(i \u003c 5));\n  button.onclick = () => button.setAttribute('aria-pressed', String(button.getAttribute('aria-pressed') !== 'true'));\n  el('days').append(button);\n  return button;\n});\nasync function sync(clear) {\n  const days = dayButtons.flatMap((b,i) => b.getAttribute('aria-pressed') === 'true' ? [i+1] : []);\n  if (!clear && (!days.length || !el('start').value || !el('end').value || el('start').value >= el('end').value)) {\n    statusText('请选重复日，并让下课时间晚于上课时间。'); return;\n  }\n  const rules = clear ? [] : keys.map((id,i) => ({id, days, at:el(id).value, title:labels[i]}));\n  el('apply').disabled = el('clear').disabled = true;\n  try {\n    const result = await call('weekly.replace', {zone:'Asia/Shanghai',rules});\n    statusText(result.count ? '已记录每周 ' + result.count + ' 次提醒。' : '已清除本插件的提醒。');\n  } catch (error) { statusText('未变更 · ' + error.message); }\n  finally { el('apply').disabled = el('clear').disabled = false; }\n}\nel('apply').onclick = () => sync(false);\nel('clear').onclick = () => sync(true);\n(async () => {\n  try {\n    const {rules:active, draft=[]} = await call('weekly.list'); const rules = active.length ? active : draft;\n    if (rules.length) {\n      for (const r of rules) { if (keys.includes(r.id)) el(r.id).value = r.at; }\n      dayButtons.forEach((b,i) => b.setAttribute('aria-pressed', String(rules[0].days.includes(i+1))));\n    }\n    statusText(active.length ? '已读取保存的计划。' : '尚未开启提醒。');\n  } catch (error) { statusText('请在支持该接口的宿主中打开。'); }\n})();\n", "m": {"schemaVersion": 1, "apiVersion": 1, "id": "example.class-bell", "version": "1.0.0", "name": "上课铃", "sidebar": {"icon": "bell"}, "entry": "index.html", "capabilities": ["notifications.weekly"]}}, "palette": {"html": "\u003c!doctype html>\n\u003chtml lang=\"zh-CN\">\u003chead>\u003cmeta charset=\"UTF-8\">\u003cmeta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\u003ctitle>灵感配色\u003c/title>\u003clink rel=\"stylesheet\" href=\"style.css\">\u003c/head>\n\u003cbody>\u003cmain>\u003ch1>灵感配色\u003c/h1>\u003cp>点选色块锁定颜色，再试试其他搭配。\u003c/p>\u003cdiv id=\"strip\">\u003c/div>\u003cbutton id=\"refresh\">换一组\u003c/button>\u003c/main>\u003cscript src=\"app.js\">\u003c/script>\u003c/body>\u003c/html>\n", "css": "*{box-sizing:border-box}body{margin:0;background:#fffaf1;color:#3c2e25;font:14px/1.5 system-ui}\nmain{max-width:560px;margin:auto;padding:20px 22px}h1{font-size:22px;margin:0}p{margin:4px 0 18px}\n#strip{display:grid;grid-template-columns:repeat(5,1fr);border-radius:13px;overflow:hidden}\nbutton{font:inherit;cursor:pointer;background:#382e26;border:0;padding:9px 15px;color:#fff;border-radius:8px}\n#strip button{background:#fff;color:inherit;border-radius:0;font:12px/1.6 ui-monospace,monospace;padding:0 0 8px}\n#strip button:focus-visible{outline-offset:-3px}i{display:block;height:128px;margin-bottom:8px}button[aria-pressed=true] i:before{content:\"已锁\";display:inline-block;background:#fff;padding:3px 6px;margin-top:10px;border-radius:20px}\n#refresh{margin-top:20px}button:hover{filter:brightness(.95)}\n@media(max-width:410px){main{padding:15px 10px}#strip button{font-size:10px}}\n", "js": "'use strict';\nconst strip = document.getElementById('strip');\nconst swatches = Array.from({length:5}, () => {\n  const b = document.createElement('button');\n  b.setAttribute('aria-pressed','false');\n  b.onclick = () => b.setAttribute('aria-pressed',String(b.getAttribute('aria-pressed') !== 'true'));\n  strip.append(b);\n  return b;\n});\nfunction paint(initial) {\n  const rgb = initial ? ['#293248','#426762','#e29957','#f2bd92','#eedfcc'] : null;\n  swatches.forEach((b,i) => {\n    if (b.getAttribute('aria-pressed') === 'true') return;\n    const color = rgb ? rgb[i] : '#' + Math.floor(Math.random()*16777216).toString(16).padStart(6,'0');\n    const block = document.createElement('i');\n    block.style.backgroundColor = color;\n    b.replaceChildren(block, color.toUpperCase());\n  });\n}\ndocument.getElementById('refresh').onclick = () => paint(false);\npaint(true);\n", "m": {"schemaVersion": 1, "apiVersion": 1, "id": "example.palette", "version": "1.0.0", "name": "灵感配色", "sidebar": {"icon": "paintpalette"}, "entry": "index.html", "capabilities": []}}};
+const $ = s => document.getElementById(s);
+const installed = new Map();
+let current = '', frame = null, generation = 0;
+function button(name,fn,css='') {
+  const b=document.createElement('button');b.type='button';b.textContent=name;b.onclick=fn;b.className=css;
+  return b;
+}
+function part(tag,txt='',css=''){
+  const n=document.createElement(tag);n.textContent=txt;n.className=css;return n;
+}
+function ask(title,details,yes){
+  return new Promise(resolve=>{
+    if ($('prompt').open) return resolve(false);
+    $('question').textContent=title;$('message').textContent=details;$('approve').textContent=yes;
+    const finish=ok=>{ $('prompt').close();resolve(ok); };
+    $('approve').onclick=()=>finish(true);$('cancel').onclick=()=>finish(false);
+    $('prompt').oncancel=ev=>{ev.preventDefault();finish(false);};$('prompt').showModal();
+  });
+}
+function status(text) {
+  $('event').textContent=text;
+  const n=Array.from(installed.values()).reduce((a,b)=>a+(b.enabled?b.rules.flatMap(r=>r.days).length:0),0);
+  $('count').textContent='每周 '+n+' 次模拟提醒';
+}
+function show(key='',text='先选择一个样例。') {
+  frame=null;current=key;generation++;
+  const side=$('sidebar');side.replaceChildren(part('strong','XTools'),part('div','工作台','built'),part('small','捕获与识别'),part('div','屏幕截图','built'),part('div','屏幕 OCR','built'));
+  const items=Array.from(installed).filter(([,it])=>it.enabled);
+  if(items.length)side.append(part('small','我的插件'));
+  for(const [id,it] of items){
+    const b=button(it.m.name,()=>show(id,'已打开 '+it.m.name));b.setAttribute('aria-current',String(id===current));side.append(b);
+  }
+  let manage=button('通用设置',()=>show('','已关闭网页，保留生效中的计划。'));manage.setAttribute('aria-current',String(!current));side.append(manage);
+  const body=$('body');body.replaceChildren();body.className='';
+  if(!key){
+    $('name').textContent='通用设置 / 插件';$('identity').textContent='演示 · 选择本地插件';
+    body.append(part('h3','本地插件'),part('p','示例包已备好。点击安装，确认后查看左侧的新菜单。'));
+    for(const [id,p] of Object.entries(packages)){
+      const line=part('div','','package'),info=part('div'),ops=part('div','','row');
+      const it=installed.get(id);
+      info.append(part('b',p.m.name+'　'+p.m.version),part('p',p.m.capabilities.length?'每周提醒 · 修改前确认':'纯本地计算 · 无宿主权限'));
+      if(!it)ops.append(button('安装'+p.m.name,async()=>{
+        if(!await ask('安装「'+p.m.name+'」？','演示包 · '+p.m.id+'\n'+(p.m.capabilities.length?'插件可以请求每周提醒，安装时不会开启。':'未申请任何原生能力。')+'\n来源由用户确认，只安装信任的插件。','安装并打开'))return;
+        installed.set(id,{m:p.m,enabled:true,rules:[]});show(id,'已新增菜单「'+p.m.name+'」。');
+      },'prime'));
+      else{
+        if(it.enabled)ops.append(button('打开',()=>show(id,'已打开 '+p.m.name)));
+        ops.append(button(it.enabled?'停用':'启用',()=>{
+          it.enabled=!it.enabled; if(!it.enabled){ it.draft=it.rules; it.rules=[]; }
+          show(it.enabled?id:'',it.enabled?(it.m.capabilities.length?'已恢复入口，需重新确认提醒。':'已恢复入口。'):'已停用 '+p.m.name+'，菜单及待发提醒已撤销。');
+
+        }));
+        ops.append(button('卸载',async()=>{
+          if(await ask('卸载「'+p.m.name+'」？','演示将移除入口和本插件全部临时数据。','卸载')){
+            installed.delete(id);show('','已卸载 '+p.m.name+'。');
+          }
+        }));
+      }
+      line.append(info,ops);body.append(line);
+    }
+  } else {
+    const p=packages[key],it=installed.get(key);
+    $('name').textContent=p.m.name;$('identity').replaceChildren(part('span',p.m.id+'　'),button('管理插件',()=>show('','已关闭网页，保留生效中的计划。')));
+    body.className='live';
+    const iframe=document.createElement('iframe');iframe.title=p.m.name+'演示';iframe.setAttribute('sandbox','allow-scripts');
+    const shim = '(' + function(){
+      let n=0;const pending=new Map();
+      window.addEventListener('message',ev=>{
+        if(ev.source!==parent || !ev.data || !pending.has(ev.data.id))return;
+        const {resolve,reject}=pending.get(ev.data.id);pending.delete(ev.data.id);
+        if(ev.data.error)reject(new Error(ev.data.error));else resolve(ev.data.value);
+      });
+      window.webkit={messageHandlers:{xtools:{postMessage(msg){
+        return new Promise((resolve,reject)=>{pending.set(++n,{resolve,reject});parent.postMessage({kind:'demo',id:n,msg},'*');});
+      }}}};
+    }.toString()+')();';
+    iframe.srcdoc=p.html.replace('<link rel="stylesheet" href="style.css">','<style>'+p.css+'</style>').replace('<script src="app.js"><\/script>','<script>'+shim+'\n'+p.js+'<\/script>');
+    frame=iframe;body.append(frame);
+  }
+  status(text);
+}
+window.addEventListener('message',async ev=>{
+  if(!frame || ev.source!==frame.contentWindow || ev.data?.kind!=='demo')return;
+  const session=generation, it=installed.get(current), {id,msg}=ev.data;
+  const reply=(value,error)=>{if(generation===session && it.enabled) ev.source.postMessage({id,value,error},'*')};
+  if(!it.enabled||msg?.v!==1||!it.m.capabilities.includes('notifications.weekly'))return reply(null,'未授权');
+  if(msg.method==='weekly.list')return reply({rules:it.rules, draft:it.draft||[]});
+  if(msg.method!=='weekly.replace')return reply(null,'不支持的操作');
+  const rules=msg.params.rules,n=rules.flatMap(r=>r.days).length;
+  if(n>48)return reply(null,'超出试验配额');
+  const summary=rules.map(r=>r.at+'　'+r.title+' · 周'+r.days.map(d=>'一二三四五六日'[d-1]).join('、')).join('\n');
+  const ok=await ask('XTools · '+it.m.name,(n?'每周 '+n+' 次 · 上海时间\n'+summary:'清除这个插件的所有提醒？')+'\n仅演示确认过程，不会设置系统通知。',n?'允许本次计划':'确认清除');
+  if(!ok)return reply(null,'已取消');
+  if(session!==generation || !it.enabled)return;
+  it.rules=rules;it.draft=[];status(n?'已确认本次计划，切换插件后仍保留。':'已清除本插件的提醒。');reply({count:n});
+});
+$('reset').onclick=()=>{installed.clear();show('','演示已重置。')};
+show();
+
+</script>
+</body></html>

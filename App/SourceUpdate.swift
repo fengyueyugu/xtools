@@ -25,9 +25,11 @@ enum GitHubSourceUpdate {
     }
 
     static func buildNumber(_ version: String) -> Int? {
-        guard version.hasPrefix("0.2."), let patch = Int(version.dropFirst(4)),
-              (1...9999).contains(patch), version == "0.2.\(patch)" else { return nil }
-        return 20_000 + patch
+        let parts = version.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 3, let minor = Int(parts[1]), let patch = Int(parts[2]),
+              (2...9999).contains(minor), (1...9999).contains(patch),
+              version == "0.\(minor).\(patch)" else { return nil }
+        return minor * 10_000 + patch
     }
 
     static func driver(script: URL, requireClosed: Bool = false) -> SourceUpdateDriver {
