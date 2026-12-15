@@ -5,7 +5,7 @@
 要做的事很简单。为一个用户提供一个独立的网页工具，交付完整页面、源码和一个可重新安装的 `.xtplugin` 包。安装后，XTools 从清单创建「用户自定义 → 插件名称」和 ⌘K 搜索入口。插件未打开时不会运行网页。侧栏默认展示最近安装或更新的 3 项，最多置顶 2 项。全部插件可在「通用设置 → 插件管理」查看和管理，侧栏分组标题旁也有管理入口。
 
 - [灵感配色](examples/palette/) 用纯前端代码实现锁定色块和随机换色，不需要宿主权限。
-- [上课铃](examples/class-bell/) 演示每周提醒、用户确认和提醒清除。
+- [上课铃](examples/class-bell/) 演示每周提醒、自定义 MP3 铃声、试听、用户确认和提醒清除。
 - [打包工具](xtplugin.py) 只使用 Python 标准库。优先使用提示词给出的本机配套版本。
 
 ## 1. 给 Codex、Antigravity 等本机 Agent 的任务
@@ -82,7 +82,7 @@ document.getElementById("show").addEventListener("click", () => {
 - 引用包内相对路径，使用普通外部 JS，框架项目可构建成一个本地 IIFE 入口。不要用内联脚本、内联事件属性、eval、CDN、远程资源、子框架、外部导航、动态路由、开发服务器或给资源 URL 加查询串。读取静态数据可在构建时打进 JS。页面内切换用自己的状态管理。
 - 资源路径每段以英文字母、数字或下划线开头，后续可加点和短横线。用斜线分隔，总长最多 160 字节。拒绝符号链接、路径越界、大小写冲突、加密包、其他 HTML 入口和可执行文件。
 - 除入口与清单外，文件扩展名限 `js css json png jpg jpeg webp gif woff woff2`，使用小写。文本采用 UTF-8。含清单最多 128 个文件，解包合计不超过 8 MiB，清单不超过 16 KiB。
-- 宿主限制联网、弹窗、文件选择和媒体权限，未提供网络、Shell、Node、任意文件读写、截图、录屏、辅助功能或全局键盘接口。只安装可信来源的私人插件。网页限制不能替代完整的系统安全隔离。
+- 宿主限制联网、弹窗、网页文件选择和媒体权限，未提供网络、Shell、Node、任意文件读写、截图、录屏、辅助功能或全局键盘接口。提醒类插件如需自定义铃声，使用下文 `notifications.weekly` 提供的宿主受控音频接口，不要用 `<input type="file">` 或网页 `<audio>`。只安装可信来源的私人插件。网页限制不能替代完整的系统安全隔离。
 
 ## 3. 调用宿主
 
@@ -111,11 +111,11 @@ await call("storage.remove", { key: "theme" })
 仅针对个人每周重复提醒。打开页面时先读取，用户点击保存后再提交。XTools 展示原生确认框，必要时申请系统通知权限。不要自动提交或模拟用户同意。
 
 ```javascript
-async function saveSchedule() {
+async function saveSchedule(bellSoundId = null) {
   const { count } = await call("weekly.replace", {
     zone: "Asia/Shanghai",
     rules: [
-      { id: "start", days: [1,2,3,4,5], at: "08:00", title: "第一节上课" },
+      { id: "start", days: [1,2,3,4,5], at: "08:00", title: "第一节上课", sound: bellSoundId },
       { id: "end", days: [1,2,3,4,5], at: "08:45", title: "第一节下课" }
     ]
   })
@@ -126,7 +126,14 @@ async function saveSchedule() {
 - `weekly.list` 的参数为空对象，返回 `{ zone, rules, draft }`。rules 是上次确认保存的计划，draft 是停用后保留的草稿。读取不会弹系统权限框。
 - `weekly.replace` 替换本插件整份计划。清空请显式提交 `{ zone: "Asia/Shanghai", rules: [] }`。返回的 count 是每周展开次数。
 - v1 固定上海时间。规则 ID 在本计划内唯一，1–24 个小写字母、数字或短横线。days 为不重复的整数数组，1 代表周一，7 代表周日。at 使用 24 小时 HH:mm。标题用 1–40 个可见字符。每插件最多 48 次每周提醒。
-- 关页后，由 macOS 处理已经登记的本地通知。停用时撤销，重新启用后需再次确认。专注、投屏、声音设置、休眠等会影响送达或声音。不要承诺准点有声，也不要给同一事件叠加网页音频。
+- 规则可选字段 `sound`：省略或传 `null` 时使用系统默认提示音，关页后由 macOS 本地通知触发；传入本插件已导入的音频 ID（形如 `snd-xxxxxxxxxxxx`）时，到点由 XTools 宿主在后台原生播放该音频并弹出带「停止铃声」按钮的浮层（不叠加系统提示音）。
+- 宿主受控自定义铃声接口（同属 `notifications.weekly` 能力，不暴露任何本机文件路径）：
+  - `weekly.sound.pick`（参数 `{}`）：由宿主弹出原生文件选择框导入本地音频（支持 `mp3 / m4a / wav / aiff / caf`，单文件 ≤ 10 MiB、时长 ≤ 10 分钟；每插件最多 8 个、总计 ≤ 32 MiB）。用户取消返回 `null`，成功返回 `{ id, name, duration, bytes }`。
+  - `weekly.sound.list`（参数 `{}`）：返回本插件已导入音频数组。
+  - `weekly.sound.preview`（参数 `{ id }`）：原生试听音频，关闭或切换插件页面时自动停播。
+  - `weekly.sound.stop`（参数 `{}`）：立即停止本插件当前试听或响铃。
+  - `weekly.sound.remove`（参数 `{ id }`）：删除未在当前生效计划中使用的音频。
+- 系统默认提示音受专注、投屏、声音设置和休眠影响；自定义 MP3 铃声不受投屏暂停通知影响，但需要 XTools 保持后台运行且 Mac 未睡眠。停用时撤销定时并保留音频与草稿，重新启用后需再次确认；卸载会一并清理音频文件。不要承诺休眠后准点有声，也不要给同一事件叠加网页音频。
 
 ## 4. 自动打包与安装
 

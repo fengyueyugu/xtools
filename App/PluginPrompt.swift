@@ -1,7 +1,7 @@
 import AppKit
 
 struct PluginPrompt {
-    static let revision = "314a045ff28497fa7b1885e1bf870442f6f6164c"
+    static let revision = "v0.3.3"
     static let repository = "https://github.com/fengyueyugu/xtools"
     static let guide = "\(repository)/blob/\(revision)/docs/plugins/v1/README.md"
     static let examples = "\(repository)/tree/\(revision)/docs/plugins/v1/examples"
@@ -38,11 +38,11 @@ struct PluginPrompt {
             \(raw)
             【原始需求结束】
 
-            请先读官方开发说明和示例，按 v1 支持的能力实现。
-            开发说明  \(Self.guide)
+            请先读本机离线开发说明和示例（以本机版本为准），按 v1 支持的能力实现。
+            离线文档  \(Self.quotedPath(kit)) 下的 README.md、examples/palette/ 和 examples/class-bell/。
+            在线说明  \(Self.guide)
             参考示例  \(Self.examples)/palette
             定时提醒  \(Self.examples)/class-bell
-            离线文档和基础模板位于 \(Self.quotedPath(kit)) 下的 README.md 和 examples/palette/。
 
             1. 在 \(source) 创建独立项目，若目录已存在先确认归属，勿覆盖无关文件。给插件取唯一 ID、简明中文菜单名和图标。用本地 HTML、CSS、JS 设计整个页面与交互，只声明必要能力。需求不能用现有接口实现的部分请明确说明，不能绕过权限。
             2. 校验清单，在浏览器或 WebKit 中验证关键交互、空状态和错误处理。确保不依赖 CDN、远端脚本、内联脚本或开发服务器。

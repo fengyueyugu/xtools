@@ -2,10 +2,21 @@
 <html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>上课铃</title><link rel="stylesheet" href="style.css"></head>
 <body>
 <main>
-<h1>我的课程表</h1><p>每周重复 · 上海时间 · 系统提示音</p>
+<h1>我的课程表</h1><p>每周重复 · 上海时间 · 支持系统提示音或本地 MP3 铃声</p>
 <div id="days" aria-label="重复日"></div>
-<label>第一节上课<input type="time" value="08:00" id="start"></label>
-<label>第一节下课<input type="time" value="08:45" id="end"></label>
+<div class="row">
+  <label for="start">第一节上课</label>
+  <div class="controls"><input type="time" value="08:00" id="start"><select id="start-sound" aria-label="上课铃声"></select></div>
+</div>
+<div class="row">
+  <label for="end">第一节下课</label>
+  <div class="controls"><input type="time" value="08:45" id="end"><select id="end-sound" aria-label="下课铃声"></select></div>
+</div>
+<section class="sounds" aria-label="自定义铃声库">
+  <div class="sounds-head"><strong>自定义铃声</strong><div class="bar-inline"><button id="pick-sound" type="button">选择本地音频…</button><button id="stop-sound" type="button">停止</button></div></div>
+  <ul id="sound-list"></ul>
+  <p class="hint">自定义铃声支持 MP3 / M4A / WAV / AIFF / CAF（≤ 10 MiB、≤ 10 分钟），需保持 XTools 在后台运行且 Mac 未睡眠。</p>
+</section>
 <div class="bar"><button id="apply">预览并开启提醒</button><button id="clear">清除提醒</button></div>
 <p id="result" role="status">正在读取计划…</p>
 </main>

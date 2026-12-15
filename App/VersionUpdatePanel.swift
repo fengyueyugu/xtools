@@ -8,6 +8,7 @@ struct VersionUpdatePanel: View {
     }
 
     private static let releases = [
+        Release(id: "0.3.3", title: "用户插件支持自定义 MP3 铃声", detail: "提醒类插件现可通过宿主安全选择本地 MP3、M4A、WAV、AIFF 或 CAF 音频作为自定义铃声，支持试听、删除和按规则分别绑定。到点由 XTools 后台原生播放并弹出悬浮停止面板，不受投屏暂停通知影响；需保持 XTools 运行且 Mac 未睡眠。"),
         Release(id: "0.3.2", title: "支持跨主版本在线升级", detail: "更新器可以识别 0.4.0、1.0.0、2.0.0 等正式版本，按主版本、次版本和修订号依次比较。保留原有签名校验和防降级检查。"),
         Release(id: "0.3.1", title: "用户插件与鼠标快捷菜单", detail: "从通用设置生成开发提示词，交给本机 AI Agent 制作并安装插件。插件可搜索、置顶、停用和卸载。「用户自定义」分组支持折叠。松开鼠标按键，在 4 秒内往返晃动 6 次可打开快捷菜单，按 Esc 取消框选。"),
         Release(id: "0.2.28", title: "修复玻璃窗口标题栏断层", detail: "手势测试和 Finder 文件传输结果窗口的背景现在覆盖标题栏，调整了窗口高度和内容间距。感谢 Anothers 提交修复。"),

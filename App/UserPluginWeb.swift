@@ -12,6 +12,7 @@ final class PluginWebSession: NSObject, WKURLSchemeHandler, WKNavigationDelegate
     private weak var view: WKWebView?
     private var valid = true
     private var confirming = false
+    private var pickingSound = false
     private var lastBurst = Date.distantPast
     private var calls = 0
     var onError: ((String) -> Void)?
@@ -55,6 +56,7 @@ final class PluginWebSession: NSObject, WKURLSchemeHandler, WKNavigationDelegate
     func invalidate() {
         valid = false
         onError = nil
+        library.reminders.scheduler.stop(pluginID: item.id, previewOnly: true)
         resources.removeAll()
         view?.configuration.userContentController.removeScriptMessageHandler(forName: "xtools", contentWorld: .page)
         view?.navigationDelegate = nil
@@ -185,15 +187,33 @@ final class PluginWebSession: NSObject, WKURLSchemeHandler, WKNavigationDelegate
                 reply(try JSONSerialization.jsonObject(with: data), nil)
                 return
             }
-            guard method == "weekly.replace", Set(params.keys) == ["zone", "rules"], !confirming,
+            if method.hasPrefix("weekly.sound.") {
+                try handleSound(method, params: params, web: web, reply: reply)
+                return
+            }
+            guard method == "weekly.replace", Set(params.keys) == ["zone", "rules"], !confirming, !pickingSound,
                 let zone = params["zone"] as? String, let rules = params["rules"] as? [[String: Any]],
-                rules.allSatisfy({ Set($0.keys) == ["id", "days", "at", "title"] })
+                rules.allSatisfy({ rule in
+                    let keys = Set(rule.keys)
+                    guard keys.isSuperset(of: ["id", "days", "at", "title"]),
+                        keys.isSubset(of: ["id", "days", "at", "title", "sound"])
+                    else { return false }
+                    if let sound = rule["sound"], !(sound is NSNull) {
+                        guard let id = sound as? String, PluginSoundItem.validID(id) else { return false }
+                    }
+                    return true
+                })
             else {
                 throw PluginFailure("提醒请求无效或正在等待确认。")
             }
             let bytes = try JSONSerialization.data(withJSONObject: rules)
             let plan = PluginPlan(zone: zone, rules: try JSONDecoder().decode([PluginReminder].self, from: bytes))
             try plan.validate()
+            let availableSounds = library.reminders.sounds.list(item.id)
+            let soundNames = Dictionary(uniqueKeysWithValues: availableSounds.map { ($0.id, $0.name) })
+            guard plan.customSoundRules.allSatisfy({ $0.sound.map({ soundNames[$0] != nil }) == true }) else {
+                throw PluginFailure("所选铃声不存在或已被移除，请重新选择。")
+            }
             guard let window = web.window, window.isVisible, window.isKeyWindow, window.attachedSheet == nil else {
                 throw PluginFailure("请回到插件窗口再设置提醒。")
             }
@@ -201,16 +221,17 @@ final class PluginWebSession: NSObject, WKURLSchemeHandler, WKNavigationDelegate
             let alert = NSAlert()
             alert.messageText = "允许「\(item.manifest.name)」更改每周提醒？"
             alert.informativeText = "\(item.id) · 将替换这个插件的原有计划。"
-            if plan.rules.count <= 4 {
-                alert.informativeText += "\n\n" + plan.summary
+            let summaryText = plan.summary(soundNames: soundNames)
+            if plan.rules.count <= 4 && !plan.hasCustomSound {
+                alert.informativeText += "\n\n" + summaryText
             } else {
-                let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 360, height: 170))
+                let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 390, height: 175))
                 let text = NSTextView(frame: scroll.bounds)
                 text.isEditable = false
                 text.isVerticallyResizable = true
                 text.autoresizingMask = [.width]
                 text.textContainer?.widthTracksTextView = true
-                text.string = plan.summary
+                text.string = summaryText
                 text.font = .systemFont(ofSize: 13)
                 scroll.documentView = text
                 scroll.hasVerticalScroller = true
@@ -235,5 +256,77 @@ final class PluginWebSession: NSObject, WKURLSchemeHandler, WKNavigationDelegate
                 }
             }
         } catch { reply(nil, error.localizedDescription) }
+    }
+
+    private func handleSound(
+        _ method: String, params: [String: Any], web: WKWebView,
+        reply: @escaping (Any?, String?) -> Void
+    ) throws {
+        switch method {
+        case "weekly.sound.list":
+            guard params.isEmpty else { throw PluginFailure("铃声列表请求参数无效。") }
+            reply(library.reminders.sounds.list(item.id).map(\.payload), nil)
+        case "weekly.sound.preview":
+            guard Set(params.keys) == ["id"], let soundID = params["id"] as? String,
+                PluginSoundItem.validID(soundID)
+            else { throw PluginFailure("试听参数无效。") }
+            try library.reminders.scheduler.preview(soundID: soundID, pluginID: item.id)
+            reply(true, nil)
+        case "weekly.sound.stop":
+            guard params.isEmpty else { throw PluginFailure("停止试听参数无效。") }
+            library.reminders.scheduler.stop(pluginID: item.id, previewOnly: false)
+            reply(true, nil)
+        case "weekly.sound.remove":
+            guard Set(params.keys) == ["id"], let soundID = params["id"] as? String,
+                PluginSoundItem.validID(soundID)
+            else { throw PluginFailure("删除铃声参数无效。") }
+            guard !library.reminders.isSoundInUse(soundID, for: item.id) else {
+                throw PluginFailure("该铃声正用于已启用的提醒，请先更改或清除对应提醒。")
+            }
+            library.reminders.scheduler.stop(pluginID: item.id, previewOnly: false)
+            try library.reminders.sounds.remove(soundID: soundID, for: item.id)
+            reply(true, nil)
+        case "weekly.sound.pick":
+            guard params.isEmpty, !pickingSound, !confirming else {
+                throw PluginFailure("铃声选择请求无效或已有弹窗正在处理。")
+            }
+            guard let window = web.window, window.isVisible, window.isKeyWindow, window.attachedSheet == nil else {
+                throw PluginFailure("请回到插件窗口再选择音频。")
+            }
+            pickingSound = true
+            let panel = NSOpenPanel()
+            panel.title = "选择自定义铃声"
+            panel.message = "为「\(item.manifest.name)」选择本地音频（MP3 / M4A / WAV / AIFF / CAF，≤ 10 MiB、≤ 10 分钟）。"
+            panel.prompt = "使用此音频"
+            panel.canChooseFiles = true
+            panel.canChooseDirectories = false
+            panel.allowsMultipleSelection = false
+            panel.allowedContentTypes = PluginSoundItem.allowedContentTypes
+            panel.beginSheetModal(for: window) { [weak self] response in
+                guard let self else {
+                    reply(nil, "插件已关闭。")
+                    return
+                }
+                Task { @MainActor in
+                    defer { self.pickingSound = false }
+                    guard self.isActive else {
+                        reply(nil, "插件会话已失效。")
+                        return
+                    }
+                    guard response == .OK, let url = panel.url else {
+                        reply(NSNull(), nil)
+                        return
+                    }
+                    do {
+                        let sound = try self.library.reminders.sounds.importFile(
+                            from: url, for: self.item.id,
+                            validator: { try self.library.reminders.scheduler.player.validate(fileAt: $0) })
+                        reply(sound.payload, nil)
+                    } catch { reply(nil, error.localizedDescription) }
+                }
+            }
+        default:
+            throw PluginFailure("不支持的铃声接口。")
+        }
     }
 }

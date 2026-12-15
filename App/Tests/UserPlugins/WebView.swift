@@ -96,7 +96,72 @@ import WebKit
                     try{await window.webkit.messageHandlers.xtools.postMessage(bad);return 'oops'}catch{return 'invalid'}
                     """)
                 precondition(invalid == "invalid")
+                // Verify custom sound bridge: list, preview, stop, unknown sound rejection, and remove.
+                let wavFixture = home.appending(path: "web-bell-test.wav")
+                try AudioFixtures.writeValidWAV(to: wavFixture)
+                let imported = try library.reminders.sounds.importFile(
+                    from: wavFixture, for: item.id,
+                    validator: { try SystemPluginAudioPlayer.validateDuration(fileAt: $0) })
+                let soundFlow = try await js(
+                    """
+                    const call=(method,params={})=>window.webkit.messageHandlers.xtools.postMessage({v:1,method,params});
+                    const list=await call('weekly.sound.list');
+                    if(!Array.isArray(list) || list.length!==1 || list[0].id!=='\(imported.id)' || 'path' in list[0]) return 'bad-list';
+                    await call('weekly.sound.preview',{id:'\(imported.id)'});
+                    await call('weekly.sound.stop');
+                    try{await call('weekly.replace',{zone:'Asia/Shanghai',rules:[{id:'a',at:'08:00',days:[1],title:'测试',sound:'snd-000000000000'}]});return 'accepted-missing';}catch{}
+                    return 'ready';
+                    """)
+                precondition(soundFlow == "ready", "自定义铃声桥接失败: \(soundFlow)")
+                // Bind sound to an active rule and confirm remove is rejected while in use.
+                try await library.reminders.replace(
+                    PluginPlan(
+                        zone: "Asia/Shanghai",
+                        rules: [PluginReminder(id: "bound", days: [1], at: "08:00", title: "上课", sound: imported.id)]),
+                    for: item.id, name: item.manifest.name, isCurrent: { true })
+                let removeFlow = try await js(
+                    """
+                    const call=(method,params={})=>window.webkit.messageHandlers.xtools.postMessage({v:1,method,params});
+                    try{await call('weekly.sound.remove',{id:'\(imported.id)'});return 'removed-in-use';}catch{}
+                    return 'blocked-in-use';
+                    """)
+                precondition(removeFlow == "blocked-in-use", "绑定中的铃声不应允许删除: \(removeFlow)")
+                try await library.reminders.replace(.empty, for: item.id, name: item.manifest.name, isCurrent: { true })
+                let previewAndRemove = try await js(
+                    """
+                    const call=(method,params={})=>window.webkit.messageHandlers.xtools.postMessage({v:1,method,params});
+                    await call('weekly.sound.preview',{id:'\(imported.id)'});
+                    return 'previewing';
+                    """)
+                precondition(previewAndRemove == "previewing")
+                let imported2 = try library.reminders.sounds.importFile(
+                    from: wavFixture, for: item.id,
+                    validator: { try SystemPluginAudioPlayer.validateDuration(fileAt: $0) })
+                let removed = try await js(
+                    """
+                    const call=(method,params={})=>window.webkit.messageHandlers.xtools.postMessage({v:1,method,params});
+                    await call('weekly.sound.remove',{id:'\(imported2.id)'});
+                    const left=await call('weekly.sound.list');
+                    return left.length===1 && left[0].id==='\(imported.id)' ? 'ok' : 'fail';
+                    """)
+                precondition(removed == "ok", "解绑后 JS 删除铃声失败: \(removed)")
+                // Re-start preview right before invalidate() to verify page teardown stops playback.
+                _ = try await js(
+                    """
+                    await window.webkit.messageHandlers.xtools.postMessage({v:1,method:'weekly.sound.preview',params:{id:'\(imported.id)'}});
+                    return 'ok';
+                    """)
+                session.invalidate()
+                precondition(!library.reminders.scheduler.player.isPlaying, "关闭页面后应停止试听")
+                try library.reminders.sounds.remove(soundID: imported.id, for: item.id)
+                precondition(library.reminders.sounds.list(item.id).isEmpty)
             } else {
+                let soundDenied = try await js(
+                    """
+                    const call=(method,params={})=>window.webkit.messageHandlers.xtools.postMessage({v:1,method,params});
+                    try{await call('weekly.sound.list');return 'oops';}catch{return 'denied';}
+                    """)
+                precondition(soundDenied == "denied")
                 let palette = try await js(
                     """
                     const b=document.querySelector('#strip button');const text=b.textContent;

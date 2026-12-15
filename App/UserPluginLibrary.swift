@@ -22,9 +22,10 @@ import Foundation
     private var scan: Task<Void, Never>?
     private var needsRecovery = true
 
-    init(paths: PluginPaths = .standard, center: PluginNotificationCenter? = nil) {
+    init(paths: PluginPaths = .standard, center: PluginNotificationCenter? = nil, audioPlayer: PluginAudioPlayer? = nil) {
         self.paths = paths
-        self.reminders = PluginReminders(paths: paths, center: center ?? SystemPluginNotifications())
+        self.reminders = PluginReminders(
+            paths: paths, center: center ?? SystemPluginNotifications(), audioPlayer: audioPlayer)
         if let bytes = try? PluginPaths.read(paths.state.appending(path: "pins.json"), limit: 4096),
             let saved = try? JSONDecoder().decode([String].self, from: bytes),
             saved.count <= Self.pinLimit, Set(saved).count == saved.count
@@ -90,6 +91,7 @@ import Foundation
             }
             monitor = source
             needsRecovery = true
+            reminders.scheduler.startObserving()
             source.resume()
             reload()
         } catch { issue = "无法打开插件目录。\(error.localizedDescription)" }
@@ -100,6 +102,7 @@ import Foundation
         scan = nil
         monitor?.cancel()
         monitor = nil
+        reminders.scheduler.stopAll()
     }
 
     func reload() {
@@ -176,6 +179,7 @@ import Foundation
                     Task { await reminders.revoke(old.id, erase: false) }
                 }
             }
+            reminders.syncEnabled(next)
             didChange?()
         }
     }
@@ -210,6 +214,8 @@ import Foundation
         apply(items.filter { $0.id != item.id }, issue: issue, removed: item.id)
         if item.manifest.capabilities.contains("notifications.weekly") {
             Task { await reminders.revoke(item.id, erase: true) }
+        } else {
+            reminders.sounds.eraseAll(for: item.id)
         }
         reload()
         for key in ["disabled", "storage"] {

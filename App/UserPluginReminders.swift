@@ -6,6 +6,15 @@ struct PluginReminder: Codable, Equatable {
     let days: [Int]
     let at: String
     let title: String
+    let sound: String?
+
+    init(id: String, days: [Int], at: String, title: String, sound: String? = nil) {
+        self.id = id
+        self.days = days
+        self.at = at
+        self.title = title
+        self.sound = sound
+    }
 }
 
 struct PluginPlan: Codable {
@@ -13,6 +22,9 @@ struct PluginPlan: Codable {
     let rules: [PluginReminder]
     var draft: [PluginReminder] = []
     var count: Int { rules.reduce(0) { $0 + $1.days.count } }
+    var hasCustomSound: Bool { rules.contains { $0.sound != nil } }
+    var systemRules: [PluginReminder] { rules.filter { $0.sound == nil } }
+    var customSoundRules: [PluginReminder] { rules.filter { $0.sound != nil } }
     static let empty = PluginPlan(zone: "Asia/Shanghai", rules: [])
 
     func validate() throws {
@@ -22,22 +34,41 @@ struct PluginPlan: Codable {
                     && PluginManifest.matches(rule.at, "(?:[01][0-9]|2[0-3]):[0-5][0-9]")
                     && PluginManifest.plainText(rule.title, limit: 40) && !rule.days.isEmpty
                     && Set(rule.days).count == rule.days.count && rule.days.allSatisfy { (1...7).contains($0) }
+                    && (rule.sound == nil || PluginSoundItem.validID(rule.sound!))
             })
         else { throw PluginFailure("每周提醒规则无效或超过 48 次。") }
     }
 
-    var summary: String {
+    var summary: String { summary(soundNames: [:]) }
+
+    func summary(soundNames: [String: String]) -> String {
         if rules.isEmpty { return "清除此插件的所有每周提醒。" }
         let names = ["一", "二", "三", "四", "五", "六", "日"]
-        return "每周 \(count) 次 · 上海时间 · 系统提示音\n"
+        let header: String
+        if !hasCustomSound {
+            header = "每周 \(count) 次 · 上海时间 · 系统提示音\n"
+        } else if systemRules.isEmpty {
+            header = "每周 \(count) 次 · 上海时间 · 自定义铃声（需保持 XTools 后台运行且 Mac 未睡眠）\n"
+        } else {
+            header = "每周 \(count) 次 · 上海时间 · 含自定义铃声（自定义铃声需保持 XTools 后台运行且 Mac 未睡眠）\n"
+        }
+        return header
             + rules.map { rule in
                 let days = rule.days.sorted().map { names[$0 - 1] }.joined(separator: "、")
-                return "\(rule.at)  周\(days)  \(rule.title)"
+                let soundTag: String
+                if let soundID = rule.sound {
+                    soundTag = "  [\(soundNames[soundID] ?? soundID)]"
+                } else if hasCustomSound {
+                    soundTag = "  [系统提示音]"
+                } else {
+                    soundTag = ""
+                }
+                return "\(rule.at)  周\(days)  \(rule.title)\(soundTag)"
             }.joined(separator: "\n")
     }
 
     func requests(for id: String, pluginName: String) -> [UNNotificationRequest] {
-        rules.flatMap { rule in
+        systemRules.flatMap { rule in
             rule.days.map { day in
                 var parts = DateComponents()
                 parts.calendar = Calendar(identifier: .gregorian)
@@ -62,6 +93,11 @@ struct PluginPlan: Codable {
     func pending() async -> [UNNotificationRequest]
     func add(_ request: UNNotificationRequest) async throws
     func remove(_ ids: [String])
+    func postSilentBanner(pluginID: String, pluginName: String, title: String, soundName: String) async
+}
+
+extension PluginNotificationCenter {
+    func postSilentBanner(pluginID: String, pluginName: String, title: String, soundName: String) async {}
 }
 
 final class SystemPluginNotifications: NSObject, PluginNotificationCenter, UNUserNotificationCenterDelegate {
@@ -85,11 +121,33 @@ final class SystemPluginNotifications: NSObject, PluginNotificationCenter, UNUse
     }
     func remove(_ ids: [String]) { service?.removePendingNotificationRequests(withIdentifiers: ids) }
 
+    func postSilentBanner(pluginID: String, pluginName: String, title: String, soundName: String) async {
+        guard let service else { return }
+        let settings = await service.notificationSettings()
+        guard settings.authorizationStatus == .authorized else { return }
+        service.delegate = self
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = "用户自定义 · \(pluginName) · \(soundName)"
+        content.sound = nil
+        let request = UNNotificationRequest(
+            identifier: "xtplugin-bell:\(pluginID):\(UUID().uuidString.lowercased())",
+            content: content, trigger: nil)
+        try? await service.add(request)
+    }
+
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
         withCompletionHandler completion: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
-        completion(notification.request.identifier.hasPrefix("xtplugin:") ? [.banner, .sound] : [])
+        let id = notification.request.identifier
+        if id.hasPrefix("xtplugin-bell:") {
+            completion([.banner])
+        } else if id.hasPrefix("xtplugin:") {
+            completion(notification.request.content.sound == nil ? [.banner] : [.banner, .sound])
+        } else {
+            completion([])
+        }
     }
 }
 
@@ -97,14 +155,43 @@ final class SystemPluginNotifications: NSObject, PluginNotificationCenter, UNUse
 @MainActor final class PluginReminders {
     private let paths: PluginPaths
     private let center: PluginNotificationCenter
+    let sounds: PluginSoundStore
+    let scheduler: PluginBellScheduler
+    private var activePlugins: [String: String] = [:]
     private var editing: Set<String> = []
     private var revoked: Set<String> = []
     private var clearing: Set<String> = []
     var reportFailure: ((String) -> Void)?
 
-    init(paths: PluginPaths, center: PluginNotificationCenter) {
+    init(paths: PluginPaths, center: PluginNotificationCenter, audioPlayer: PluginAudioPlayer? = nil) {
         self.paths = paths
         self.center = center
+        let store = PluginSoundStore(paths: paths)
+        self.sounds = store
+        self.scheduler = PluginBellScheduler(sounds: store, player: audioPlayer)
+        self.scheduler.deliverSilentBanner = { [center] pluginID, pluginName, title, soundName in
+            await center.postSilentBanner(pluginID: pluginID, pluginName: pluginName, title: title, soundName: soundName)
+        }
+    }
+
+    func isSoundInUse(_ soundID: String, for pluginID: String) -> Bool {
+        list(pluginID).rules.contains { $0.sound == soundID }
+    }
+
+    func syncEnabled(_ items: [PluginListing]) {
+        var names: [String: String] = [:]
+        for item in items where item.enabled && item.manifest.capabilities.contains("notifications.weekly") {
+            names[item.id] = item.manifest.name
+        }
+        activePlugins = names
+        syncScheduler()
+    }
+
+    private func syncScheduler() {
+        let plans = activePlugins.keys.sorted().map { id in
+            (pluginID: id, pluginName: activePlugins[id] ?? "插件", plan: list(id))
+        }
+        scheduler.sync(plans: plans)
     }
 
     func prepareForPresentation() {
@@ -146,7 +233,11 @@ final class SystemPluginNotifications: NSObject, PluginNotificationCenter, UNUse
             guard isCurrent(), !revoked.contains(id) else { throw PluginFailure("插件页面已关闭，操作取消。") }
         }
         try check()
-        if !plan.rules.isEmpty {
+        let availableSounds = Set(sounds.list(id).map(\.id))
+        guard plan.customSoundRules.allSatisfy({ $0.sound.map(availableSounds.contains) == true }) else {
+            throw PluginFailure("所选铃声不存在或已被移除，请重新选择。")
+        }
+        if !plan.systemRules.isEmpty {
             guard try await center.authorize() else { throw PluginFailure("未获得系统通知许可，请在系统设置中检查 XTools。") }
         }
         try check()
@@ -161,6 +252,8 @@ final class SystemPluginNotifications: NSObject, PluginNotificationCenter, UNUse
             try await removeExtras(id, keeping: Set(desired.map(\.identifier)))
             try check()
             try JSONEncoder().encode(plan).write(to: paths.stateFile(id, "weekly"), options: .atomic)
+            activePlugins[id] = name
+            syncScheduler()
         } catch {
             let failure = error
             do {
@@ -175,6 +268,8 @@ final class SystemPluginNotifications: NSObject, PluginNotificationCenter, UNUse
 
     /// The saved plan doubles as a recovery record until the system confirms removal.
     func resumeCleanup(for items: [PluginListing]) {
+        sounds.cleanupOrphans(keeping: Set(items.map(\.id)))
+        syncEnabled(items)
         guard let files = try? FileManager.default.contentsOfDirectory(atPath: paths.state.path) else { return }
         for file in files where file.hasSuffix(".weekly") {
             let id = String(file.dropLast(".weekly".count))
@@ -186,6 +281,10 @@ final class SystemPluginNotifications: NSObject, PluginNotificationCenter, UNUse
     }
 
     func revoke(_ id: String, erase: Bool) async {
+        scheduler.stop(pluginID: id, previewOnly: false)
+        activePlugins.removeValue(forKey: id)
+        syncScheduler()
+        if erase { sounds.eraseAll(for: id) }
         let file = paths.stateFile(id, "weekly")
         guard editing.contains(id) || FileManager.default.fileExists(atPath: file.path) else { return }
         if editing.contains(id) { revoked.insert(id) }
