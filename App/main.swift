@@ -489,7 +489,7 @@ import Combine
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
         shakeMonitor.cancel()
-        pointerShakeMenu.cancel()
+        pointerShakeMenu.updateDisplayFrames()
         menuBarExpansion.close()
         shelfPanel.repositionIfNeeded()
         model.menuBarPreferences.refreshDisplays()

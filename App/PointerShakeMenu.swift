@@ -30,11 +30,13 @@ struct PointerShakeGesture {
     private var globalMonitor: Any?
     private var localMonitor: Any?
     private var gesture = PointerShakeGesture()
+    private var displayFrames: [CGRect] = []
     private var pending: Task<Void, Never>?
     private var tracking: NSMenu?
 
     func start() {
         guard globalMonitor == nil, localMonitor == nil else { return }
+        updateDisplayFrames()
         let mask: NSEvent.EventTypeMask = [
             .mouseMoved, .scrollWheel,
             .leftMouseDown, .leftMouseUp, .leftMouseDragged,
@@ -63,6 +65,15 @@ struct PointerShakeGesture {
         pending = nil
         gesture = PointerShakeGesture()
         tracking?.cancelTracking()
+    }
+
+    func updateDisplayFrames() {
+        // App switches can update Dock or menu bar insets mid-shake. Only
+        // reset if the global coordinate space itself has changed.
+        let frames = NSScreen.screens.map(\.frame)
+        guard frames != displayFrames else { return }
+        displayFrames = frames
+        cancel()
     }
 
     private func handle(_ event: NSEvent) {
