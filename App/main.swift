@@ -191,7 +191,12 @@ import Combine
             self?.menuBarExpansion.close()
         }
         pointerShakeMenu.onCommand = { [weak self] command in
-            _ = self?.model.dispatch(command, source: .menu)
+            // Let NSMenu restore focus before the selection overlay asks for
+            // keyboard input. Otherwise Esc can go to the previous app.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.model.pointerShakeMenuEnabled, self.pointerShakeMenu.canPresent() else { return }
+                _ = self.model.dispatch(command, source: .menu)
+            }
         }
         pointerShakeObservation = model.$pointerShakeMenuEnabled.removeDuplicates().sink { [weak self] enabled in
             if enabled { self?.pointerShakeMenu.start() } else { self?.pointerShakeMenu.stop() }

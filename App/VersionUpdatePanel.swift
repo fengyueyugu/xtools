@@ -8,6 +8,7 @@ struct VersionUpdatePanel: View {
     }
 
     private static let releases = [
+        Release(id: "0.2.30", title: "快捷菜单选区支持立即取消", detail: "从其他应用晃动鼠标打开快捷菜单，选择截图或录屏后，拖选前也能按 Esc 取消。"),
         Release(id: "0.2.29", title: "晃动鼠标打开快捷菜单", detail: "松开鼠标按键，4 秒内连续往返 6 次，即可在指针旁选择截图、录屏、取字和暂存架等操作。可在「通用设置」关闭。拖动窗口往返 3 次仍可选择分组。"),
         Release(id: "0.2.28", title: "修复玻璃窗口标题栏断层", detail: "手势测试和 Finder 文件传输结果窗口的背景现在覆盖标题栏，调整了窗口高度和内容间距。感谢 Anothers 提交修复。"),
         Release(id: "0.2.27", title: "同一应用的多组记录", detail: "同一应用在多个桌面留有记录时，优先恢复到本次实际退出的分组。多个分组匹配到同一进程时保留待归组记录，其他应用照常恢复。"),
