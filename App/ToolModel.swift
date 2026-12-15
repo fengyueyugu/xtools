@@ -61,8 +61,35 @@ struct PermissionStatus {
     var capture: String { screenAllowed ? "截图与录屏可用" : "截图与录屏待授权" }
 }
 
+enum WorkbenchRoute: Equatable {
+    case builtin(ToolPage)
+    case plugin(String)
+}
+
 @MainActor final class ToolModel: ObservableObject {
-    @Published var page: ToolPage = .overview
+    let plugins: PluginLibrary
+    private var pluginObservation: AnyCancellable?
+    @Published private(set) var route: WorkbenchRoute = .builtin(.overview)
+    // Existing menu, hotkey and repair actions always navigate back to a built-in page.
+    var page: ToolPage {
+        get {
+            if case .builtin(let page) = route { return page }
+            return .settings
+        }
+        set { route = .builtin(newValue) }
+    }
+    var activePlugin: PluginListing? {
+        guard case .plugin(let id) = route else { return nil }
+        return plugins.enabled.first { $0.id == id }
+    }
+
+    func navigate(_ destination: WorkbenchRoute) {
+        if case .plugin(let id) = destination {
+            guard plugins.enabled.contains(where: { $0.id == id }) else { page = .settings; return }
+            highlightedShortcut = nil
+        }
+        route = destination
+    }
     @Published var highlightedShortcut: String?
     @Published var shelfCount = 0
     @Published var actionsKey: ShortcutChord?
@@ -183,6 +210,7 @@ struct PermissionStatus {
     @Published private(set) var loginStatus = SMAppService.Status.notRegistered
     @Published var feedback: String?
     @Published var showingPermissions = false
+    @Published var showingPluginManager = false
 
     private let gestureController = GestureController()
     private let selectionController = SelectionCopyController()
@@ -191,7 +219,8 @@ struct PermissionStatus {
     private var gesturesRunning = false
     private var selectionRunning = false
 
-    init(permissions: PermissionProbe = .init()) {
+    init(permissions: PermissionProbe = .init(), plugins: PluginLibrary? = nil) {
+        self.plugins = plugins ?? PluginLibrary()
         self.permissions = permissions
         pointerShakeMenuEnabled = settings.object(forKey: "actions.shakeMenu") as? Bool ?? true
         wantsGestures = settings.bool(forKey: "gestures.enabled")
@@ -308,6 +337,15 @@ struct PermissionStatus {
            let key = try? JSONDecoder().decode(ShortcutChord.self, from: data) {
             actionsKey = key
             setActionsKey(key)
+        }
+        pluginObservation = self.plugins.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        self.plugins.didChange = { [weak self] in
+            guard let self else { return }
+            if case .plugin = self.route, self.activePlugin == nil { self.page = .settings }
+            if let pinned = self.settings.string(forKey: "actions.pinned"), pinned.hasPrefix("plugin."),
+               !self.plugins.enabled.contains(where: { "plugin." + $0.id == pinned }) {
+                self.settings.removeObject(forKey: "actions.pinned")
+            }
         }
     }
 
@@ -427,6 +465,7 @@ struct PermissionStatus {
     }
 
     func stop() {
+        plugins.stop()
         permissionRefresh?.cancel()
         windowGather.stop()
         powerSleep.shutdown()

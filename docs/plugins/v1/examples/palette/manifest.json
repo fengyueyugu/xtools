@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "apiVersion": 1,
+  "id": "example.palette",
+  "version": "1.0.0",
+  "name": "灵感配色",
+  "sidebar": { "icon": "paintpalette" },
+  "entry": "index.html",
+  "capabilities": []
+}

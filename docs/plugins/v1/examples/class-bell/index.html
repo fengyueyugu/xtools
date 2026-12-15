@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>上课铃</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<main>
+<h1>我的课程表</h1><p>每周重复 · 上海时间 · 系统提示音</p>
+<div id="days" aria-label="重复日"></div>
+<label>第一节上课<input type="time" value="08:00" id="start"></label>
+<label>第一节下课<input type="time" value="08:45" id="end"></label>
+<div class="bar"><button id="apply">预览并开启提醒</button><button id="clear">清除提醒</button></div>
+<p id="result" role="status">正在读取计划…</p>
+</main>
+<script src="app.js"></script>
+</body></html>

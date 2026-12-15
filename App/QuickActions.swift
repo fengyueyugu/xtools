@@ -43,7 +43,7 @@ struct QuickAction: Identifiable {
     var visible: Bool { panel?.isVisible == true }
 
     func toggle(model: ToolModel, screen: NSScreen?, external: NSRunningApplication?,
-                navigate: @escaping (ToolPage) -> Void, selectFiles: @escaping () -> Void) {
+                navigate: @escaping (WorkbenchRoute) -> Void, selectFiles: @escaping () -> Void) {
         if visible { close(); return }
         guard !model.shortcutsSuspended else { return }
         let destination = external?.isTerminated == false ? external : nil
@@ -85,7 +85,7 @@ private struct QuickActionList: View {
     @ObservedObject var tool: ScreenshotTool
     @ObservedObject var windows: WindowGatherController
     let app: NSRunningApplication?
-    let navigate: (ToolPage) -> Void
+    let navigate: (WorkbenchRoute) -> Void
     let selectFiles: () -> Void
     let close: () -> Void
     @AppStorage("actions.pinned") private var pinned = ""
@@ -142,7 +142,12 @@ private struct QuickActionList: View {
         list.append(QuickAction("learn", "测试手势", "hand.tap", run: model.showTest))
         for page in ToolPage.allCases {
             let label = page == .menuBar ? MenuBarLabels.options : "打开" + page.title
-            list.append(QuickAction("page." + page.rawValue, label, page.icon) { navigate(page) })
+            list.append(QuickAction("page." + page.rawValue, label, page.icon) { navigate(.builtin(page)) })
+        }
+        for item in model.plugins.enabled {
+            list.append(QuickAction("plugin." + item.id, "打开" + item.manifest.name + " · 用户自定义", item.symbol) {
+                navigate(.plugin(item.id))
+            })
         }
         return QuickAction.matches(list, query: query, pinned: pinned)
     }
@@ -189,7 +194,7 @@ private struct QuickActionList: View {
                 Button("快捷操作设置") {
                     close()
                     model.revealShortcut(.actions)
-                    navigate(.settings)
+                    navigate(.builtin(.settings))
                 }.buttonStyle(.link)
             }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 8)
         }
@@ -213,7 +218,7 @@ private struct QuickActionList: View {
                 Button {
                     close()
                     model.revealShortcut(target)
-                    navigate(model.page)
+                    navigate(.builtin(model.page))
                 } label: { Image(systemName: "slider.horizontal.3") }
                     .help("查看或修改快捷键").buttonStyle(.plain)
             }

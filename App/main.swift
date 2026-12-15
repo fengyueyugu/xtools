@@ -31,6 +31,7 @@ import Combine
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppearanceMode.stored.apply()
+        model.plugins.start()
         DispatchQueue.global(qos: .background).async { TemporaryMedia.afterLaunch() }
         installApplicationMenu()
         statusItem.clicked = { [weak self] in self?.statusItemClicked($0) }
@@ -553,8 +554,8 @@ import Combine
 
     @objc private func quickActions() {
         actions.toggle(model: model, screen: currentInteractionScreen(), external: externalApp,
-            navigate: { [weak self] page in
-                self?.model.page = page
+            navigate: { [weak self] destination in
+                self?.model.navigate(destination)
                 self?.showPanel()
             }, selectFiles: { [weak self] in
                 guard let self else { return }

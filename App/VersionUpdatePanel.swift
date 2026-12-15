@@ -8,6 +8,7 @@ struct VersionUpdatePanel: View {
     }
 
     private static let releases = [
+        Release(id: "0.2.33", title: "制作和管理用户插件", detail: "在通用设置写下需求，复制提示词给本机 AI Agent 开发并安装插件。侧栏的用户自定义分组可折叠，支持置顶、搜索、停用与卸载。"),
         Release(id: "0.2.32", title: "晃动鼠标打开快捷菜单", detail: "松开鼠标按键，4 秒内连续往返 6 次，在指针旁选择截图、录屏、取字或暂存架。按 Esc 可取消并回到原应用。可在「通用设置」关闭，拖窗分组不受影响。"),
         Release(id: "0.2.28", title: "修复玻璃窗口标题栏断层", detail: "手势测试和 Finder 文件传输结果窗口的背景现在覆盖标题栏，调整了窗口高度和内容间距。感谢 Anothers 提交修复。"),
         Release(id: "0.2.27", title: "同一应用的多组记录", detail: "同一应用在多个桌面留有记录时，优先恢复到本次实际退出的分组。多个分组匹配到同一进程时保留待归组记录，其他应用照常恢复。"),

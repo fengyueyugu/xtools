@@ -74,6 +74,16 @@
 
 在「测试手势」看示范、跟练，再把手势设为全局或指定应用的动作。比如在浏览器左右轻点切换标签，或把常用手势绑定到 OCR、重复截图和恢复工作区。
 
+### 用 AI 制作自己的插件
+
+打开「通用设置 → 用户插件开发说明」，写下你想要的功能，选择成品输出位置，点击「生成并复制提示词」。把整段文字交给这台 Mac 上能操作文件的 Codex、Antigravity 等 Agent。XTools 只在本机生成提示词，发送前请检查原始需求和路径中有无敏感信息。
+
+提示词包含[开发说明](docs/plugins/v1/README.md)、[配色工具](docs/plugins/v1/examples/palette/)和[每周提醒](docs/plugins/v1/examples/class-bell/)示例，以及自动打包和安装命令。默认在 `~/XTools-Plugins/` 保留源码与 `.xtplugin` 文件。安装时无需重新编译或重启 XTools。工具返回 `registered` 表示运行中的 XTools 已注册菜单。
+
+「用户自定义」可折叠，侧栏显示最多 3 个插件，支持置顶 2 个。点击分组旁的「…」或进入「通用设置 → 插件管理」，可搜索、打开、置顶、停用、卸载或从文件安装插件。⌘K 可搜索全部已启用的插件。停用保留设置并撤销提醒，卸载会移除本机插件数据，保留导出的成品和源码。
+
+只安装来自可信作者的插件。插件可以自由设计网页和交互，宿主提供按插件隔离的本地存储和需要本人确认的每周提醒。系统提示音会受通知设置、专注模式、投屏及睡眠状态影响。
+
 ## 更多工具
 
 | 工具 | 用法 |
@@ -112,6 +122,7 @@ cd xtools
 <summary>开发、验证与发布</summary>
 
 - `./test.sh` 运行仓库的自动化门禁，`./Scripts/verify-workflows.sh` 汇总体验回归与八组专项测试，`./build.sh` 生成 `build/XTools.zip`。
+- `bash App/Tests/UserPlugins/run.sh` 在临时目录验证提示词、打包安装、宿主回执、WebKit、存储、侧栏和提醒逻辑。另用 `bash App/Tests/UserPlugins/workbench.sh` 在图形会话中验收原生设置、管理窗口和插件页面。两组测试均不向系统登记通知。
 - `bash App/Tests/PointerShakeMenu/run.sh` 验证晃动次数、拖拽排除、误触保护和快捷菜单动作。`bash WindowGather/Tests/ShakeGesture/run.sh` 和 `bash WindowGather/Tests/FreehandShake/run.sh` 验证原有拖窗手势。
 - 在已登录且菜单栏有空位的 Mac 上运行 `./Scripts/verify-status-item.sh`，检查原生图标首次注册、显示器刷新和重新注册。该测试需要系统为对照按钮提供本地窗口。
 - `bash App/Tests/ShelfPersistence/run.sh` 使用隔离目录和两个进程，验证暂存架重启恢复、原文件保护和异常写入处理。

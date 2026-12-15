@@ -5,7 +5,7 @@ private extension ToolPage {
     var summary: String {
         switch self {
         case .overview: ""
-        case .settings: "快捷操作、启动选项与可携带配置。"
+        case .settings: "快捷操作、启动选项、用户插件与可携带配置。"
         case .windowGather: "把应用汇聚到不同桌面，按布局平铺或在顶部浮动栏切换。"
         case .menuBar: "查看菜单栏中被遮挡的图标，或按显示器浏览全部图标。"
         case .gestures: "为触控板手势绑定快捷键，按应用分别生效。"
@@ -28,6 +28,7 @@ struct ControlCenter: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var selectionRail
     @State private var showingVersionHistory = false
+    @AppStorage("plugins.sidebar.collapsed") private var pluginsCollapsed = false
 
     private let groups: [(String, [ToolPage])] = [
         ("捕获与识别", [.screenshots, .recording, .ocr]),
@@ -49,6 +50,7 @@ struct ControlCenter: View {
         .background { WorkbenchBackdrop().ignoresSafeArea() }
         .tint(WorkbenchColors.controlTint(for: scheme))
         .environment(\.highlightedShortcut, model.highlightedShortcut)
+        .sheet(isPresented: $model.showingPluginManager) { PluginManager(model: model) }
         .sheet(isPresented: $model.showingPermissions) { PermissionPanel(model: model) }
         .sheet(isPresented: $showingVersionHistory) { VersionUpdatePanel(updater: model.onlineUpdater, version: model.version) }
         .alert("XTools", isPresented: Binding(get: { model.feedback != nil }, set: { if !$0 { model.feedback = nil } })) {
@@ -62,16 +64,28 @@ struct ControlCenter: View {
                 Image(nsImage: Brand.mark(size: 43)).accessibilityHidden(true)
                 Text("XTools").font(.system(size: 22, weight: .semibold, design: .rounded))
             }.padding(.leading, 6).padding(.bottom, 10)
-            ScrollView {
-                nav(.overview)
-                ForEach(groups, id: \.0) { group in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(group.0).font(.system(size: 11.5, weight: .semibold)).workbenchSecondaryText()
-                            .padding(.leading, 12)
-                        ForEach(group.1) { nav($0) }
-                    }.padding(.top, 6)
+            ScrollViewReader { reader in
+                ScrollView {
+                    nav(.overview).id("builtin-overview")
+                    if !model.plugins.enabled.isEmpty { pluginGroup }
+                    ForEach(groups, id: \.0) { group in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(group.0).font(.system(size: 11.5, weight: .semibold)).workbenchSecondaryText()
+                                .padding(.leading, 12)
+                            ForEach(group.1) { nav($0) }
+                        }.padding(.top, 6)
+                    }
+                }.scrollIndicators(.automatic)
+                .onChange(of: model.plugins.enabled.map(\.id)) { old, new in
+                    if new.contains(where: { !old.contains($0) }) { reader.scrollTo("builtin-overview") }
                 }
-            }.scrollIndicators(.automatic)
+                .onChange(of: model.route) { _, route in
+                    if case .plugin = route {
+                        pluginsCollapsed = false
+                        reader.scrollTo("builtin-overview")
+                    }
+                }
+            }
             Divider().padding(.vertical, 8)
             HStack(spacing: 2) {
                 nav(.settings)
@@ -90,12 +104,46 @@ struct ControlCenter: View {
         .modifier(WorkbenchSurface(radius: 24, tint: accent.opacity(0.06)))
     }
 
+    private var pluginGroup: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 4) {
+                Button {
+                    pluginsCollapsed.toggle()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: pluginsCollapsed ? "chevron.right" : "chevron.down")
+                            .font(.system(size: 9, weight: .semibold)).frame(width: 10)
+                        Text("用户自定义").font(.system(size: 11.5, weight: .semibold))
+                        Text(String(model.plugins.enabled.count)).font(.caption.monospacedDigit())
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).workbenchSecondaryText()
+                .help(pluginsCollapsed ? "展开用户自定义" : "收起用户自定义")
+                Button { model.showingPluginManager = true } label: {
+                    Image(systemName: "ellipsis.circle").frame(width: 22, height: 20)
+                }
+                .buttonStyle(.plain).workbenchSecondaryText()
+                .accessibilityLabel("插件管理").help("管理全部插件")
+            }.padding(.horizontal, 8)
+            if !pluginsCollapsed {
+                ForEach(model.plugins.sidebarItems(active: model.activePlugin)) { plugin in
+                    navButton(.plugin(plugin.id), title: plugin.manifest.name, icon: plugin.symbol)
+                }
+            }
+        }.padding(.top, 6)
+    }
+
     private var workspaceHeader: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 5) {
-                Text(model.page == .overview ? "工作台" : model.page.title)
+                Text(model.activePlugin?.manifest.name ?? model.page.title)
                     .font(.system(size: 23, weight: .semibold, design: .rounded)).accessibilityAddTraits(.isHeader)
-                if model.page != .overview { Text(model.page.summary).font(.callout).workbenchSecondaryText() }
+                    .lineLimit(1)
+                if let plugin = model.activePlugin {
+                    Text("用户自定义 · " + plugin.id).font(.callout).workbenchSecondaryText().lineLimit(1)
+                } else if model.page != .overview { Text(model.page.summary).font(.callout).workbenchSecondaryText() }
             }
             Spacer()
             if [.gestures, .selection].contains(model.page) {
@@ -142,7 +190,9 @@ struct ControlCenter: View {
     private var workspaceContent: some View {
         let shape = RoundedRectangle(cornerRadius: 22)
         return Group {
-            if model.page == .shortcuts {
+            if let plugin = model.activePlugin {
+                PluginPage(item: plugin, library: model.plugins).id(plugin.digest)
+            } else if model.page == .shortcuts {
                 VStack(alignment: .leading, spacing: 12) {
                     SettingsCard {
                         HStack(spacing: 0) {
@@ -180,24 +230,29 @@ struct ControlCenter: View {
     }
 
     private func nav(_ page: ToolPage) -> some View {
-        Button {
-            if page == .shortcuts { model.query(nil) } else { model.page = page }
+        navButton(.builtin(page), title: page.title, icon: page.icon)
+    }
+
+    private func navButton(_ destination: WorkbenchRoute, title: String, icon: String) -> some View {
+        let selected = model.route == destination
+        return Button {
+            if destination == .builtin(.shortcuts) { model.query(nil) } else { model.navigate(destination) }
         } label: {
             HStack(spacing: 11) {
-                Image(systemName: page.icon).font(.system(size: 14, weight: .medium)).frame(width: 20)
-                Text(page.title).font(.system(size: 13, weight: model.page == page ? .semibold : .medium))
-                    .lineLimit(1).fixedSize()
+                Image(systemName: icon).font(.system(size: 14, weight: .medium)).frame(width: 20)
+                Text(title).font(.system(size: 13, weight: selected ? .semibold : .medium))
+                    .lineLimit(1)
             }.padding(.leading, 11).padding(.trailing, 4)
                 .frame(maxWidth: .infinity, alignment: .leading).frame(height: 30)
                 .background {
-                    if model.page == page {
+                    if selected {
                         Capsule().fill(accent.opacity(scheme == .dark ? 0.22 : 0.12))
                             .matchedGeometryEffect(id: "rail", in: selectionRail)
                     }
                 }
-                .animation(reduceMotion ? nil : .easeOut(duration:0.18),value:model.page)
-                .foregroundStyle(model.page == page ? accent : .primary).contentShape(Rectangle())
-        }.buttonStyle(WorkbenchPress())
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: model.route)
+                .foregroundStyle(selected ? accent : .primary).contentShape(Rectangle())
+        }.buttonStyle(WorkbenchPress()).help(title)
     }
 
     @ViewBuilder private var pageContents: some View {
@@ -229,6 +284,7 @@ struct ControlCenter: View {
                         .labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
             }
+            PluginSettings(model: model)
             WorkbenchPreferences()
             ConfigurationMigrationView(model: model)
         case .windowGather:
