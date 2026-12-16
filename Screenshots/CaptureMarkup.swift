@@ -340,17 +340,14 @@ enum CaptureGeometry {
         }
 
         var cursor: NSCursor {
-            if #available(macOS 15.0, *) {
-                let position: NSCursor.FrameResizePosition
-                switch self {
-                case .topLeft: position = .topLeft
-                case .topRight: position = .topRight
-                case .bottomLeft: position = .bottomLeft
-                case .bottomRight: position = .bottomRight
-                }
-                return .frameResize(position: position, directions: .all)
+            let corner: XToolsAppKitCompat.ResizeCorner
+            switch self {
+            case .topLeft: corner = .topLeft
+            case .topRight: corner = .topRight
+            case .bottomLeft: corner = .bottomLeft
+            case .bottomRight: corner = .bottomRight
             }
-            return .crosshair
+            return XToolsAppKitCompat.frameResizeCursor(for: corner)
         }
     }
 
@@ -548,7 +545,7 @@ enum CaptureRaster {
             throw AreaCaptureError.largeImage
         }
         config.showsCursor = false
-        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        let image = try await XToolsScreenCaptureCompat.captureImage(contentFilter: filter, configuration: config)
         try Task.checkCancellation()
         return CaptureTile(rect: rect, scale: scale, image: image)
     }

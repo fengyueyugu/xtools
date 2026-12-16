@@ -13,7 +13,7 @@ case "$target" in
 esac
 
 sources=(
-  "$root/App/MenuBarPreferences.swift"
+  "$root/App/MenuBar/MenuBarPreferences.swift"
   "$root/WindowGather/WindowGatherModel.swift"
   "$root/WindowGather/WindowGatherGroups.swift"
   "$root/WindowGather/WorkspaceTemplate.swift"
@@ -25,7 +25,7 @@ if [[ -f "$root/WindowGather/WorkspaceRestorePlan.swift" ]]; then
   sources+=("$root/WindowGather/WorkspaceRestorePlan.swift")
 fi
 
-xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macos14.0" -warnings-as-errors \
+xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macos13.0" -warnings-as-errors \
   "${sources[@]}" \
   "$root/WindowGather/Tests/Workspaces/main.swift" \
   -o "$root/build/check-workspaces"

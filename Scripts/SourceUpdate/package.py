@@ -26,7 +26,7 @@ def package(out):
         z.writestr("xtools/SOURCE_VERSION", version + "\n")
         z.writestr("xtools/SOURCE_REVISION", revision + "\n")
     with ZipFile(source) as z, ZipFile(helper, "w", compression=ZIP_DEFLATED) as u:
-        for path in ["App/OnlineUpdateController.swift", "App/UpdateReadiness.swift", "App/SourceUpdate.swift",
+        for path in ["App/Updates/OnlineUpdateController.swift", "App/Updates/UpdateReadiness.swift", "App/Updates/SourceUpdate.swift",
                      "Scripts/SourceUpdate/Upgrade.swift", "Scripts/SourceUpdate/XTools-Upgrade.command",
                      "Scripts/SourceUpdate/source_update.py"]:
             entry = z.getinfo("xtools/" + path)

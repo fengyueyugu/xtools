@@ -100,7 +100,9 @@ fi
 if [[ "$check_only" == 1 ]]; then exit 0; fi
 mv "$app" "$destination"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$destination" || echo "应用注册待系统刷新" >&2
-pluginkit -a "$destination/Contents/PlugIns/XToolsFinder.appex" || echo "Finder 扩展注册待系统刷新" >&2
+if [[ -d "$destination/Contents/PlugIns/XToolsFinder.appex" ]]; then
+    pluginkit -a "$destination/Contents/PlugIns/XToolsFinder.appex" || echo "Finder 扩展注册待系统刷新" >&2
+fi
 /System/Library/CoreServices/pbs -update || echo "系统服务待刷新" >&2
 if ! open "$destination"; then
     if [[ -d "$stage/previous.bundle" ]]; then

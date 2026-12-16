@@ -1,0 +1,32 @@
+name: Bug Report
+description: 报告兼容问题、编译失败或运行异常
+labels: ["bug"]
+body:
+  - type: input
+    id: macos
+    attributes:
+      label: macOS 版本与芯片架构
+      placeholder: 例如：macOS 13.6.9 (Apple M1) / macOS 15.3 (Intel x86_64)
+    validations:
+      required: true
+  - type: input
+    id: xcode
+    attributes:
+      label: Xcode / macOS SDK 与 XTools 版本
+      placeholder: 例如：Xcode 15.4 (macOS 14.5 SDK), XTools 0.4.1
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: 请描述触发问题的构建命令或操作步骤
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期行为与实际输出
+      placeholder: 附上终端报错或界面截图（注意隐藏个人敏感路径/密钥）
+    validations:
+      required: true

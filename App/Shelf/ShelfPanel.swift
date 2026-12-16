@@ -566,14 +566,14 @@ private struct ShelfPanelView: View {
         }
         .focusable()
         .focused($focused)
-        .focusEffectDisabled()
-        .onKeyPress(.space) {
-            guard let id = selectedIDs.first, selectedIDs.count == 1 else { return .ignored }
+        .xtoolsFocusEffectDisabled()
+        .xtoolsOnSpaceKey {
+            guard let id = selectedIDs.first, selectedIDs.count == 1 else { return false }
             previewSelected(id)
-            return .handled
+            return true
         }
         .quickLookPreview($preview)
-        .onChange(of: store.items) { before, current in
+        .xtoolsOnChange(of: store.items) { before, current in
             selectedIDs.formIntersection(Set(current.map(\.id)))
             if let preview, !current.contains(where: { !$0.isInvalid && $0.fileURL == preview }) { self.preview = nil }
             for old in before where !current.contains(old) { ShelfThumbnailCache.evict(old) }

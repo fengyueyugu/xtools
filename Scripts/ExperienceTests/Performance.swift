@@ -15,10 +15,10 @@ extension ExperienceTests {
         }
         let six = Array(store.items.prefix(6))
         let start = now()
-        let tasks = six.map { item in Task { await ShelfThumbnailCache.thumbnail(for: item) } }
+        let tasks = six.map { item in Task { await ShelfThumbnailCache.thumbnail(for: item) != nil } }
         for job in tasks {
-            let value = await job.value
-            precondition(value != nil)
+            let ready = await job.value
+            precondition(ready)
         }
         let cold = now() - start
         var selection: [Double] = [], single: [Double] = [], multi: [Double] = []

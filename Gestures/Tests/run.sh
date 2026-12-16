@@ -2,10 +2,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source Scripts/rust-env.sh
-target="${CARGO_TARGET_DIR:-$PWD/build/gesture-core}"
+min_macos="${XTOOLS_MIN_MACOS:-${MACOSX_DEPLOYMENT_TARGET:-13.0}}"
+target="${CARGO_TARGET_DIR:-$PWD/build/gesture-core-macos-${min_macos}}"
 mkdir -p build
-"${CARGO:-cargo}" build --locked --release --manifest-path Gestures/Core/Cargo.toml --target-dir "$target"
-xcrun clang -std=gnu11 -O2 -Wall -Wextra -Werror -fblocks Gestures/Tests/replay.c \
+MACOSX_DEPLOYMENT_TARGET="$min_macos" "${CARGO:-cargo}" build --locked --release --manifest-path Gestures/Core/Cargo.toml --target-dir "$target"
+xcrun clang -std=gnu11 -O2 -Wall -Wextra -Werror -fblocks "-mmacosx-version-min=${min_macos}" Gestures/Tests/replay.c \
   "$target/release/libgesture_recognizer.a" -framework CoreFoundation -framework IOKit -framework Security \
   -o build/gesture-replay
 python3 - <<'PY'
@@ -59,17 +60,17 @@ PY
 xcrun swiftc -swift-version 5 -warnings-as-errors Gestures/GestureContext.swift Gestures/Tests/Focus/main.swift -o build/check-gesture-focus
 build/check-gesture-focus
 
-xcrun swiftc -swift-version 5 -warnings-as-errors App/GlassAppearance.swift Gestures/ShortcutChord.swift Gestures/ShortcutCaptureSession.swift Gestures/GestureBindings.swift Gestures/GestureLearning.swift Gestures/GestureTestView.swift App/GestureBindingsView.swift \
+xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macos13.0" -warnings-as-errors Core/Compatibility/*.swift Core/DesignSystem/GlassAppearance.swift Gestures/ShortcutChord.swift Gestures/ShortcutCaptureSession.swift Gestures/GestureBindings.swift Gestures/GestureLearning.swift Gestures/GestureTestView.swift App/Settings/GestureBindingsView.swift \
   Gestures/Tests/Bindings/*.swift -o build/check-gesture-bindings
 build/check-gesture-bindings
 
 build/gesture-replay < Gestures/Tests/four-tap.frames > build/gesture-learning-replay.txt
-xcrun swiftc -swift-version 5 -warnings-as-errors App/GlassAppearance.swift Gestures/ShortcutChord.swift Gestures/ShortcutCaptureSession.swift \
-  Gestures/GestureBindings.swift Gestures/GestureLearning.swift Gestures/GestureTestView.swift App/GestureBindingsView.swift \
+xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macos13.0" -warnings-as-errors Core/Compatibility/*.swift Core/DesignSystem/GlassAppearance.swift Gestures/ShortcutChord.swift Gestures/ShortcutCaptureSession.swift \
+  Gestures/GestureBindings.swift Gestures/GestureLearning.swift Gestures/GestureTestView.swift App/Settings/GestureBindingsView.swift \
   Gestures/Tests/Learning/main.swift -o build/check-gesture-learning-window
 build/check-gesture-learning-window build/gesture-learning-replay.txt
 
-xcrun swiftc -swift-version 5 -warnings-as-errors Gestures/ShortcutChord.swift Gestures/ShortcutCaptureSession.swift \
+xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macos13.0" -warnings-as-errors Core/Compatibility/*.swift Gestures/ShortcutChord.swift Gestures/ShortcutCaptureSession.swift \
   Screenshots/CaptureHotKey.swift Gestures/Tests/Recording/main.swift -o build/check-priority-recorder
 build/check-priority-recorder
 

@@ -90,7 +90,7 @@ final class FinderIntegration: NSObject, ObservableObject {
     }
 
     func chooseAndTransfer(_ urls: [URL], copy: Bool, present: (NSOpenPanel) -> URL? = { panel in
-        NSApp.activate()
+        XToolsAppKitCompat.activateApp()
         return panel.runModal() == .OK ? panel.url : nil
     }) throws {
         guard !moving else { throw FinderError("上一次文件操作仍在进行。") }
@@ -161,7 +161,7 @@ final class FinderIntegration: NSObject, ObservableObject {
         window.contentMinSize = NSSize(width: 430, height: 328)
         if resultsWindow == nil { window.center() }
         resultsWindow = window
-        NSApp.activate()
+        XToolsAppKitCompat.activateApp()
         window.makeKeyAndOrderFront(nil)
     }
 

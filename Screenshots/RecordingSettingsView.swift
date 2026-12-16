@@ -70,7 +70,7 @@ struct RecordingSettingsView: View {
             SettingsCard {
                 SettingsRow(title: "录制时显示菜单栏红点", caption: "仅在实际采集画面时显示。", symbol: "menubar.rectangle") {
                     Toggle("录制指示", isOn: $showIndicator).labelsHidden().toggleStyle(.switch)
-                        .onChange(of: showIndicator) { _, _ in tool.onRecordingState?(recorder.state) }
+                        .xtoolsOnChange(of: showIndicator) { _, _ in tool.onRecordingState?(recorder.state) }
                 }
             }
 

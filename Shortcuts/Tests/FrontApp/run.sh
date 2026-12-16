@@ -12,8 +12,9 @@ case "$target" in
     ;;
 esac
 
-xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macos14.0" -warnings-as-errors \
-  "$root/App/GlassAppearance.swift" \
+xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macos13.0" -warnings-as-errors \
+  "$root/Core/Compatibility"/*.swift \
+  "$root/Core/DesignSystem/GlassAppearance.swift" \
   "$root/Gestures/ShortcutChord.swift" \
   "$root/Gestures/ShortcutCaptureSession.swift" \
   "$root/Gestures/GestureBindings.swift" \

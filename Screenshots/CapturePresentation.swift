@@ -482,33 +482,10 @@ import SwiftUI
         dragView = CaptureDragView(result: result, thumb: thumb)
         offersFinder = result.availableFile != nil
         super.init(frame: CGRect(x: 0, y: 0, width: 416, height: 125))
-        let material: NSView
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
-            let opaque = NSBox(frame: bounds)
-            opaque.boxType = .custom
-            opaque.borderWidth = 0
-            opaque.fillColor = .windowBackgroundColor
-            opaque.cornerRadius = 15
-            material = opaque
-        } else if #available(macOS 26, *) {
-            let glass = NSGlassEffectView(frame: bounds)
-            glass.cornerRadius = 15
-            glass.tintColor = NSColor.windowBackgroundColor.withAlphaComponent(0.32)
-            material = glass
-        } else {
-            let effect = NSVisualEffectView(frame: bounds)
-            effect.material = .popover
-            effect.state = .active
-            effect.wantsLayer = true
-            effect.layer?.cornerRadius = 15
-            effect.layer?.masksToBounds = true
-            material = effect
-        }
+        let material = XToolsAppKitCompat.makeSurfaceBackdrop(frame: bounds, cornerRadius: 15, tintAlpha: 0.32)
         addSubview(material)
         let content = NSView(frame: bounds)
-        if #available(macOS 26, *), let glass = material as? NSGlassEffectView {
-            glass.contentView = content
-        } else { material.addSubview(content) }
+        XToolsAppKitCompat.attachContent(content, toSurface: material)
         dragView.frame = CGRect(x: 11, y: 48, width: 85, height: 64)
         content.addSubview(dragView)
         let delivery = result.file != nil ? "已保存" : result.isEdited ? "已编辑" : result.isStagedOnly ? "截图成品" : "已复制"

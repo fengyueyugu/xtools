@@ -1,12 +1,11 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source Scripts/build-config.sh
+source Scripts/sources.sh
+xtools_configure_build --min-macos 13.0
 mkdir -p build/experience
-sources=()
-for file in App/*.swift; do
-    if [[ "$file" != App/main.swift ]]; then sources+=("$file"); fi
-done
-xcrun swiftc -whole-module-optimization -swift-version 5 -target "$(uname -m)-apple-macos14.0" -warnings-as-errors -parse-as-library \
-    "${sources[@]}" Gestures/*.swift Finder/Shared/*.swift Finder/Host/*.swift Selection/*.swift Shortcuts/*.swift \
-    Fans/*.swift Power/*.swift Screenshots/*.swift WindowGather/*.swift Scripts/ExperienceTests/*.swift -o build/experience/check
+xtools_collect_all_sources --no-main
+xcrun swiftc -whole-module-optimization -swift-version 5 -target "$XTOOLS_TARGET" -warnings-as-errors -parse-as-library \
+    "${XTOOLS_SWIFT_COMPAT_FLAGS[@]}" "${XTOOLS_SOURCES[@]}" Scripts/ExperienceTests/*.swift -o build/experience/check
 build/experience/check "$@"

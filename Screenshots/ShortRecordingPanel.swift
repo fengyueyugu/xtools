@@ -659,16 +659,16 @@ private struct ShortRecordingPanelView: View {
             }
         }
         .disabled(isExporting)
-        .onChange(of: trimStart) { _, current in
+        .xtoolsOnChange(of: trimStart) { _, current in
             if controller.draft?.start != current { savedURL = nil; exportStatus = nil }
         }
-        .onChange(of: trimEnd) { _, current in
+        .xtoolsOnChange(of: trimEnd) { _, current in
             if controller.draft?.end != current { savedURL = nil; exportStatus = nil }
         }
         .onAppear {
             prepareReviewIfNeeded(assetID: assetID, url: url, duration: duration)
         }
-        .onChange(of: assetID) { _, newID in
+        .xtoolsOnChange(of: assetID) { _, newID in
             prepareReviewIfNeeded(assetID: newID, url: url, duration: duration)
         }
     }

@@ -16,8 +16,8 @@ cat >"$app/Contents/Info.plist" <<'PLIST'
 PLIST
 echo '正在从本地源码启动 XTools 升级助手…'
 src=.
-if [[ -f ../../App/SourceUpdate.swift && ! -f ./SourceUpdate.swift ]]; then src=../../App; fi
-/usr/bin/xcrun swiftc -parse-as-library -swift-version 5 -target "$(uname -m)-apple-macos14.0" \
+if [[ -f ../../App/Updates/SourceUpdate.swift && ! -f ./SourceUpdate.swift ]]; then src=../../App/Updates; fi
+/usr/bin/xcrun swiftc -parse-as-library -swift-version 5 -target "$(uname -m)-apple-macos13.0" \
     "$src/UpdateReadiness.swift" "$src/OnlineUpdateController.swift" "$src/SourceUpdate.swift" Upgrade.swift \
     -o "$app/Contents/MacOS/Upgrade"
 /usr/bin/codesign --force --sign - "$app"

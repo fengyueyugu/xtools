@@ -76,8 +76,8 @@ struct GestureBindingsView: View {
             }
         }
         .onAppear(perform: openAdoption)
-        .onChange(of: adoption?.id) { _, _ in openAdoption() }
-        .onChange(of: deleting?.id) { _, _ in openAdoption() }
+        .xtoolsOnChange(of: adoption?.id) { _, _ in openAdoption() }
+        .xtoolsOnChange(of: deleting?.id) { _, _ in openAdoption() }
         .sheet(item: $editing, onDismiss: openAdoption) { draft in GestureBindingEditor(initial: draft, store: store) }
         .confirmationDialog("删除这个手势绑定？", isPresented: Binding(get: { deleting != nil },
             set: { if !$0 { deleting = nil } }), presenting: deleting) { rule in
@@ -203,7 +203,7 @@ struct GestureBindingEditor: View {
                     Text("XTools 内置动作").tag(BindingDraft.ActionChoice.toolCommand)
                     Text("在此应用忽略手势").tag(BindingDraft.ActionChoice.ignore)
                 }
-                .onChange(of: draft.action) { _, choice in
+                .xtoolsOnChange(of: draft.action) { _, choice in
                     if case .preset(let preset) = choice { draft.shortcut = preset.chord }
                 }
                 switch draft.action {

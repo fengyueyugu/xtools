@@ -196,8 +196,8 @@ struct FanControlView: View {
             if visible && !controller.busy { controller.refreshAuthorization() }
         }
         .onDisappear { visible = false; controller.setPageVisible(false) }
-        .onChange(of: selected) { _, _ in clampCustomRPM() }
-        .onChange(of: tier) { _, next in if next == .custom { clampCustomRPM() } }
+        .xtoolsOnChange(of: selected) { _, _ in clampCustomRPM() }
+        .xtoolsOnChange(of: tier) { _, next in if next == .custom { clampCustomRPM() } }
     }
 
     private func clampCustomRPM() {
@@ -370,7 +370,7 @@ private struct FanReceiptView: View {
                 Text(receipt.detail).foregroundStyle(.secondary).textSelection(.enabled)
             }
         }.font(.callout).frame(maxWidth: .infinity, alignment: .leading)
-         .onChange(of: receipt) { _, _ in copied = false }
+         .xtoolsOnChange(of: receipt) { _, _ in copied = false }
     }
 }
 

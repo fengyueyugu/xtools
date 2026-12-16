@@ -223,7 +223,7 @@ enum WorkbenchRoute: Equatable {
         self.plugins = plugins ?? PluginLibrary()
         self.permissions = permissions
         pointerShakeMenuEnabled = settings.object(forKey: "actions.shakeMenu") as? Bool ?? true
-        wantsGestures = settings.bool(forKey: "gestures.enabled")
+        wantsGestures = XToolsCapabilities.isGesturesBuilt && settings.bool(forKey: "gestures.enabled")
         wantsSelection = settings.bool(forKey: "selection.enabled")
         selectionController.onOutcome = { [weak self] result in
             if self?.lastSelectionResult != result { self?.lastSelectionResult = result }
@@ -364,7 +364,7 @@ enum WorkbenchRoute: Equatable {
         let screen = permissions.screen()
         screenshots.refreshScreenPermission(allowed: screen)
         if screenAllowed != screen { screenAllowed = screen }
-        let finder = FIFinderSyncController.isExtensionEnabled
+        let finder = XToolsCapabilities.isFinderBuilt ? FIFinderSyncController.isExtensionEnabled : false
         if finderEnabled != finder { finderEnabled = finder }
         let login = SMAppService.mainApp.status
         if loginStatus != login { loginStatus = login }
@@ -392,7 +392,7 @@ enum WorkbenchRoute: Equatable {
             onTrustChange?()
         }
         if access && accessPromptIssued { accessPromptIssued = false }
-        let allowGestures = wantsGestures && access
+        let allowGestures = XToolsCapabilities.isGesturesBuilt && wantsGestures && access
         if gesturesRunning != allowGestures {
             gesturesRunning = allowGestures
             gestureController.setEnabled(allowGestures)
@@ -407,6 +407,10 @@ enum WorkbenchRoute: Equatable {
     func enable(_ tool: ToolPage, _ enabled: Bool) {
         switch tool {
         case .gestures:
+            guard XToolsCapabilities.isGesturesBuilt else {
+                feedback = XToolsCapabilities.disabledReason(for: .gestures)
+                return
+            }
             wantsGestures = enabled
             settings.set(enabled, forKey: "gestures.enabled")
         case .selection:
@@ -424,17 +428,26 @@ enum WorkbenchRoute: Equatable {
         case .power: return powerSleep.summaryStatus
         case .windowGather:
             return windowGather.isActive ? "\(windowGather.groups.count) 个分组 · \(windowGather.assignedAppCount) 个应用" : "桌面分组与平铺"
-        case .finder: return finderEnabled ? "已启用扩展" : "Finder 服务可用"
+        case .finder:
+            guard XToolsCapabilities.isFinderBuilt else { return "当前构建未包含" }
+            return finderEnabled ? "已启用扩展" : "Finder 服务可用"
         case .selection:
             return wantsSelection ? (trusted ? "已开启" : "等待授权") : "已关闭"
         case .gestures:
+            guard XToolsCapabilities.isGesturesBuilt else { return "当前构建未包含" }
             guard wantsGestures else { return "已关闭" }
             guard trusted else { return "等待授权" }
             return gestureDetail.isEmpty ? "已开启" : gestureDetail
         }
     }
 
-    func showTest() { gestureController.showTestWindow() }
+    func showTest() {
+        guard XToolsCapabilities.isGesturesBuilt else {
+            feedback = XToolsCapabilities.disabledReason(for: .gestures)
+            return
+        }
+        gestureController.showTestWindow()
+    }
 
     func requestAccessibility() {
         refreshAccess()
@@ -451,7 +464,13 @@ enum WorkbenchRoute: Equatable {
         }
     }
 
-    func openFinderSettings() { FIFinderSyncController.showExtensionManagementInterface() }
+    func openFinderSettings() {
+        guard XToolsCapabilities.isFinderBuilt else {
+            feedback = XToolsCapabilities.disabledReason(for: .finder)
+            return
+        }
+        FIFinderSyncController.showExtensionManagementInterface()
+    }
 
     func changeLogin(_ enable: Bool) {
         do {

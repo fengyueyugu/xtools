@@ -13,7 +13,8 @@ case "$target" in
 esac
 
 if [[ "$target" == "OC-02" || "$target" == "all" ]]; then
-  xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macos14.0" -warnings-as-errors \
+  xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macos13.0" -warnings-as-errors \
+    "$root/Core/Compatibility"/*.swift \
     "$root/Gestures/ShortcutChord.swift" \
     "$root/Gestures/ShortcutCaptureSession.swift" \
     "$root/Screenshots"/*.swift \
@@ -23,7 +24,8 @@ if [[ "$target" == "OC-02" || "$target" == "all" ]]; then
 fi
 
 if [[ "$target" != "OC-02" ]]; then
-  xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macos14.0" -warnings-as-errors \
+  xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macos13.0" -warnings-as-errors \
+    "$root/Core/Compatibility"/*.swift \
     "$root/Gestures/ShortcutChord.swift" \
     "$root/Gestures/ShortcutCaptureSession.swift" \
     "$root/Screenshots"/*.swift \

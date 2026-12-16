@@ -84,9 +84,11 @@ MainActor.assumeIsolated {
                                         .openShelf, .showFrontAppShortcuts, .quickActions]
     let rows = menu.items.filter { !$0.isSeparatorItem }
     check(rows.count == commands.count && rows.allSatisfy { $0.image != nil && $0.isEnabled }, "compact native menu with icons")
+    #if XTOOLS_SDK_MACOS_27 || (!XTOOLS_SDK_EXPLICIT && compiler(>=6.4))
     if #available(macOS 27.0, *) {
         check(rows.allSatisfy { $0.preferredImageVisibility == .visible }, "show the icons with macOS 27 menu defaults")
     }
+    #endif
     check(rows[0].title == "框选截图" && rows[1].title == "录制视频", "capture and recording come first")
     let frame = CGRect(x: -1730, y: -790, width: 1440, height: 770)
     for x in [frame.minX, frame.midX, frame.maxX] {

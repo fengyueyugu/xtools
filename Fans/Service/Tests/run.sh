@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
-flags=(-O -swift-version 5 -target "$(uname -m)-apple-macos14.0" -warnings-as-errors -parse-as-library)
+flags=(-O -swift-version 5 -target "$(uname -m)-apple-macos13.0" -warnings-as-errors -parse-as-library)
 xcrun swiftc "${flags[@]}" ../FanServiceProtocol.swift FanService.swift Tests/ServiceTests.swift -o "$temp/verify"
 codesign --force --sign - --options runtime "$temp/verify"
 hash=$(codesign -dvvv "$temp/verify" 2>&1 | sed -n 's/^CDHash=//p')

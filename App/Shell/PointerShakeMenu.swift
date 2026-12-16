@@ -115,7 +115,7 @@ struct PointerShakeGesture {
             let item = menu.addItem(withTitle: title, action: #selector(choose(_:)), keyEquivalent: "")
             item.target = self
             item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-            if #available(macOS 27.0, *) { item.preferredImageVisibility = .visible }
+            XToolsAppKitCompat.applyPreferredImageVisibility(to: item)
             item.representedObject = XToolsCommand(kind: kind)
         }
         add(.captureArea, "框选截图", "camera.viewfinder")

@@ -76,10 +76,10 @@ struct ControlCenter: View {
                         }.padding(.top, 6)
                     }
                 }.scrollIndicators(.automatic)
-                .onChange(of: model.plugins.enabled.map(\.id)) { old, new in
+                .xtoolsOnChange(of: model.plugins.enabled.map(\.id)) { old, new in
                     if new.contains(where: { !old.contains($0) }) { reader.scrollTo("builtin-overview") }
                 }
-                .onChange(of: model.route) { _, route in
+                .xtoolsOnChange(of: model.route) { _, route in
                     if case .plugin = route {
                         pluginsCollapsed = false
                         reader.scrollTo("builtin-overview")
@@ -146,7 +146,7 @@ struct ControlCenter: View {
                 } else if model.page != .overview { Text(model.page.summary).font(.callout).workbenchSecondaryText() }
             }
             Spacer()
-            if [.gestures, .selection].contains(model.page) {
+            if (model.page == .gestures && XToolsCapabilities.isGesturesBuilt) || model.page == .selection {
                 let page = model.page
                 Toggle("启用" + page.title, isOn: Binding(
                     get: { page == .gestures ? model.wantsGestures : model.wantsSelection },
@@ -287,6 +287,7 @@ struct ControlCenter: View {
             PluginSettings(model: model)
             WorkbenchPreferences()
             ConfigurationMigrationView(model: model)
+            BuildCompatibilityCard()
         case .windowGather:
             WindowGatherView(controller: model.windowGather, trusted: model.trusted, authorize: model.requestAccessibility)
             WorkspaceHotKeysCard(hotKeys: model.toolCommandHotKeys, windowGather: model.windowGather)
@@ -299,24 +300,32 @@ struct ControlCenter: View {
                                      command: .toggleMenuBar)
             }
         case .gestures:
-            HStack {
-                Text(model.status(for: .gestures)).font(.callout).foregroundStyle(.secondary)
-                Spacer()
-                Button(action: model.showTest) { Label("测试手势", systemImage: "hand.tap") }
+            if XToolsCapabilities.isGesturesBuilt {
+                HStack {
+                    Text(model.status(for: .gestures)).font(.callout).foregroundStyle(.secondary)
+                    Spacer()
+                    Button(action: model.showTest) { Label("测试手势", systemImage: "hand.tap") }
+                }
+                GestureBindingsView(adoption: $model.pendingGestureAdoption).padding(16)
+                if let last = model.lastGestureAction {
+                    LabeledContent("最近后台动作", value: last).font(.callout)
+                }
+                permission
+            } else {
+                XToolsDisabledFeatureView(feature: .gestures)
             }
-            GestureBindingsView(adoption: $model.pendingGestureAdoption).padding(16)
-            if let last = model.lastGestureAction {
-                LabeledContent("最近后台动作", value: last).font(.callout)
-            }
-            permission
         case .finder:
-            HStack {
-                LabeledContent("Finder 右键菜单", value: model.status(for: .finder))
-                Button("管理扩展", action: model.openFinderSettings)
+            if XToolsCapabilities.isFinderBuilt {
+                HStack {
+                    LabeledContent("Finder 右键菜单", value: model.status(for: .finder))
+                    Button("管理扩展", action: model.openFinderSettings)
+                }
+                Divider()
+                FinderMenuSettingsView()
+                FinderTransferHistoryView()
+            } else {
+                XToolsDisabledFeatureView(feature: .finder)
             }
-            Divider()
-            FinderMenuSettingsView()
-            FinderTransferHistoryView()
         case .selection: SelectionSettingsView(lastResult: model.lastSelectionResult).padding(16); permission
         case .screenshots:
             ScreenshotSettingsView(tool: model.screenshots, inspect: model.query, openShelf: { model.onOpenShelf?() },
@@ -327,7 +336,12 @@ struct ControlCenter: View {
             RecordingSettingsView(tool: model.screenshots, inspect: model.query)
         case .ocr:
             OCRSettingsView(tool: model.screenshots, hotKeys: model.toolCommandHotKeys, inspect: model.query)
-        case .fans: FanControlView()
+        case .fans:
+            if XToolsCapabilities.isFansBuilt {
+                FanControlView()
+            } else {
+                XToolsDisabledFeatureView(feature: .fans)
+            }
         case .power: PowerSleepView(controller: model.powerSleep)
         case .shortcuts: EmptyView()
         }
@@ -379,5 +393,46 @@ private struct WorkbenchVersionButton: View {
         .help("版本与更新")
         .accessibilityLabel("版本与更新，v" + version)
         .accessibilityValue(hasUpdate ? "有新版本" : "")
+    }
+}
+
+private struct BuildCompatibilityCard: View {
+    @Environment(\.colorScheme) private var scheme
+    @State private var expanded = false
+
+    var body: some View {
+        SettingsCard(
+            title: "系统兼容与构建能力",
+            caption: "\(XToolsCapabilities.runtimeOSLabel) · 编译基线 \(XToolsCapabilities.compiledSDKLabel) · 最低运行 \(XToolsCapabilities.minimumSystemLabel)"
+        ) {
+            DisclosureGroup(isExpanded: $expanded) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(XToolsCapabilities.diagnosticRows.enumerated()), id: \.element.id) { index, item in
+                        if index > 0 { SettingsDivider() }
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: item.active ? "checkmark.circle.fill" : "minus.circle")
+                                .foregroundStyle(item.active ? WorkbenchColors.success(for: scheme) : .secondary)
+                                .padding(.top, 2)
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack {
+                                    Text(item.title).font(.callout.weight(.medium))
+                                    Spacer()
+                                    Text(item.status).font(.caption.monospacedDigit()).workbenchSecondaryText()
+                                }
+                                Text(item.detail).font(.caption).workbenchSecondaryText()
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .padding(.vertical, 8)
+                    }
+                }
+                .padding(.top, 4)
+            } label: {
+                Text(expanded ? "收起兼容矩阵详情" : "查看各模块与系统 API 兼容状态")
+                    .font(.callout)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+        }
     }
 }

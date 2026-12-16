@@ -10,7 +10,9 @@
 <p align="center">
   <a href="#安装">从源码安装</a> ·
   <a href="#快速上手">快速上手</a> ·
-  <a href="https://github.com/fengyueyugu/xtools/releases">最新发布版</a> · <a href="https://github.com/fengyueyugu/xtools/tree/main">main 开发版</a>
+  <a href="docs/ARCHITECTURE.md">架构设计</a> ·
+  <a href="CHANGELOG.md">更新日志</a> ·
+  <a href="https://github.com/fengyueyugu/xtools/releases">最新发布版</a>
 </p>
 
 <picture>
@@ -99,21 +101,43 @@
 | 配置迁移 | 导出工作区、手势和常用配置。默认文件名按本地时间生成，例如 `xtools-config-20261214131832.json`，旧版 JSON 仍可导入。 |
 | 风扇控制 | 查看温度与转速，限时增强散热。可选[每次系统授权、Touch ID 或记住风扇授权](Fans/README.md#风扇授权)，不保存系统密码。 |
 
-## 安装
+## 安装与系统兼容性
 
-**运行需要 macOS 14 或更新版本。**
+**运行支持 macOS 13.0 (Ventura) – macOS 27**，同一套源码可在 **macOS 13 / 14 / 15 / 26 / 27 SDK** 上直接编译，无需升级到最新版 Xcode 即可构建与安装。
 
-- **最新发布版** 推荐 [XTools-Source.zip](https://github.com/fengyueyugu/xtools/releases/latest/download/XTools-Source.zip)，自带版本信息，解压进入 xtools 后运行 `./build.sh && ./Scripts/install.sh`。旧标签 v0.1.26 不含工作区、OCR 和录屏，旧版自动生成的 ZIP 缺少 Git 历史。
+| macOS / SDK 版本 | 视觉与系统能力适配行为 |
+| --- | --- |
+| **macOS 27 (SDK 27)** | 完整支持全部功能，含原生 Liquid Glass、系统菜单栏双箭头联动与 WebKit 27 代理。 |
+| **macOS 26 (SDK 26)** | 完整支持原生 Liquid Glass 与桌面跨空间迁移；菜单栏使用 XTools 图标及顶部备用入口。 |
+| **macOS 14 – 15 (SDK 14 – 15)** | 自动回退为原生毛玻璃（`NSVisualEffectView` / `.regularMaterial`），保留 `SCScreenshotManager` 截图与全部核心效率工具。 |
+| **macOS 13 (SDK 13)** | 自动回退为 `SCStream` 单帧截图、`NSEvent` 键盘导航与原生毛玻璃，其余工具正常运行。 |
+
+- **最新发布版** 推荐 [XTools-Source.zip](https://github.com/fengyueyugu/xtools/releases/latest/download/XTools-Source.zip)，自带版本信息，解压进入 xtools 后运行 `./build.sh && ./Scripts/install.sh`。
 - **main 开发版** 包含最新提交，可能领先 Latest。用下方命令完整克隆。已克隆的副本可先运行 `git pull --ff-only`。
 - **本机签名** 建议首次构建前运行 `python3 Scripts/local-signing.py setup`。临时签名升级后如未授权，请在「权限与签名」核对应用路径并重新申请。
 
-从源码构建需要带 macOS 27 SDK 的 Xcode、Python 3 和 Rust 1.85 或更新版本（含 Cargo、rustfmt 和 clippy）。
+从源码构建仅需 **Xcode 或 Command Line Tools（macOS 13+ SDK）** 与 **Python 3**；**Rust 1.85+** 为可选依赖（仅「触控板手势」需要，未安装时 `./build.sh` 会自动禁用手势模块并正常构建其余全部工具）。
 
 ```sh
 git clone --branch main https://github.com/fengyueyugu/xtools.git
 cd xtools
 ./build.sh && ./Scripts/install.sh
 ```
+
+如需在构建时显式调整最低系统版本或裁剪模块，可传入参数（`./build.sh --help` 查看全部选项）：
+
+```sh
+# 无需 Rust 构建（禁用触控板手势）
+./build.sh --without-gestures
+
+# 按需裁剪风扇控制或 Finder 扩展，或指定部署目标
+./build.sh --min-macos 13.0 --without-fans --without-finder
+
+# 严格模式（缺少可选工具链如 Rust 时直接报错退出）
+./build.sh --strict
+```
+
+安装完成后可在工作台「通用设置 → 系统兼容与构建能力」查看本机运行系统、编译 SDK 基线与各模块启用/降级状态。
 
 安装器会打开 `~/Applications/XTools.app`。在工作台的「权限与签名」按需授权。
 
@@ -133,8 +157,11 @@ cd xtools
 - `bash App/Tests/ShelfPersistence/run.sh` 使用隔离目录和两个进程，验证暂存架重启恢复、原文件保护和异常写入处理。
 - 运行 `bash Scripts/ResourceScenarios/Clipboard/run.sh` 检查 4K 连续复制的内存与像素，运行 `./Scripts/test-experience.sh --measure-shelf` 测暂存架准备开销，运行 `bash Scripts/ExperienceTests/window-smoke.sh` 用独立验收窗口核对恢复、撤销和手动调整保护。最后一项需要辅助功能权限。
 - 已有构建包可用 `./Scripts/install.sh --from ./build/XTools.zip` 安装。计划在本机多次升级，可先运行 `python3 Scripts/local-signing.py setup` 建立持久签名。详见 [权限继承验收](docs/acceptance/xtools-0.1.9.md)。
+- [架构设计](docs/ARCHITECTURE.md) · [贡献指南](CONTRIBUTING.md) · [安全策略](SECURITY.md) · [更新日志](CHANGELOG.md)
 - [发布与在线更新](docs/release/xtools-online-update.md) · [开发计划](docs/plan/xtools-workflows-development-2026-12-11.md) · [功能验收记录](docs/acceptance)
 
 </details>
 
-发现兼容问题时，欢迎 [提交 Issue](https://github.com/fengyueyugu/xtools/issues)，附上 macOS 版本、XTools 版本和复现步骤。如果 XTools 帮你省下了重复操作，也欢迎给仓库点一颗 Star。
+## 开源协议
+
+本项目基于 [MIT License](LICENSE) 开源。发现兼容问题或有改进建议时，欢迎 [提交 Issue](https://github.com/fengyueyugu/xtools/issues) 或阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 参与贡献。如果 XTools 帮你省下了重复操作，也欢迎给仓库点一颗 Star。

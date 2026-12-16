@@ -56,8 +56,9 @@ PY
 run_up03() {
   bash -n "$root/Scripts/Release/build-universal.sh"
   grep -q 'minos ' "$root/Scripts/Release/build-universal.sh"
-  grep -q '!= "14.0"' "$root/Scripts/Release/build-universal.sh"
-  echo "UP-03 passed: build-universal.sh syntax, lipo slice check & otool minos == 14.0 gate verified."
+  grep -q 'XTOOLS_MIN_MACOS:-13.0' "$root/Scripts/Release/build-universal.sh"
+  grep -q '!= "\$expected"' "$root/Scripts/Release/build-universal.sh"
+  echo "UP-03 passed: build-universal.sh syntax, lipo slice check & otool minos == 13.0+ gate verified."
 }
 
 run_up04() {
@@ -75,9 +76,9 @@ run_up04() {
 
 run_swift_scenarios() {
   local sub="$1"
-  xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macos14.0" -warnings-as-errors \
-    "$root/App/UpdateReadiness.swift" \
-    "$root/App/OnlineUpdateController.swift" \
+  xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macos13.0" -warnings-as-errors \
+    "$root/App/Updates/UpdateReadiness.swift" \
+    "$root/App/Updates/OnlineUpdateController.swift" \
     "$root/App/Tests/OnlineUpdate/UpdateScenarios.swift" \
     -o "$root/build/check-online-update"
   "$root/build/check-online-update" "$sub"

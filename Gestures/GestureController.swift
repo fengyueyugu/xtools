@@ -101,7 +101,7 @@ final class GestureController: NSObject, NSWindowDelegate {
         if let window {
             window.deminiaturize(nil)
             window.makeKeyAndOrderFront(nil)
-            NSApp.activate()
+            XToolsAppKitCompat.activateApp()
             return
         }
         let model = GesturePreview(preferredBundle: lastExternalBundle)
@@ -127,7 +127,7 @@ final class GestureController: NSObject, NSWindowDelegate {
         window = newWindow
         newWindow.center()
         newWindow.makeKeyAndOrderFront(nil)
-        NSApp.activate()
+        XToolsAppKitCompat.activateApp()
         refreshTestFocus()
     }
 

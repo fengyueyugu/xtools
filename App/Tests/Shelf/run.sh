@@ -12,16 +12,16 @@ case "$target" in
     ;;
 esac
 
-xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macos14.0" -warnings-as-errors \
-  "$root/Gestures/ShortcutChord.swift" \
+xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macos13.0" -warnings-as-errors \
+  "$root"/Core/Compatibility/*.swift "$root/Gestures/ShortcutChord.swift" \
   "$root/Gestures/ShortcutCaptureSession.swift" \
   "$root/Finder/Shared/FinderCommand.swift" \
   "$root/Finder/Shared/FinderActions.swift" \
   "$root/Finder/Shared/FinderRequest.swift" \
   "$root/Finder/Shared/FinderMenuPreferences.swift" \
   "$root/Screenshots"/*.swift \
-  "$root/App/ShelfStore.swift" \
-  "$root/App/ShelfFileDrag.swift" \
+  "$root/App/Shelf/ShelfStore.swift" \
+  "$root/App/Shelf/ShelfFileDrag.swift" \
   "$root/App/Tests/Shelf/main.swift" \
   -o "$root/build/check-shelf"
 

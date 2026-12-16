@@ -90,8 +90,8 @@ print("PASS shell and Python release parsing and invalid versions")
 PY
 
 if [[ "$(uname -s)" == Darwin ]]; then
-    xcrun swiftc -swift-version 5 -warnings-as-errors -target "$(uname -m)-apple-macos14.0" \
-        App/{UpdateReadiness,OnlineUpdateController,SourceUpdate}.swift \
+    xcrun swiftc -swift-version 5 -warnings-as-errors -target "$(uname -m)-apple-macos13.0" \
+        App/Updates/{UpdateReadiness,OnlineUpdateController,SourceUpdate}.swift \
         "$root/Scripts/FirstInstallTests/VersionLine/main.swift" -o "$tmp/test"
     "$tmp/test"
 fi

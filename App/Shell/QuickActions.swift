@@ -165,14 +165,16 @@ private struct QuickActionList: View {
                 TextField("搜索截图、录屏、工作区或设置", text: $query)
                     .textFieldStyle(.plain).font(.system(size: 16)).focused($searching)
                     .onSubmit { if results.indices.contains(selected) { choose(results[selected]) } }
-                    .onChange(of: query) { _, _ in selected = 0 }
-                    .onKeyPress(.downArrow) { selected = min(selected + 1, max(0, results.count - 1)); return .handled }
-                    .onKeyPress(.upArrow) { selected = max(selected - 1, 0); return .handled }
+                    .xtoolsOnChange(of: query) { _, _ in selected = 0 }
+                    .xtoolsOnVerticalArrows(
+                        down: { selected = min(selected + 1, max(0, results.count - 1)) },
+                        up: { selected = max(selected - 1, 0) }
+                    )
                 Button(action: close) { Text("Esc").font(.caption.monospaced()) }.keyboardShortcut(.cancelAction)
             }.padding(.horizontal, 10).frame(height: 42)
             Divider()
             if results.isEmpty {
-                ContentUnavailableView("没有匹配的操作", systemImage: "magnifyingglass", description: Text("试试「取字」或「设置」。"))
+                XToolsEmptyStateView("没有匹配的操作", systemImage: "magnifyingglass", description: "试试「取字」或「设置」。")
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -183,7 +185,7 @@ private struct QuickActionList: View {
                                     .onHover { if $0 { selected = index } }
                             }
                         }
-                    }.onChange(of: selected) { _, next in proxy.scrollTo(next) }
+                    }.xtoolsOnChange(of: selected) { _, next in proxy.scrollTo(next) }
                 }
             }
             Divider()

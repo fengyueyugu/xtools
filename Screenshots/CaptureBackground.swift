@@ -169,12 +169,12 @@ struct CaptureBackgroundView: View {
         .disabled(exporting != nil)
         .onAppear { refreshPreview() }
         .onDisappear { rendering?.cancel(); exporting?.cancel() }
-        .onChange(of: ObjectIdentifier(image)) { _, _ in exporting?.cancel(); exporting = nil; refreshPreview() }
-        .onChange(of: style) { _, _ in refreshPreview() }
-        .onChange(of: style.shadow) { _, enabled in
+        .xtoolsOnChange(of: ObjectIdentifier(image)) { _, _ in exporting?.cancel(); exporting = nil; refreshPreview() }
+        .xtoolsOnChange(of: style) { _, _ in refreshPreview() }
+        .xtoolsOnChange(of: style.shadow) { _, enabled in
             if enabled { style.padding = max(24, style.padding) }
         }
-        .onChange(of: documentStyle) { _, _ in refreshPreview() }
+        .xtoolsOnChange(of: documentStyle) { _, _ in refreshPreview() }
     }
 
     private var palettePicker: some View {

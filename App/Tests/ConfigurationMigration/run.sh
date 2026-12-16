@@ -12,8 +12,8 @@ case "$target" in
     ;;
 esac
 
-xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macos14.0" -warnings-as-errors \
-  "$root/Gestures/ShortcutChord.swift" \
+xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macos13.0" -warnings-as-errors \
+  "$root"/Core/Compatibility/*.swift "$root/Gestures/ShortcutChord.swift" \
   "$root/Gestures/ShortcutCaptureSession.swift" \
   "$root/Gestures/GestureBindings.swift" \
   "$root/Finder/Shared/FinderCommand.swift" \
@@ -24,11 +24,11 @@ xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macos14.0" -warnings-as
   "$root/WindowGather/WindowGatherModel.swift" \
   "$root/WindowGather/WindowGatherGroups.swift" \
   "$root/WindowGather/WorkspaceTemplate.swift" \
-  "$root/App/ToolCommandHotKeys.swift" \
-  "$root/App/PortableConfiguration.swift" \
-  "$root/App/ConfigurationMigrationPlan.swift" \
-  "$root/App/ConfigurationAdapters.swift" \
-  "$root/App/ConfigurationMigrationTransaction.swift" \
+  "$root/App/Shell/ToolCommandHotKeys.swift" \
+  "$root/App/Configuration/PortableConfiguration.swift" \
+  "$root/App/Configuration/ConfigurationMigrationPlan.swift" \
+  "$root/App/Configuration/ConfigurationAdapters.swift" \
+  "$root/App/Configuration/ConfigurationMigrationTransaction.swift" \
   "$root/App/Tests/ConfigurationMigration/main.swift" \
   -o "$root/build/check-config-migration"
 

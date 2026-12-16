@@ -18,11 +18,12 @@ mkdir -p "$out_dir"
 
 verify_deployment_target() {
   local bin="$1"
+  local expected="${XTOOLS_MIN_MACOS:-13.0}"
   local minos
   minos=$(otool -l "$bin" | awk '/minos /{print $2}' | sort -u)
   for v in $minos; do
-    if [[ "$v" != "14.0" ]]; then
-      echo "ERROR: $bin deployment target is $v (expected == 14.0)" >&2
+    if [[ "$v" != "$expected" ]]; then
+      echo "ERROR: $bin deployment target is $v (expected == $expected)" >&2
       exit 1
     fi
   done

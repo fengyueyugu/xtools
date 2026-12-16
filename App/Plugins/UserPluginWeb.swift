@@ -112,6 +112,7 @@ final class PluginWebSession: NSObject, WKURLSchemeHandler, WKNavigationDelegate
         initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
         decisionHandler: @escaping (WKPermissionDecision) -> Void
     ) { decisionHandler(.deny) }
+    #if XTOOLS_SDK_MACOS_27 || (!XTOOLS_SDK_EXPLICIT && compiler(>=6.4))
     @available(macOS 27.0, *)
     func webView(
         _ webView: WKWebView, requestGeolocationPermissionFor origin: WKSecurityOrigin,
@@ -119,6 +120,7 @@ final class PluginWebSession: NSObject, WKURLSchemeHandler, WKNavigationDelegate
     ) {
         decisionHandler(.deny)
     }
+    #endif
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         if isActive { onError?("插件页面停止响应，可重新加载。") }
         invalidate()

@@ -81,9 +81,9 @@ struct PluginManager: View {
                 }
             }
             if library.items.isEmpty {
-                ContentUnavailableView(
+                XToolsEmptyStateView(
                     "还没有安装插件", systemImage: "puzzlepiece.extension",
-                    description: Text("点「开发新插件」写下想法，生成给 AI Agent 的提示词。"))
+                    description: "点「开发新插件」写下想法，生成给 AI Agent 的提示词。")
             } else {
                 HStack(spacing: 7) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -101,7 +101,7 @@ struct PluginManager: View {
                 .padding(.horizontal, 11).padding(.vertical, 8)
                 .background(.background, in: RoundedRectangle(cornerRadius: 9))
                 if results.isEmpty {
-                    ContentUnavailableView("没有匹配的插件", systemImage: "magnifyingglass", description: Text("请换个关键词试试。"))
+                    XToolsEmptyStateView("没有匹配的插件", systemImage: "magnifyingglass", description: "请换个关键词试试。")
                 } else {
                     ScrollView {
                         LazyVStack(spacing: 0) {
@@ -364,11 +364,11 @@ struct PluginGuide: View {
         }
         .padding(23).frame(width: 594, height: 410)
         .background { WorkbenchBackdrop().ignoresSafeArea() }
-        .onChange(of: requirement) { _, _ in
+        .xtoolsOnChange(of: requirement) { _, _ in
             copied = false
             copyError = false
         }
-        .onChange(of: folder) { _, _ in
+        .xtoolsOnChange(of: folder) { _, _ in
             copied = false
             copyError = false
         }
@@ -403,11 +403,7 @@ struct PluginPage: View {
     var body: some View {
         Group {
             if let failure {
-                ContentUnavailableView {
-                    Label("无法打开插件", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(failure)
-                } actions: {
+                XToolsEmptyStateView("无法打开插件", systemImage: "exclamationmark.triangle", description: failure) {
                     Button("重新加载") { attempt += 1 }
                 }
             } else if let page {

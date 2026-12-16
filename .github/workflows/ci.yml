@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scripts-and-packaging:
+    name: Shell Syntax & Release Archive Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+      - name: Lint core shell scripts
+        run: |
+          set -euo pipefail
+          bash -n build.sh
+          bash -n test.sh
+          bash -n Scripts/build-config.sh
+          bash -n Scripts/sources.sh
+          bash -n Scripts/install.sh
+          bash -n Scripts/version.sh
+          bash -n Scripts/SourceUpdate/XTools-Upgrade.command
+      - name: Verify versioning and source archive packaging
+        run: |
+          set -euo pipefail
+          bash Scripts/test-version.sh
+          bash Scripts/FirstInstallTests/archive.sh
+          python3 -B Scripts/FirstInstallTests/source_test.py
+          python3 -B Scripts/ResourceScenarios/test-thresholds.py
+
+  macos-compatibility-and-tests:
+    name: macOS Build, SDK Matrix & Tests
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+      - name: Verify build-config auto-detection
+        run: |
+          source Scripts/build-config.sh
+          xtools_configure_build --min-macos 13.0 --summary
+      - name: Typecheck simulated SDK 13/14/15 + feature-disabled matrix
+        run: |
+          set -euo pipefail
+          source Scripts/build-config.sh
+          source Scripts/sources.sh
+          xtools_collect_all_sources
+          for sim_sdk in 13 14 15; do
+            XTOOLS_SIMULATE_SDK_MAJOR="$sim_sdk" xtools_configure_build --min-macos 13.0
+            xcrun swiftc -swift-version 5 -target "$XTOOLS_TARGET" -warnings-as-errors -typecheck \
+              "${XTOOLS_SWIFT_COMPAT_FLAGS[@]}" "${XTOOLS_SOURCES[@]}"
+          done
+          xtools_configure_build --min-macos 13.0 --without-gestures --without-fans --without-finder
+          xcrun swiftc -swift-version 5 -target "$XTOOLS_TARGET" -warnings-as-errors -typecheck \
+            "${XTOOLS_SWIFT_COMPAT_FLAGS[@]}" "${XTOOLS_SOURCES[@]}"
+      - name: Build degraded bundle without Rust (--without-gestures)
+        run: ./build.sh --min-macos 13.0 --without-gestures
+      - name: Run full bundle build (auto-detect toolchain)
+        run: ./build.sh --min-macos 13.0

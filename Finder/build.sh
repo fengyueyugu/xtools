@@ -6,9 +6,11 @@ plugin="$app_dir/Contents/PlugIns/XToolsFinder.appex"
 mkdir -p "$plugin/Contents/MacOS" "$app_dir/Contents/Resources/FinderTemplates"
 cp "$finder_dir"/Templates/blank.* "$app_dir/Contents/Resources/FinderTemplates/"
 cp "$finder_dir/Extension/Info.plist" "$plugin/Contents/Info.plist"
+min_macos="${XTOOLS_MIN_MACOS:-${MACOSX_DEPLOYMENT_TARGET:-13.0}}"
+plutil -replace LSMinimumSystemVersion -string "$min_macos" "$plugin/Contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "${XTOOLS_VERSION:-$(bash "$finder_dir/../Scripts/version.sh")}" "$plugin/Contents/Info.plist"
 plutil -replace CFBundleVersion -string "${XTOOLS_BUILD_NUMBER:-$(bash "$finder_dir/../Scripts/version.sh" --build)}" "$plugin/Contents/Info.plist"
-xcrun swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos14.0" \
+xcrun swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos${min_macos}" \
   -parse-as-library -module-name XToolsFinder -Xlinker -e -Xlinker _NSExtensionMain \
   "$finder_dir"/Shared/*.swift "$finder_dir"/Extension/*.swift \
   -o "$plugin/Contents/MacOS/XToolsFinder"

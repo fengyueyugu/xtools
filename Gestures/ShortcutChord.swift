@@ -175,7 +175,7 @@ struct ShortcutRecorder: View {
                             composing = false
                         }
                     }
-                    .onChange(of: composing) { _, open in if !open { onRecordingChange(false) } }
+                    .xtoolsOnChange(of: composing) { _, open in if !open { onRecordingChange(false) } }
             }
             if let recordingHint { Text(recordingHint).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
         }

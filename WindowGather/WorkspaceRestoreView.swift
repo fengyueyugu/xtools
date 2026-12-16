@@ -264,7 +264,7 @@ private struct WorkspaceRenameSheet: View {
             Text("重命名工作区").font(.headline)
             TextField("工作区名称", text: $name)
                 .focused($editing)
-                .onChange(of: name) { _, _ in errorMessage = nil }
+                .xtoolsOnChange(of: name) { _, _ in errorMessage = nil }
             if let errorMessage {
                 Text(errorMessage).font(.callout).foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)

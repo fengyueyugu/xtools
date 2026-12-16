@@ -62,6 +62,7 @@ enum ShortRecordingOutput {
         }
         exporter.shouldOptimizeForNetworkUse = true
 
+        #if XTOOLS_SDK_MACOS_15 || (!XTOOLS_SDK_EXPLICIT && compiler(>=6.0))
         if #available(macOS 15.0, *) {
             do {
                 try await exporter.export(to: tempURL, as: .mp4)
@@ -72,6 +73,9 @@ enum ShortRecordingOutput {
         } else {
             try await Self.legacyExport(exporter, to: tempURL)
         }
+        #else
+        try await Self.legacyExport(exporter, to: tempURL)
+        #endif
 
         let exportedAsset = AVURLAsset(url: tempURL)
         let exportedDuration = CMTimeGetSeconds(try await exportedAsset.load(.duration))

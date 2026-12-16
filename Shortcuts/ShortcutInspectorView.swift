@@ -514,11 +514,11 @@ struct ShortcutInspectorView: View {
             } else { Spacer() }
         }
         .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
-        .onChange(of: query.lookup) { _,_ in measurement = nil }
+        .xtoolsOnChange(of: query.lookup) { _,_ in measurement = nil }
         .onAppear { model.enter() }
         .onDisappear { model.leave() }
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in model.syncRunning() }
-        .onChange(of:initialChord) { _, value in if let value { query.recordingChanged(false); query.select(value) } }
+        .xtoolsOnChange(of: initialChord) { _, value in if let value { query.recordingChanged(false); query.select(value) } }
         .sheet(isPresented: Binding(get: { evidence != nil }, set: { if !$0 { evidence = nil } })) {
             if let evidence {
                 ShortcutEvidenceView(fact: evidence, scope: model.scope, scanned: model.completed,

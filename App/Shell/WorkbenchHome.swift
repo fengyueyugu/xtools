@@ -137,7 +137,9 @@ struct WorkbenchHome: View {
             }
             HStack(spacing: 16) {
                 link("当前应用速查", "command.square") { model.onShowFrontAppShortcuts?() }
-                link("测试手势", "hand.tap") { model.showTest() }
+                if XToolsCapabilities.isGesturesBuilt {
+                    link("测试手势", "hand.tap") { model.showTest() }
+                }
                 link(MenuBarLabels.feature, "menubar.rectangle") { model.toggleMenuBar?() }
                 link("电源与休眠", "bolt.shield") { model.page = .power }
                 Spacer(minLength: 0)

@@ -12,12 +12,12 @@ case "$target" in
     ;;
 esac
 
-xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macos14.0" -warnings-as-errors \
-  "$root/Gestures/ShortcutChord.swift" \
+xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macos13.0" -warnings-as-errors \
+  "$root"/Core/Compatibility/*.swift "$root/Gestures/ShortcutChord.swift" \
   "$root/Gestures/ShortcutCaptureSession.swift" \
   "$root/Gestures/GestureBindings.swift" \
-  "$root/App/ToolCommandDispatcher.swift" \
-  "$root/App/ToolCommandHotKeys.swift" \
+  "$root/App/Shell/ToolCommandDispatcher.swift" \
+  "$root/App/Shell/ToolCommandHotKeys.swift" \
   "$root/App/Tests/ToolCommands/main.swift" \
   -o "$root/build/check-tool-commands"
 

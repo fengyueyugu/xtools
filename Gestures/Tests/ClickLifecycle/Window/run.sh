@@ -11,7 +11,7 @@ plutil -replace CFBundleIdentifier -string local.xtools.tests.recorder-click "$b
 plutil -replace CFBundleExecutable -string Probe "$bundle/Contents/Info.plist"
 plutil -replace CFBundleName -string 'XTools Click Test' "$bundle/Contents/Info.plist"
 xcrun swiftc -swift-version 5 -warnings-as-errors Gestures/ShortcutChord.swift Gestures/ShortcutCaptureSession.swift \
-  Gestures/GestureBindings.swift App/GestureBindingsView.swift Screenshots/*.swift Shortcuts/*.swift Gestures/Tests/ClickLifecycle/Window/main.swift -o "$bundle/Contents/MacOS/Probe"
+  Core/Compatibility/*.swift Gestures/GestureBindings.swift App/Settings/GestureBindingsView.swift Screenshots/*.swift Shortcuts/*.swift Gestures/Tests/ClickLifecycle/Window/main.swift -o "$bundle/Contents/MacOS/Probe"
 codesign --force --sign - "$bundle" 2>/dev/null
 if [[ "${1:-}" == --offscreen-release ]]; then
     "$bundle/Contents/MacOS/Probe" --offscreen-release
@@ -25,4 +25,4 @@ launcher=$!
 "$scratch/activate" --activate "$bundle"
 wait "$launcher"
 cat "$scratch/result"
-rg -q '^PASS SUITE:' "$scratch/result"
+grep -Eq '^PASS SUITE:' "$scratch/result"

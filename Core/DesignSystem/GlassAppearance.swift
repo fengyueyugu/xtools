@@ -75,26 +75,41 @@ struct WorkbenchSurface: ViewModifier {
             .background {
                 if opaque {
                     shape.fill(Color(nsColor: .controlBackgroundColor))
-                } else if #available(macOS 26.0, *) {
-                    ZStack {
-                        shape.fill(.clear).glassEffect(.regular.tint(tint), in: shape)
-                        shape.fill(Color(nsColor: .windowBackgroundColor).opacity(scrimOpacity))
-                    }
-                    .accessibilityHidden(true)
-                    .allowsHitTesting(false)
                 } else {
-                    ZStack {
-                        shape.fill(.regularMaterial)
-                        shape.fill(Color(nsColor: .windowBackgroundColor).opacity(scrimOpacity * 0.55))
-                    }
-                    .accessibilityHidden(true)
-                    .allowsHitTesting(false)
+                    surfaceFill(shape: shape)
                 }
             }
             .overlay {
                 shape.strokeBorder(.primary.opacity(contrast == .increased ? 0.28 : 0.13))
                     .allowsHitTesting(false)
             }
+    }
+
+    @ViewBuilder
+    private func surfaceFill(shape: RoundedRectangle) -> some View {
+        #if XTOOLS_SDK_MACOS_26 || (!XTOOLS_SDK_EXPLICIT && compiler(>=6.2))
+        if #available(macOS 26.0, *) {
+            ZStack {
+                shape.fill(.clear).glassEffect(.regular.tint(tint), in: shape)
+                shape.fill(Color(nsColor: .windowBackgroundColor).opacity(scrimOpacity))
+            }
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
+        } else {
+            materialFill(shape: shape)
+        }
+        #else
+        materialFill(shape: shape)
+        #endif
+    }
+
+    private func materialFill(shape: RoundedRectangle) -> some View {
+        ZStack {
+            shape.fill(.regularMaterial)
+            shape.fill(Color(nsColor: .windowBackgroundColor).opacity(scrimOpacity * 0.55))
+        }
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
     }
 }
 
@@ -117,6 +132,7 @@ private struct GlassButtonTreatment: ViewModifier {
     let prominent: Bool
 
     func body(content: Content) -> some View {
+        #if XTOOLS_SDK_MACOS_26 || (!XTOOLS_SDK_EXPLICIT && compiler(>=6.2))
         if #available(macOS 26.0, *), !opaque {
             if prominent { content.buttonStyle(.glassProminent) }
             else { content.buttonStyle(.glass) }
@@ -125,6 +141,13 @@ private struct GlassButtonTreatment: ViewModifier {
         } else {
             content.buttonStyle(.bordered)
         }
+        #else
+        if prominent {
+            content.buttonStyle(.borderedProminent)
+        } else {
+            content.buttonStyle(.bordered)
+        }
+        #endif
     }
 }
 

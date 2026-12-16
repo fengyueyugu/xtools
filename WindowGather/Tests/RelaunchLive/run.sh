@@ -18,19 +18,18 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 testdir=WindowGather/Tests/RelaunchLive
-flags=(-swift-version 5 -target "$(uname -m)-apple-macos14.0" -warnings-as-errors -parse-as-library)
+flags=(-swift-version 5 -target "$(uname -m)-apple-macos13.0" -warnings-as-errors -parse-as-library)
 xcrun swiftc "${flags[@]}" "$testdir/Window.swift" -o "$app/Contents/MacOS/Return"
 peer="$scratch/Peer.app"
 ditto "$app" "$peer"
 plutil -replace CFBundleIdentifier -string "$id.peer" "$peer/Contents/Info.plist"
 codesign --force --sign - "$peer"
 codesign --force --sign - "$app"
-sources=()
-for file in App/*.swift; do
-    if [[ "$file" != App/main.swift ]]; then sources+=("$file"); fi
-done
+source Scripts/build-config.sh
+source Scripts/sources.sh
+xtools_configure_build --min-macos 13.0
+xtools_collect_all_sources --no-main
 # A different executable name per run isolates the command-line app's defaults.
-xcrun swiftc "${flags[@]}" -whole-module-optimization "${sources[@]}" Gestures/*.swift \
-    Finder/Shared/*.swift Finder/Host/*.swift Selection/*.swift Shortcuts/*.swift Fans/*.swift \
-    Power/*.swift Screenshots/*.swift WindowGather/*.swift "$testdir/main.swift" -o "$scratch/$id-check"
+xcrun swiftc "${flags[@]}" -whole-module-optimization "${XTOOLS_SWIFT_COMPAT_FLAGS[@]}" "${XTOOLS_SOURCES[@]}" \
+    "$testdir/main.swift" -o "$scratch/$id-check"
 "$scratch/$id-check" "$app" "$@"
