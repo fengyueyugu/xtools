@@ -1,19 +1,25 @@
-### 0.3.3 · 用户插件支持自定义 MP3 铃声
+### 0.4.1 · 跨版本系统兼容与架构重构
 
-- **宿主受控自定义铃声**。声明 `notifications.weekly` 能力的插件现可调用 `weekly.sound.{pick,list,preview,stop,remove}`，通过原生文件选择器导入本地 `MP3 / M4A / WAV / AIFF / CAF` 音频（单文件 ≤ 10 MiB、≤ 10 分钟，单插件最多 8 个 / 总计 ≤ 32 MiB），按插件隔离存储，不向网页暴露任何本机文件路径。
-- **后台原生播放与防双响**。每周提醒规则新增可选 `sound` 字段：省略时沿用 macOS 系统默认通知；绑定自定义音频后，由 XTools 宿主在后台按上海时间原生播放，同时弹出带「停止铃声」按钮的非抢焦点悬浮卡片，不受投屏/屏幕镜像暂停通知影响，也不会与系统提示音叠加双响。需保持 XTools 后台运行且 Mac 未睡眠。
-- **官方示例与离线文档同步升级**。内置 `PluginKit` 与「上课铃」示例已支持选择本地 MP3、试听、删除和按上下课分别绑定铃声，生成给 AI Agent 的提示词已同步指向新版文档与示例。[开发文档](https://github.com/fengyueyugu/xtools/blob/v0.3.3/docs/plugins/v1/README.md) · [上课铃示例](https://github.com/fengyueyugu/xtools/tree/v0.3.3/docs/plugins/v1/examples/class-bell)
+- **老系统与多版本 SDK 全面兼容（macOS 13.0 – macOS 27）**。最低运行版本从 macOS 14.0 降至 **macOS 13.0 (Ventura)**，同一套源码支持在 **macOS 13 / 14 / 15 / 26 / 27 SDK** 上直接编译，无需升级到最新版 Xcode 即可构建与安装。
+- **自动降级与构建期按需裁剪**。旧系统或低版本 SDK 自动回退为原生毛玻璃、`SCStream` 单帧截图与兼容导航，不报错、不崩溃；缺少 Rust 1.85+ 时自动禁用触控板手势模块并继续构建其余全部功能，也支持 `./build.sh --without-gestures --without-fans --without-finder --min-macos 13.0` 显式裁剪。通用设置新增「系统兼容与构建能力」面板。
+- **分层架构与开源社区规范升级**。建立 `Core/Compatibility/` 与 `Core/DesignSystem/` 跨模块基础层，按领域重组 `App/` 子包并拆解 5 个核心超大文件；补齐 MIT `LICENSE`、`CHANGELOG.md`、`CONTRIBUTING.md`、`SECURITY.md`、`docs/ARCHITECTURE.md` 与 GitHub Actions CI。
 
 ### 安装与升级
 
-- **从 0.1.x 或 0.2.x 升级**，请保存工作并完全退出旧版，下载新版 [XTools-Upgrade.zip](https://github.com/fengyueyugu/xtools/releases/latest/download/XTools-Upgrade.zip)，解压后在终端进入解压目录，运行 `bash XTools-Upgrade.command`。0.2.x 内置更新器只识别 0.2 系列，首次跨系列升级请使用本页的新助手。
-- **已有 0.3.1 或 0.3.2**，点击「通用设置」旁的版本号，再点「检查更新」和「在线更新至 v0.3.3 并重新打开」。
-- **首次安装**，下载 [XTools-Source.zip](https://github.com/fengyueyugu/xtools/releases/latest/download/XTools-Source.zip)，解压后进入 xtools 目录，执行 `./build.sh && ./Scripts/install.sh`。需要 macOS 14+、带 macOS 27 SDK 的 Xcode、Python 3 和 Rust 1.85+。建议先执行 `python3 Scripts/local-signing.py setup` 保持本机签名一致。
+- **从 0.3.2 或 0.3.3 升级**，点击「通用设置」旁的版本号，再点「检查更新」和「在线更新至 v0.4.1 并重新打开」。
+- **从 0.1.x、0.2.x 或 0.3.1 升级**，请保存工作并完全退出旧版，下载新版 [XTools-Upgrade.zip](https://github.com/fengyueyugu/xtools/releases/latest/download/XTools-Upgrade.zip)，解压后在终端进入解压目录，运行 `bash XTools-Upgrade.command`。
+- **首次安装**，下载 [XTools-Source.zip](https://github.com/fengyueyugu/xtools/releases/latest/download/XTools-Source.zip)，解压后进入 xtools 目录，执行 `./build.sh && ./Scripts/install.sh`。需要 macOS 13.0+、Xcode 或 Command Line Tools（macOS 13+ SDK）和 Python 3；Rust 1.85+ 为可选依赖（无 Rust 时自动跳过触控板手势模块）。建议先执行 `python3 Scripts/local-signing.py setup` 保持本机签名一致。
 
 本次为带 GitHub 构建证明的源码发布。在线升级需要访问 GitHub 和 Sigstore，适用于安装在 `~/Applications/XTools.app` 的本地源码版。升级助手会验证来源、在本机编译并重新启动。未提供 Apple 公证的预编译二进制包。
 
 <details>
 <summary>此前版本的更新记录</summary>
+
+### 0.3.3 · 用户插件支持自定义 MP3 铃声
+
+- **宿主受控自定义铃声**。声明 `notifications.weekly` 能力的插件现可调用 `weekly.sound.{pick,list,preview,stop,remove}`，通过原生文件选择器导入本地 `MP3 / M4A / WAV / AIFF / CAF` 音频（单文件 ≤ 10 MiB、≤ 10 分钟，单插件最多 8 个 / 总计 ≤ 32 MiB），按插件隔离存储，不向网页暴露任何本机文件路径。
+- **后台原生播放与防双响**。每周提醒规则新增可选 `sound` 字段：省略时沿用 macOS 系统默认通知；绑定自定义音频后，由 XTools 宿主在后台按上海时间原生播放，同时弹出带「停止铃声」按钮的非抢焦点悬浮卡片，不受投屏/屏幕镜像暂停通知影响，也不会与系统提示音叠加双响。需保持 XTools 后台运行且 Mac 未睡眠。
+- **官方示例与离线文档同步升级**。内置 `PluginKit` 与「上课铃」示例已支持选择本地 MP3、试听、删除和按上下课分别绑定铃声，生成给 AI Agent 的提示词已同步指向新版文档与示例。[开发文档](https://github.com/fengyueyugu/xtools/blob/v0.3.3/docs/plugins/v1/README.md) · [上课铃示例](https://github.com/fengyueyugu/xtools/tree/v0.3.3/docs/plugins/v1/examples/class-bell)
 
 ### 0.3.2 · 支持跨主版本在线升级
 

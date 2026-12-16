@@ -27,7 +27,11 @@ import SwiftUI
         let delegate = AssistantDelegate(updater)
         window.delegate = delegate
         app.delegate = delegate
-        app.activate()
+        if #available(macOS 14.0, *) {
+            app.activate()
+        } else {
+            app.activate(ignoringOtherApps: true)
+        }
         window.makeKeyAndOrderFront(nil)
         updater.checkNow()
         withExtendedLifetime((delegate, window, updater)) { app.run() }
